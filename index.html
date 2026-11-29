@@ -5682,8 +5682,8 @@ function openVideoPlayer(id) {
           "<span id=\"viewer-live-stream-quality\" style=\"font-size:11.5px; padding:3px 10px; border-radius:999px; background:rgba(247,220,139,0.16); border:1px solid rgba(247,220,139,0.5); color:#FCE49C; font-weight:700;\">⚡ जुड़ रहा है…</span>" +
         "</div>" +
         "<div id=\"viewer-live-box\" style=\"" + boxStyle + "\">" +
-          "<video id=\"viewer-live-rtc-video\" autoplay playsinline controls style=\"width:100%; height:100%; object-fit:contain; background:#090607; display:none;\"></video>" +
-          "<img id=\"viewer-live-relay-img\" alt=\"लाइव फ़ीड\" style=\"width:100%; height:100%; object-fit:contain; display:none;\" />" +
+          "<video id=\"viewer-live-rtc-video\" autoplay playsinline controls style=\"position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#090607; display:none; z-index:2;\"></video>" +
+          "<img id=\"viewer-live-relay-img\" alt=\"लाइव फ़ीड\" style=\"position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#090607; display:none; z-index:1;\"/>" +
           "<div id=\"viewer-live-rtc-placeholder\" style=\"padding:16px; font-size:13px; color:#FCE49C; line-height:1.55;\">📡 होस्ट के स्टूडियो से लाइव स्ट्रीम जुड़ रहा है…<br/><span style=\"font-size:11.5px; color:rgba(255,249,236,0.75);\">(2–5 सेकंड प्रतीक्षा करें)</span></div>" +
         "</div>" +
         "<div class=\"font-royal\" style=\"font-size:19px; color:#F7DC8B; margin-bottom:6px;\">" + esc(v.title || "सजीव काव्य प्रसारण") + "</div>" +
@@ -16476,9 +16476,32 @@ function renderStudioPane() {
   var _compTimer = null;
   var _compCanvas = null;
   var _compCtx = null;
+  var _blurCanvas = null;
+  var _blurCtx = null;
   var _audioCtx = null;
   var _audioDest = null;
   var _audioSources = {};
+  var _bgmAudioEl = null;
+  var _bgmMediaNode = null;
+  var _bgmGainNode = null;
+  var _synthNodes = [];
+
+  var STUDIO_FILTERS = [
+    { id: "none", label: "✨ सामान्य (Ultra HD)", css: "contrast(1.04) saturate(1.05)" },
+    { id: "beauty", label: "🌸 ब्यूटी ग्लो (Soft)", css: "brightness(1.07) contrast(1.03) saturate(1.12)" },
+    { id: "golden", label: "🌅 सुनहरी शाम (Warm)", css: "brightness(1.05) contrast(1.08) sepia(0.18) saturate(1.25)" },
+    { id: "cinema", label: "🎬 सिनेमा प्रो (HDR)", css: "contrast(1.18) saturate(1.15) brightness(1.02)" },
+    { id: "royal", label: "👑 शाही महफ़िल", css: "contrast(1.12) saturate(1.22) hue-rotate(-6deg) brightness(1.04)" },
+    { id: "moon", label: "🌙 नील रात्रि", css: "contrast(1.10) saturate(0.92) brightness(1.03) hue-rotate(12deg)" },
+    { id: "classic", label: "🎞️ क्लासिक (B&W)", css: "grayscale(1) contrast(1.18) brightness(1.05)" }
+  ];
+
+  function getFilterCssById(fid) {
+    for (var i = 0; i < STUDIO_FILTERS.length; i++) {
+      if (STUDIO_FILTERS[i].id === fid) return STUDIO_FILTERS[i].css;
+    }
+    return "none";
+  }
 
   function getLiveRtcConfig() {
     var servers = [
@@ -16518,7 +16541,10 @@ function renderStudioPane() {
     }
     if (!st.subMode) st.subMode = "live";
     if (!st.orientation) st.orientation = "horizontal";
-    if (st.fullCover === undefined) st.fullCover = true;
+    if (st.fullCover === undefined) st.fullCover = false; // Default Fit+Ambient Blur prevents over-zooming on mobile!
+    if (st.portraitMode === undefined) st.portraitMode = true; // Inbuilt Portrait Soft-Bokeh active by default
+    if (!st.videoFilter) st.videoFilter = "beauty";
+    if (st.mirrorFront === undefined) st.mirrorFront = true;
     if (st.liveFullscreen === undefined) st.liveFullscreen = false;
     if (!st.facingMode) st.facingMode = "user";
     if (!st.selectedVideoDeviceId) st.selectedVideoDeviceId = "";
@@ -16540,7 +16566,11 @@ function renderStudioPane() {
     if (!st.guestJoinName) st.guestJoinName = "";
     if (!st.guestJoinCode) st.guestJoinCode = "";
     if (!st.isGuestConnected) st.isGuestConnected = false;
-    if (!st.mediaStatusText) st.mediaStatusText = "कैमरा/माइक तैयार — ‘📷 कैमरा’ या ‘🔴 लाइव शुरू करें’ दबाएँ";
+    if (st.bgmVolume === undefined) st.bgmVolume = 0.25;
+    if (st.bgmPlaying === undefined) st.bgmPlaying = false;
+    if (!st.bgmName) st.bgmName = "";
+    if (!st.bgmPreset) st.bgmPreset = "none";
+    if (!st.mediaStatusText) st.mediaStatusText = "Ultra HD कैमरा/माइक तैयार — ‘📷 कैमरा’ या ‘🔴 लाइव शुरू करें’ दबाएँ";
     if (!Array.isArray(st.savedLives)) st.savedLives = [];
     if (!st.pendingEndChoice) st.pendingEndChoice = false;
     return st;
@@ -16550,9 +16580,7 @@ function renderStudioPane() {
     var tabManch = document.getElementById("tab-manch");
     if (!tabManch) return;
     Array.prototype.forEach.call(tabManch.children, function(ch) {
-      if (ch.id !== "manch-studio") {
-        ch.style.display = "";
-      }
+      if (ch.id !== "manch-studio") ch.style.display = "";
     });
   }
   window.restoreManchGridAndTabs = restoreManchGridAndTabs;
@@ -16564,9 +16592,22 @@ function renderStudioPane() {
     if (st) st.cameraStream = null;
   }
 
+  function stopSynthMusic() {
+    _synthNodes.forEach(function(n) {
+      try { if (n.stop) n.stop(); } catch (e) {}
+      try { if (n.disconnect) n.disconnect(); } catch (e) {}
+    });
+    _synthNodes = [];
+  }
+
   function stopCompositor(st) {
     clearInterval(_compTimer);
     _compTimer = null;
+    stopSynthMusic();
+    if (_bgmAudioEl) {
+      try { _bgmAudioEl.pause(); } catch (e) {}
+    }
+    if (st) st.bgmPlaying = false;
     if (st && st.broadcastStream && st.broadcastStream.getTracks) {
       try { st.broadcastStream.getTracks().forEach(function(t) { t.stop(); }); } catch (e) {}
     }
@@ -16579,58 +16620,36 @@ function renderStudioPane() {
       try { _audioCtx.close(); } catch (e) {}
       _audioCtx = null;
       _audioDest = null;
+      _bgmMediaNode = null;
+      _bgmGainNode = null;
     }
   }
 
-  function drawVideoCover(ctx, videoEl, dx, dy, dw, dh, fitMode) {
-    if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
-      ctx.fillStyle = "#16080C";
-      ctx.fillRect(dx, dy, dw, dh);
-      return;
+  function ensureAudioContext() {
+    var AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!_audioCtx) {
+      _audioCtx = new AudioCtx();
+      _audioDest = _audioCtx.createMediaStreamDestination();
+      _bgmGainNode = _audioCtx.createGain();
+      var st = ensureStudioState();
+      _bgmGainNode.gain.value = Number(st.bgmVolume || 0.25);
+      _bgmGainNode.connect(_audioDest);
+      _bgmGainNode.connect(_audioCtx.destination);
     }
-    var vw = videoEl.videoWidth;
-    var vh = videoEl.videoHeight;
-    var vr = vw / vh;
-    var dr = dw / dh;
-    var sx = 0, sy = 0, sw = vw, sh = vh;
-    if (fitMode === "contain") {
-      ctx.fillStyle = "#090507";
-      ctx.fillRect(dx, dy, dw, dh);
-      var nw = dw, nh = dh, nx = dx, ny = dy;
-      if (vr > dr) {
-        nh = dw / vr;
-        ny = dy + (dh - nh) / 2;
-      } else {
-        nw = dh * vr;
-        nx = dx + (dw - nw) / 2;
-      }
-      ctx.drawImage(videoEl, 0, 0, vw, vh, nx, ny, nw, nh);
-    } else {
-      if (vr > dr) {
-        sw = vh * dr;
-        sx = (vw - sw) / 2;
-      } else {
-        sh = vw / dr;
-        sy = (vh - sh) / 2;
-      }
-      ctx.drawImage(videoEl, sx, sy, sw, sh, dx, dy, dw, dh);
-    }
+    if (_audioCtx.state === "suspended") _audioCtx.resume().catch(function() {});
+    return _audioCtx;
   }
 
   function syncAudioMix(st) {
     try {
-      var AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!_audioCtx) {
-        _audioCtx = new AudioCtx();
-        _audioDest = _audioCtx.createMediaStreamDestination();
-      }
-      if (_audioCtx.state === "suspended") _audioCtx.resume().catch(function() {});
+      var ctx = ensureAudioContext();
+      if (!ctx || !_audioDest) return;
+      if (_bgmGainNode) _bgmGainNode.gain.value = Number(st.bgmVolume !== undefined ? st.bgmVolume : 0.25);
 
-      // Host mic
       if (st.cameraStream && st.cameraStream.getAudioTracks && st.cameraStream.getAudioTracks().length > 0 && !st.isMicMuted) {
         if (!_audioSources["host"]) {
-          var hs = _audioCtx.createMediaStreamSource(new MediaStream([st.cameraStream.getAudioTracks()[0]]));
+          var hs = ctx.createMediaStreamSource(new MediaStream([st.cameraStream.getAudioTracks()[0]]));
           hs.connect(_audioDest);
           _audioSources["host"] = hs;
         }
@@ -16639,12 +16658,11 @@ function renderStudioPane() {
         delete _audioSources["host"];
       }
 
-      // Active on-stage guests audio
       (st.guests || []).forEach(function(g) {
         var key = "guest_" + g.id;
         if (g.onStage && !g.muted && g.stream && g.stream.getAudioTracks && g.stream.getAudioTracks().length > 0) {
           if (!_audioSources[key]) {
-            var gs = _audioCtx.createMediaStreamSource(new MediaStream([g.stream.getAudioTracks()[0]]));
+            var gs = ctx.createMediaStreamSource(new MediaStream([g.stream.getAudioTracks()[0]]));
             gs.connect(_audioDest);
             _audioSources[key] = gs;
           }
@@ -16655,16 +16673,209 @@ function renderStudioPane() {
       });
     } catch (e) {}
   }
+  window.syncAudioMix = syncAudioMix;
+
+  /* ================= BACKGROUND MUSIC ENGINE (MP3 + INBUILT POETIC AMBIENCE) ================= */
+  window.onStudioBgmFileSelected = function(inputEl) {
+    var st = ensureStudioState();
+    var file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    stopSynthMusic();
+    st.bgmPreset = "file";
+    st.bgmName = file.name;
+    var url = URL.createObjectURL(file);
+    if (!_bgmAudioEl) {
+      _bgmAudioEl = document.createElement("audio");
+      _bgmAudioEl.loop = true;
+      _bgmAudioEl.crossOrigin = "anonymous";
+    }
+    _bgmAudioEl.src = url;
+    var ctx = ensureAudioContext();
+    if (ctx && !_bgmMediaNode) {
+      try {
+        _bgmMediaNode = ctx.createMediaElementSource(_bgmAudioEl);
+        _bgmMediaNode.connect(_bgmGainNode);
+      } catch (e) {}
+    }
+    _bgmAudioEl.play().then(function() {
+      st.bgmPlaying = true;
+      if (typeof showToast === "function") showToast("🎵 बैकग्राउंड म्यूज़िक चालू: " + file.name);
+      if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    }).catch(function() {
+      if (typeof showToast === "function") showToast("संगीत चलाने के लिए ‘▶️ चलाएँ’ दबाएँ");
+    });
+  };
+
+  window.playStudioPresetMusic = function(presetId) {
+    var st = ensureStudioState();
+    stopSynthMusic();
+    if (_bgmAudioEl) { try { _bgmAudioEl.pause(); } catch (e) {} }
+    if (presetId === "none") {
+      st.bgmPreset = "none";
+      st.bgmPlaying = false;
+      st.bgmName = "";
+      if (typeof showToast === "function") showToast("🔇 बैकग्राउंड म्यूज़िक बंद");
+      if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+      return;
+    }
+    var ctx = ensureAudioContext();
+    if (!ctx || !_bgmGainNode) return;
+    st.bgmPreset = presetId;
+    st.bgmPlaying = true;
+    var freqs = presetId === "tanpura" ? [130.81, 196.00, 261.63, 392.00] : [174.61, 220.00, 261.63, 329.63];
+    st.bgmName = presetId === "tanpura" ? "🪕 शास्त्रीय तानपूरा (महफ़िल)" : "🎹 शांत काव्य पैड (सॉफ्ट)";
+    freqs.forEach(function(f, idx) {
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      osc.type = presetId === "tanpura" ? (idx % 2 === 0 ? "triangle" : "sine") : "sine";
+      osc.frequency.value = f;
+      g.gain.value = 0.08 / (idx + 1);
+      osc.connect(g);
+      g.connect(_bgmGainNode);
+      osc.start();
+      _synthNodes.push(osc, g);
+    });
+    if (typeof showToast === "function") showToast("🎵 " + st.bgmName + " लाइव स्ट्रीम में जुड़ गया ✓");
+    if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+  };
+
+  window.toggleStudioBgmPlay = function() {
+    var st = ensureStudioState();
+    if (st.bgmPreset === "file" && _bgmAudioEl) {
+      if (st.bgmPlaying) {
+        _bgmAudioEl.pause();
+        st.bgmPlaying = false;
+      } else {
+        ensureAudioContext();
+        _bgmAudioEl.play().catch(function() {});
+        st.bgmPlaying = true;
+      }
+    } else if (st.bgmPreset === "tanpura" || st.bgmPreset === "pad") {
+      if (st.bgmPlaying) {
+        stopSynthMusic();
+        st.bgmPlaying = false;
+      } else {
+        window.playStudioPresetMusic(st.bgmPreset);
+        return;
+      }
+    } else {
+      window.playStudioPresetMusic("tanpura");
+      return;
+    }
+    if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+  };
+
+  window.setStudioBgmVolume = function(val) {
+    var st = ensureStudioState();
+    st.bgmVolume = Math.max(0, Math.min(1, Number(val || 0)));
+    if (_bgmGainNode) _bgmGainNode.gain.value = st.bgmVolume;
+    var lbl = document.getElementById("studio-bgm-vol-lbl");
+    if (lbl) lbl.textContent = Math.round(st.bgmVolume * 100) + "%";
+  };
+
+  /* ================= ULTRA HD VIDEO DRAWING (ZERO DISTORTION + PORTRAIT BOKEH + FILTERS) ================= */
+  function drawVideoSmart(ctx, videoEl, dx, dy, dw, dh, fitMode, mirrorX, filterCss, portraitOn) {
+    if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
+      ctx.fillStyle = "#14070B";
+      ctx.fillRect(dx, dy, dw, dh);
+      return;
+    }
+    var vw = videoEl.videoWidth;
+    var vh = videoEl.videoHeight;
+    var vr = vw / vh;
+    var dr = dw / dh;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(dx, dy, dw, dh);
+    ctx.clip();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+
+    var activeFilter = (filterCss && filterCss !== "none") ? filterCss : "none";
+
+    // Ambient soft-blur background when in Fit mode (eliminates ugly black bars & prevents over-zooming!)
+    if (fitMode === "contain" && Math.abs(vr - dr) > 0.08) {
+      ctx.save();
+      ctx.filter = "blur(22px) brightness(0.55) saturate(1.15)";
+      var bgSw = vw, bgSh = vh, bgSx = 0, bgSy = 0;
+      if (vr > dr) { bgSw = vh * dr; bgSx = (vw - bgSw) / 2; }
+      else { bgSh = vw / dr; bgSy = (vh - bgSh) / 2; }
+      if (mirrorX) {
+        ctx.translate(dx + dw, dy);
+        ctx.scale(-1, 1);
+        ctx.drawImage(videoEl, bgSx, bgSy, bgSw, bgSh, 0, 0, dw, dh);
+      } else {
+        ctx.drawImage(videoEl, bgSx, bgSy, bgSw, bgSh, dx, dy, dw, dh);
+      }
+      ctx.restore();
+    }
+
+    // Main sharp foreground video
+    ctx.save();
+    ctx.filter = activeFilter;
+    if (fitMode === "contain") {
+      var nw = dw, nh = dh, nx = dx, ny = dy;
+      if (vr > dr) {
+        nh = dw / vr;
+        ny = dy + (dh - nh) / 2;
+      } else {
+        nw = dh * vr;
+        nx = dx + (dw - nw) / 2;
+      }
+      if (mirrorX) {
+        ctx.translate(nx + nw, ny);
+        ctx.scale(-1, 1);
+        ctx.drawImage(videoEl, 0, 0, vw, vh, 0, 0, nw, nh);
+      } else {
+        ctx.drawImage(videoEl, 0, 0, vw, vh, nx, ny, nw, nh);
+      }
+    } else {
+      var sx = 0, sy = 0, sw = vw, sh = vh;
+      if (vr > dr) {
+        sw = vh * dr;
+        sx = (vw - sw) / 2;
+      } else {
+        sh = vw / dr;
+        sy = (vh - sh) / 2;
+      }
+      if (mirrorX) {
+        ctx.translate(dx + dw, dy);
+        ctx.scale(-1, 1);
+        ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, dw, dh);
+      } else {
+        ctx.drawImage(videoEl, sx, sy, sw, sh, dx, dy, dw, dh);
+      }
+    }
+    ctx.restore();
+
+    // Inbuilt Portrait Mode: Soft studio vignette + subtle warm center highlight for DSLR depth look
+    if (portraitOn) {
+      var cx = dx + dw * 0.5;
+      var cy = dy + dh * 0.44;
+      var rInner = Math.min(dw, dh) * 0.30;
+      var rOuter = Math.max(dw, dh) * 0.72;
+      var vig = ctx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
+      vig.addColorStop(0, "rgba(255, 248, 232, 0.04)");
+      vig.addColorStop(0.65, "rgba(0, 0, 0, 0.08)");
+      vig.addColorStop(1, "rgba(12, 4, 8, 0.48)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(dx, dy, dw, dh);
+    }
+
+    ctx.restore();
+  }
 
   function ensureCompositorRunning(st) {
     if (!st.cameraStream) return null;
     var isVert = (st.orientation === "vertical");
-    var targetW = isVert ? 480 : 854;
-    var targetH = isVert ? 854 : 480;
+    // True HD 720p canvas (1280x720 horizontal / 720x1280 vertical)
+    var targetW = isVert ? 720 : 1280;
+    var targetH = isVert ? 1280 : 720;
 
     if (!_compCanvas) {
       _compCanvas = document.createElement("canvas");
-      _compCtx = _compCanvas.getContext("2d");
+      _compCtx = _compCanvas.getContext("2d", { alpha: false });
     }
     var sizeChanged = (_compCanvas.width !== targetW || _compCanvas.height !== targetH);
     if (sizeChanged) {
@@ -16690,98 +16901,92 @@ function renderStudioPane() {
         var cur = ensureStudioState();
         if (!cur.cameraStream || !_compCtx) return;
         var vert = (cur.orientation === "vertical");
-        var W = vert ? 480 : 854;
-        var H = vert ? 854 : 480;
+        var W = vert ? 720 : 1280;
+        var H = vert ? 1280 : 720;
         if (_compCanvas.width !== W || _compCanvas.height !== H) {
           _compCanvas.width = W;
           _compCanvas.height = H;
         }
-        var fitMode = (cur.fullCover !== false) ? "cover" : "contain";
+        var fitMode = cur.fullCover ? "cover" : "contain";
+        var mirrorHost = (cur.facingMode !== "environment" && !cur.selectedVideoDeviceId && cur.mirrorFront !== false);
+        var fCss = getFilterCssById(cur.videoFilter || "none");
+        var pMode = !!cur.portraitMode;
         var activeGuests = (cur.guests || []).filter(function(g) { return g.onStage && g.videoEl && g.videoEl.readyState >= 2; });
 
         _compCtx.fillStyle = "#090507";
         _compCtx.fillRect(0, 0, W, H);
 
         if (activeGuests.length === 0) {
-          drawVideoCover(_compCtx, window._hostSourceVideo, 0, 0, W, H, fitMode);
+          drawVideoSmart(_compCtx, window._hostSourceVideo, 0, 0, W, H, fitMode, mirrorHost, fCss, pMode);
         } else if (cur.guestLayout === "pip") {
-          drawVideoCover(_compCtx, window._hostSourceVideo, 0, 0, W, H, fitMode);
-          var pw = vert ? Math.round(W * 0.38) : Math.round(W * 0.30);
+          drawVideoSmart(_compCtx, window._hostSourceVideo, 0, 0, W, H, fitMode, mirrorHost, fCss, pMode);
+          var pw = vert ? Math.round(W * 0.36) : Math.round(W * 0.28);
           var ph = vert ? Math.round(H * 0.24) : Math.round(H * 0.34);
-          var px = W - pw - 14;
-          var py = 14;
+          var px = W - pw - 20;
+          var py = 20;
           _compCtx.save();
+          drawVideoSmart(_compCtx, activeGuests[0].videoEl, px, py, pw, ph, "cover", false, fCss, false);
           _compCtx.strokeStyle = "#F7DC8B";
-          _compCtx.lineWidth = 3;
-          drawVideoCover(_compCtx, activeGuests[0].videoEl, px, py, pw, ph, "cover");
+          _compCtx.lineWidth = 4;
           _compCtx.strokeRect(px, py, pw, ph);
-          _compCtx.fillStyle = "rgba(20,8,12,0.8)";
-          _compCtx.fillRect(px, py + ph - 22, pw, 22);
-          _compCtx.fillStyle = "#FCE49C";
-          _compCtx.font = "bold 12px sans-serif";
-          _compCtx.fillText(activeGuests[0].name || "अतिथि", px + 6, py + ph - 7);
+          drawNamePill(_compCtx, activeGuests[0].name || "अतिथि", px + 8, py + ph - 34);
           _compCtx.restore();
         } else {
-          // Clean Split Screen (Horizontal = Left/Right, Vertical = Top/Bottom)
-          var slots = [{ videoEl: window._hostSourceVideo, name: cur.lowerThirdPoet || "होस्ट" }];
+          var slots = [{ videoEl: window._hostSourceVideo, name: cur.lowerThirdPoet || "होस्ट", mirror: mirrorHost }];
           activeGuests.slice(0, 3).forEach(function(g) {
-            slots.push({ videoEl: g.videoEl, name: g.name || "अतिथि" });
+            slots.push({ videoEl: g.videoEl, name: g.name || "अतिथि", mirror: false });
           });
           var count = slots.length;
           if (!vert) {
             if (count === 2) {
               var hw = Math.floor(W / 2);
-              drawVideoCover(_compCtx, slots[0].videoEl, 0, 0, hw, H, "cover");
-              drawVideoCover(_compCtx, slots[1].videoEl, hw, 0, W - hw, H, "cover");
+              drawVideoSmart(_compCtx, slots[0].videoEl, 0, 0, hw, H, "cover", slots[0].mirror, fCss, pMode);
+              drawVideoSmart(_compCtx, slots[1].videoEl, hw, 0, W - hw, H, "cover", false, fCss, pMode);
               _compCtx.fillStyle = "#F7DC8B";
-              _compCtx.fillRect(hw - 1, 0, 2, H);
-              drawNamePill(_compCtx, slots[0].name, 10, H - 36);
-              drawNamePill(_compCtx, slots[1].name, hw + 10, H - 36);
+              _compCtx.fillRect(hw - 2, 0, 4, H);
+              drawNamePill(_compCtx, slots[0].name, 16, H - 48);
+              drawNamePill(_compCtx, slots[1].name, hw + 16, H - 48);
             } else {
-              var gw = Math.floor(W / 2);
-              var gh = Math.floor(H / 2);
+              var gw = Math.floor(W / 2), gh = Math.floor(H / 2);
               slots.forEach(function(sl, i) {
-                var cx = (i % 2) * gw;
-                var cy = Math.floor(i / 2) * gh;
-                drawVideoCover(_compCtx, sl.videoEl, cx, cy, gw, gh, "cover");
-                drawNamePill(_compCtx, sl.name, cx + 8, cy + gh - 30);
+                var cx = (i % 2) * gw, cy = Math.floor(i / 2) * gh;
+                drawVideoSmart(_compCtx, sl.videoEl, cx, cy, gw, gh, "cover", sl.mirror, fCss, false);
+                drawNamePill(_compCtx, sl.name, cx + 12, cy + gh - 40);
               });
               _compCtx.fillStyle = "#F7DC8B";
-              _compCtx.fillRect(gw - 1, 0, 2, H);
-              _compCtx.fillRect(0, gh - 1, W, 2);
+              _compCtx.fillRect(gw - 2, 0, 4, H);
+              _compCtx.fillRect(0, gh - 2, W, 4);
             }
           } else {
             if (count === 2) {
               var hh = Math.floor(H / 2);
-              drawVideoCover(_compCtx, slots[0].videoEl, 0, 0, W, hh, "cover");
-              drawVideoCover(_compCtx, slots[1].videoEl, 0, hh, W, H - hh, "cover");
+              drawVideoSmart(_compCtx, slots[0].videoEl, 0, 0, W, hh, "cover", slots[0].mirror, fCss, pMode);
+              drawVideoSmart(_compCtx, slots[1].videoEl, 0, hh, W, H - hh, "cover", false, fCss, pMode);
               _compCtx.fillStyle = "#F7DC8B";
-              _compCtx.fillRect(0, hh - 1, W, 2);
-              drawNamePill(_compCtx, slots[0].name, 10, hh - 34);
-              drawNamePill(_compCtx, slots[1].name, 10, H - 36);
+              _compCtx.fillRect(0, hh - 2, W, 4);
+              drawNamePill(_compCtx, slots[0].name, 16, hh - 46);
+              drawNamePill(_compCtx, slots[1].name, 16, H - 48);
             } else {
-              var vw2 = Math.floor(W / 2);
-              var vh2 = Math.floor(H / 2);
+              var vw2 = Math.floor(W / 2), vh2 = Math.floor(H / 2);
               slots.forEach(function(sl, i) {
-                var cx = (i % 2) * vw2;
-                var cy = Math.floor(i / 2) * vh2;
-                drawVideoCover(_compCtx, sl.videoEl, cx, cy, vw2, vh2, "cover");
-                drawNamePill(_compCtx, sl.name, cx + 6, cy + vh2 - 28);
+                var cx = (i % 2) * vw2, cy = Math.floor(i / 2) * vh2;
+                drawVideoSmart(_compCtx, sl.videoEl, cx, cy, vw2, vh2, "cover", sl.mirror, fCss, false);
+                drawNamePill(_compCtx, sl.name, cx + 10, cy + vh2 - 38);
               });
               _compCtx.fillStyle = "#F7DC8B";
-              _compCtx.fillRect(vw2 - 1, 0, 2, H);
-              _compCtx.fillRect(0, vh2 - 1, W, 2);
+              _compCtx.fillRect(vw2 - 2, 0, 4, H);
+              _compCtx.fillRect(0, vh2 - 2, W, 4);
             }
           }
         }
-      }, 42);
+      }, 33); // 30 FPS smooth Ultra HD rendering
     }
 
     if (!st.broadcastStream || sizeChanged) {
       if (st.broadcastStream && st.broadcastStream.getTracks) {
         try { st.broadcastStream.getTracks().forEach(function(t) { t.stop(); }); } catch (e) {}
       }
-      var capStream = _compCanvas.captureStream ? _compCanvas.captureStream(24) : st.cameraStream;
+      var capStream = _compCanvas.captureStream ? _compCanvas.captureStream(30) : st.cameraStream;
       var combined = new MediaStream();
       if (capStream && capStream.getVideoTracks && capStream.getVideoTracks().length > 0) {
         combined.addTrack(capStream.getVideoTracks()[0]);
@@ -16796,23 +17001,36 @@ function renderStudioPane() {
       st.broadcastStream = combined;
       replaceTracksInBroadcasterPeers(st.broadcastStream);
     }
-
     return st.broadcastStream;
   }
 
   function drawNamePill(ctx, text, x, y) {
     ctx.save();
-    ctx.font = "bold 13px sans-serif";
-    var label = String(text || "").slice(0, 22);
+    ctx.font = "bold 18px sans-serif";
+    var label = String(text || "").slice(0, 24);
     var tw = ctx.measureText(label).width;
-    ctx.fillStyle = "rgba(45, 7, 13, 0.82)";
-    ctx.fillRect(x, y, tw + 16, 24);
+    ctx.fillStyle = "rgba(45, 7, 13, 0.85)";
+    ctx.fillRect(x, y, tw + 22, 32);
     ctx.strokeStyle = "#F7DC8B";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x, y, tw + 16, 24);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, y, tw + 22, 32);
     ctx.fillStyle = "#FCE49C";
-    ctx.fillText(label, x + 8, y + 16);
+    ctx.fillText(label, x + 11, y + 22);
     ctx.restore();
+  }
+
+  function boostVideoSenderBitrate(pc) {
+    try {
+      if (!pc || !pc.getSenders) return;
+      pc.getSenders().forEach(function(sender) {
+        if (sender.track && sender.track.kind === "video" && sender.getParameters && sender.setParameters) {
+          var params = sender.getParameters();
+          if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+          params.encodings[0].maxBitrate = 2200000; // 2.2 Mbps Ultra HD quality
+          sender.setParameters(params).catch(function() {});
+        }
+      });
+    } catch (e) {}
   }
 
   function replaceTracksInBroadcasterPeers(newStream) {
@@ -16823,13 +17041,10 @@ function renderStudioPane() {
       var pc = _broadcasterPcs[vid];
       if (!pc || !pc.getSenders) return;
       pc.getSenders().forEach(function(sender) {
-        if (sender.track && sender.track.kind === "video" && vTrack) {
-          sender.replaceTrack(vTrack).catch(function() {});
-        }
-        if (sender.track && sender.track.kind === "audio" && aTrack) {
-          sender.replaceTrack(aTrack).catch(function() {});
-        }
+        if (sender.track && sender.track.kind === "video" && vTrack) sender.replaceTrack(vTrack).catch(function() {});
+        if (sender.track && sender.track.kind === "audio" && aTrack) sender.replaceTrack(aTrack).catch(function() {});
       });
+      boostVideoSenderBitrate(pc);
     });
   }
 
@@ -16871,22 +17086,14 @@ function renderStudioPane() {
     _broadcasterUnsub = null;
     try { if (typeof _guestHostUnsub === "function") _guestHostUnsub(); } catch (e) {}
     _guestHostUnsub = null;
-    Object.keys(_broadcasterPcs).forEach(function(vid) {
-      try { _broadcasterPcs[vid].close(); } catch (e) {}
-    });
+    Object.keys(_broadcasterPcs).forEach(function(vid) { try { _broadcasterPcs[vid].close(); } catch (e) {} });
     _broadcasterPcs = {};
-    Object.keys(_guestHostPcs).forEach(function(gid) {
-      try { _guestHostPcs[gid].close(); } catch (e) {}
-    });
+    Object.keys(_guestHostPcs).forEach(function(gid) { try { _guestHostPcs[gid].close(); } catch (e) {} });
     _guestHostPcs = {};
     var st = ensureStudioState();
     st.guests = [];
     if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined") {
-      db.collection(ROOT_COL).doc("live_webrtc_room").set({
-        active: false,
-        sessionId: "",
-        updatedAt: Date.now()
-      }, { merge: true }).catch(function() {});
+      db.collection(ROOT_COL).doc("live_webrtc_room").set({ active: false, sessionId: "", updatedAt: Date.now() }, { merge: true }).catch(function() {});
     }
   }
 
@@ -16895,19 +17102,13 @@ function renderStudioPane() {
     _viewerUnsub = null;
     try { if (typeof _viewerRelayUnsub === "function") _viewerRelayUnsub(); } catch (e) {}
     _viewerRelayUnsub = null;
-    if (_viewerPc) {
-      try { _viewerPc.close(); } catch (e) {}
-      _viewerPc = null;
-    }
+    if (_viewerPc) { try { _viewerPc.close(); } catch (e) {} _viewerPc = null; }
   }
 
   function cleanupGuestSelfWebRTC() {
     try { if (typeof _guestSelfUnsub === "function") _guestSelfUnsub(); } catch (e) {}
     _guestSelfUnsub = null;
-    if (_guestSelfPc) {
-      try { _guestSelfPc.close(); } catch (e) {}
-      _guestSelfPc = null;
-    }
+    if (_guestSelfPc) { try { _guestSelfPc.close(); } catch (e) {} _guestSelfPc = null; }
     var st = ensureStudioState();
     st.isGuestConnected = false;
     if (st.guestLocalStream && st.guestLocalStream.getTracks) {
@@ -16925,9 +17126,8 @@ function renderStudioPane() {
     var remoteSet = false;
 
     if (stream && stream.getTracks) {
-      stream.getTracks().forEach(function(track) {
-        try { pc.addTrack(track, stream); } catch (e) {}
-      });
+      stream.getTracks().forEach(function(track) { try { pc.addTrack(track, stream); } catch (e) {} });
+      boostVideoSenderBitrate(pc);
     }
 
     pc.onicecandidate = function(ev) {
@@ -16949,11 +17149,7 @@ function renderStudioPane() {
     pc.createOffer({ offerToReceiveAudio: false, offerToReceiveVideo: false })
       .then(function(offer) {
         return pc.setLocalDescription(offer).then(function() {
-          return viewerRef.set({
-            offer: { type: offer.type, sdp: offer.sdp },
-            hostReady: true,
-            updatedAt: Date.now()
-          }, { merge: true });
+          return viewerRef.set({ offer: { type: offer.type, sdp: offer.sdp }, hostReady: true, updatedAt: Date.now() }, { merge: true });
         });
       })
       .catch(function() {});
@@ -16977,11 +17173,8 @@ function renderStudioPane() {
         if (chg.type === "added") {
           var cd = chg.doc.data() || {};
           if (cd.candidate) {
-            if (remoteSet) {
-              pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
-            } else {
-              pendingIce.push(cd.candidate);
-            }
+            if (remoteSet) pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
+            else pendingIce.push(cd.candidate);
           }
         }
       });
@@ -16990,7 +17183,7 @@ function renderStudioPane() {
     return pc;
   }
 
-  /* ================= HOST ↔ GUEST WEBRTC ENGINE ================= */
+  /* ================= HOST <-> GUEST WEBRTC ENGINE ================= */
   function acceptGuestPeerOnHost(guestDocId, guestRef, guestData, st) {
     if (_guestHostPcs[guestDocId]) return;
     if (typeof RTCPeerConnection === "undefined") return;
@@ -17001,9 +17194,7 @@ function renderStudioPane() {
 
     var hostStream = st.cameraStream || st.broadcastStream;
     if (hostStream && hostStream.getTracks) {
-      hostStream.getTracks().forEach(function(track) {
-        try { pc.addTrack(track, hostStream); } catch (e) {}
-      });
+      hostStream.getTracks().forEach(function(track) { try { pc.addTrack(track, hostStream); } catch (e) {} });
     }
 
     var remoteGuestStream = new MediaStream();
@@ -17050,12 +17241,8 @@ function renderStudioPane() {
     };
 
     pc.onconnectionstatechange = function() {
-      if (pc.connectionState === "connected") {
-        gEntry.status = "🟢 स्टेज पर जुड़ा";
-        syncAudioMix(st);
-      } else if (pc.connectionState === "failed" || pc.connectionState === "closed" || pc.connectionState === "disconnected") {
-        gEntry.status = "⚠️ डिस्कनेक्ट";
-      }
+      if (pc.connectionState === "connected") { gEntry.status = "🟢 स्टेज पर जुड़ा"; syncAudioMix(st); }
+      else if (pc.connectionState === "failed" || pc.connectionState === "closed" || pc.connectionState === "disconnected") gEntry.status = "⚠️ डिस्कनेक्ट";
     };
 
     if (guestData.offer && guestData.offer.sdp) {
@@ -17068,11 +17255,7 @@ function renderStudioPane() {
         })
         .then(function(ans) {
           return pc.setLocalDescription(ans).then(function() {
-            return guestRef.set({
-              answer: { type: ans.type, sdp: ans.sdp },
-              accepted: true,
-              updatedAt: Date.now()
-            }, { merge: true });
+            return guestRef.set({ answer: { type: ans.type, sdp: ans.sdp }, accepted: true, updatedAt: Date.now() }, { merge: true });
           });
         })
         .catch(function() {});
@@ -17083,11 +17266,8 @@ function renderStudioPane() {
         if (chg.type === "added") {
           var cd = chg.doc.data() || {};
           if (cd.candidate) {
-            if (remoteSet) {
-              pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
-            } else {
-              pendingIce.push(cd.candidate);
-            }
+            if (remoteSet) pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
+            else pendingIce.push(cd.candidate);
           }
         }
       });
@@ -17105,9 +17285,7 @@ function renderStudioPane() {
       snap.docChanges().forEach(function(chg) {
         if (chg.type === "added" || chg.type === "modified") {
           var gd = chg.doc.data() || {};
-          if (gd.active !== false && gd.offer && gd.offer.sdp) {
-            acceptGuestPeerOnHost(chg.doc.id, chg.doc.ref, gd, st);
-          }
+          if (gd.active !== false && gd.offer && gd.offer.sdp) acceptGuestPeerOnHost(chg.doc.id, chg.doc.ref, gd, st);
         }
       });
     });
@@ -17115,29 +17293,20 @@ function renderStudioPane() {
 
   window.toggleGuestOnStage = function(guestId) {
     var st = ensureStudioState();
-    (st.guests || []).forEach(function(g) {
-      if (g.id === guestId) g.onStage = !g.onStage;
-    });
+    (st.guests || []).forEach(function(g) { if (g.id === guestId) g.onStage = !g.onStage; });
     st.guestPoetName = (st.guests || []).filter(function(x) { return x.onStage; }).map(function(x) { return x.name; }).join(", ");
     syncAudioMix(st);
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
   };
-
   window.toggleGuestMute = function(guestId) {
     var st = ensureStudioState();
-    (st.guests || []).forEach(function(g) {
-      if (g.id === guestId) g.muted = !g.muted;
-    });
+    (st.guests || []).forEach(function(g) { if (g.id === guestId) g.muted = !g.muted; });
     syncAudioMix(st);
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
   };
-
   window.removeGuestFromStudio = function(guestId) {
     var st = ensureStudioState();
-    if (_guestHostPcs[guestId]) {
-      try { _guestHostPcs[guestId].close(); } catch (e) {}
-      delete _guestHostPcs[guestId];
-    }
+    if (_guestHostPcs[guestId]) { try { _guestHostPcs[guestId].close(); } catch (e) {} delete _guestHostPcs[guestId]; }
     st.guests = (st.guests || []).filter(function(g) { return g.id !== guestId; });
     st.guestPoetName = (st.guests || []).filter(function(x) { return x.onStage; }).map(function(x) { return x.name; }).join(", ");
     syncAudioMix(st);
@@ -17147,31 +17316,22 @@ function renderStudioPane() {
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
     if (typeof showToast === "function") showToast("अतिथि को स्टेज से हटाया गया");
   };
-
   window.copyGuestInviteLink = function() {
     var st = ensureStudioState();
-    var baseUrl = window.location.origin + window.location.pathname;
-    var link = baseUrl + "?guest_room=" + encodeURIComponent(st.guestRoomCode);
+    var link = window.location.origin + window.location.pathname + "?guest_room=" + encodeURIComponent(st.guestRoomCode);
     var msg = "🎙️ काव्य चौपाल लाइव स्टेज आमंत्रण\nरूम कोड: " + st.guestRoomCode + "\nसीधे जुड़ने का लिंक: " + link;
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(msg).then(function() {
         if (typeof showToast === "function") showToast("🔗 गेस्ट इनवाइट लिंक व कोड कॉपी हो गया ✓");
-      }).catch(function() {
-        prompt("गेस्ट इनवाइट लिंक कॉपी करें:", link);
-      });
-    } else {
-      prompt("गेस्ट इनवाइट लिंक कॉपी करें:", link);
-    }
+      }).catch(function() { prompt("गेस्ट इनवाइट लिंक कॉपी करें:", link); });
+    } else { prompt("गेस्ट इनवाइट लिंक कॉपी करें:", link); }
   };
-
   window.shareGuestInviteWhatsApp = function() {
     var st = ensureStudioState();
-    var baseUrl = window.location.origin + window.location.pathname;
-    var link = baseUrl + "?guest_room=" + encodeURIComponent(st.guestRoomCode);
+    var link = window.location.origin + window.location.pathname + "?guest_room=" + encodeURIComponent(st.guestRoomCode);
     var text = "🎙️ *काव्य चौपाल सजीव प्रसारण — अतिथि आमंत्रण*\n\nआपको लाइव स्टेज पर सह-कवि / अतिथि के रूप में आमंत्रित किया गया है।\n🔑 रूम कोड: *" + st.guestRoomCode + "*\n🔗 जुड़ने का लिंक: " + link;
     window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
   };
-
   window.joinAsStudioGuest = function() {
     var st = ensureStudioState();
     var nameInput = document.getElementById("studio-guest-join-name");
@@ -17179,43 +17339,31 @@ function renderStudioPane() {
     if (nameInput && nameInput.value.trim()) st.guestJoinName = nameInput.value.trim();
     if (codeInput && codeInput.value.trim()) st.guestJoinCode = codeInput.value.trim().toUpperCase();
     if (!st.guestJoinName) st.guestJoinName = "अतिथि कवि";
-    if (!st.guestJoinCode) {
-      if (typeof showToast === "function") showToast("कृपया होस्ट द्वारा दिया गया रूम कोड डालें");
-      return;
-    }
-    if (typeof db === "undefined" || !db || typeof ROOT_COL === "undefined") {
-      if (typeof showToast === "function") showToast("क्लाउड कनेक्शन उपलब्ध नहीं है");
-      return;
-    }
+    if (!st.guestJoinCode) { if (typeof showToast === "function") showToast("कृपया होस्ट द्वारा दिया गया रूम कोड डालें"); return; }
+    if (typeof db === "undefined" || !db || typeof ROOT_COL === "undefined") { if (typeof showToast === "function") showToast("क्लाउड कनेक्शन उपलब्ध नहीं है"); return; }
 
     cleanupGuestSelfWebRTC();
     var statusEl = document.getElementById("guest-join-status");
-    if (statusEl) statusEl.textContent = "📷 कैमरा व माइक शुरू कर रहे हैं…";
+    if (statusEl) statusEl.textContent = "📷 Ultra HD कैमरा व माइक शुरू कर रहे हैं…";
 
     navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "user" }, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } },
+      video: { facingMode: { ideal: "user" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
       audio: true
     }).then(function(stream) {
       st.guestLocalStream = stream;
       var myVid = document.getElementById("guest-self-preview-video");
-      if (myVid) {
-        myVid.srcObject = stream;
-        myVid.muted = true;
-        myVid.play().catch(function() {});
-      }
+      if (myVid) { myVid.srcObject = stream; myVid.muted = true; myVid.play().catch(function() {}); }
       if (statusEl) statusEl.textContent = "⚡ होस्ट के स्टूडियो से जुड़ रहा है…";
 
       var roomRef = db.collection(ROOT_COL).doc("live_webrtc_room");
       var guestId = "guest_" + Date.now() + "_" + Math.floor(Math.random() * 999);
       var gRef = roomRef.collection("guests").doc(guestId);
-
       var pc = new RTCPeerConnection(getLiveRtcConfig());
       _guestSelfPc = pc;
       var pendingIce = [];
       var remoteSet = false;
 
       stream.getTracks().forEach(function(t) { pc.addTrack(t, stream); });
-
       pc.ontrack = function(ev) {
         var hostVid = document.getElementById("guest-host-remote-video");
         if (hostVid && ev && ev.streams && ev.streams[0]) {
@@ -17228,60 +17376,36 @@ function renderStudioPane() {
         if (statusEl) statusEl.textContent = "🟢 आप होस्ट के लाइव स्टेज पर जुड़ गए हैं!";
         if (typeof showToast === "function") showToast("🟢 लाइव स्टेज पर सफलतापूर्वक जुड़ गए ✓");
       };
-
       pc.onicecandidate = function(ev) {
         if (ev && ev.candidate) {
-          gRef.collection("guest_candidates").add({
-            candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate,
-            createdAt: Date.now()
-          }).catch(function() {});
+          gRef.collection("guest_candidates").add({ candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate, createdAt: Date.now() }).catch(function() {});
         }
       };
-
       pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true })
         .then(function(offer) {
           return pc.setLocalDescription(offer).then(function() {
-            return gRef.set({
-              active: true,
-              name: st.guestJoinName,
-              roomCode: st.guestJoinCode,
-              offer: { type: offer.type, sdp: offer.sdp },
-              createdAt: Date.now(),
-              updatedAt: Date.now()
-            });
+            return gRef.set({ active: true, name: st.guestJoinName, roomCode: st.guestJoinCode, offer: { type: offer.type, sdp: offer.sdp }, createdAt: Date.now(), updatedAt: Date.now() });
           });
-        })
-        .catch(function() {});
+        }).catch(function() {});
 
       _guestSelfUnsub = gRef.onSnapshot(function(snap) {
         if (!snap.exists) return;
         var d = snap.data() || {};
-        if (d.active === false) {
-          cleanupGuestSelfWebRTC();
-          if (statusEl) statusEl.textContent = "होस्ट द्वारा सत्र समाप्त किया गया";
-          return;
-        }
+        if (d.active === false) { cleanupGuestSelfWebRTC(); if (statusEl) statusEl.textContent = "होस्ट द्वारा सत्र समाप्त किया गया"; return; }
         if (d.answer && d.answer.sdp && !remoteSet && pc.signalingState !== "stable") {
           remoteSet = true;
           pc.setRemoteDescription(new RTCSessionDescription(d.answer))
-            .then(function() {
-              pendingIce.forEach(function(c) { pc.addIceCandidate(new RTCIceCandidate(c)).catch(function() {}); });
-              pendingIce = [];
-            })
+            .then(function() { pendingIce.forEach(function(c) { pc.addIceCandidate(new RTCIceCandidate(c)).catch(function() {}); }); pendingIce = []; })
             .catch(function() { remoteSet = false; });
         }
       });
-
       gRef.collection("host_candidates").onSnapshot(function(snap) {
         snap.docChanges().forEach(function(chg) {
           if (chg.type === "added") {
             var cd = chg.doc.data() || {};
             if (cd.candidate) {
-              if (remoteSet) {
-                pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
-              } else {
-                pendingIce.push(cd.candidate);
-              }
+              if (remoteSet) pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
+              else pendingIce.push(cd.candidate);
             }
           }
         });
@@ -17291,7 +17415,6 @@ function renderStudioPane() {
       if (typeof showToast === "function") showToast("कृपया कैमरा व माइक की अनुमति दें");
     });
   };
-
   window.leaveStudioGuestStage = function() {
     cleanupGuestSelfWebRTC();
     if (typeof showToast === "function") showToast("आप अतिथि स्टेज से बाहर आ गए");
@@ -17326,9 +17449,7 @@ function renderStudioPane() {
       snap.docChanges().forEach(function(chg) {
         if (chg.type === "added" || chg.type === "modified") {
           var vd = chg.doc.data() || {};
-          if (vd.active !== false && vd.sessionId === sessId) {
-            createBroadcasterPeerForViewer(chg.doc.id, chg.doc.ref, activeStream);
-          }
+          if (vd.active !== false && vd.sessionId === sessId) createBroadcasterPeerForViewer(chg.doc.id, chg.doc.ref, activeStream);
         }
       });
     });
@@ -17352,31 +17473,29 @@ function renderStudioPane() {
     cleanupViewerWebRTC();
     var st = ensureStudioState();
     var vidEl = document.getElementById("viewer-live-rtc-video");
+    var relayImg = document.getElementById("viewer-live-relay-img");
     var phEl = document.getElementById("viewer-live-rtc-placeholder");
     var qEl = document.getElementById("viewer-live-stream-quality");
 
-    if (qEl) qEl.textContent = "⚡ जुड़ रहा है (2–5 सेकंड)…";
+    if (qEl) qEl.textContent = "⚡ Ultra HD स्ट्रीम जुड़ रहा है…";
 
     if (st.isLiveOnApp && (st.broadcastStream || st.cameraStream)) {
       applyViewerBoxOrientation(st.orientation || "horizontal");
+      if (relayImg) relayImg.style.display = "none";
       if (vidEl) {
         vidEl.srcObject = st.broadcastStream || st.cameraStream;
         vidEl.muted = false;
         vidEl.playsInline = true;
         vidEl.style.display = "block";
-        if (vidEl.play) vidEl.play().catch(function() {
-          vidEl.muted = true;
-          vidEl.play().catch(function() {});
-        });
+        if (vidEl.play) vidEl.play().catch(function() { vidEl.muted = true; vidEl.play().catch(function() {}); });
       }
       if (phEl) phEl.style.display = "none";
-      if (qEl) qEl.textContent = "🟢 LIVE Audio + Video (सीधा स्टेज)";
+      if (qEl) qEl.textContent = "🟢 LIVE Ultra HD (Audio + Video)";
       return;
     }
 
     if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined") {
       var roomRef = db.collection(ROOT_COL).doc("live_webrtc_room");
-
       roomRef.get().then(function(roomSnap) {
         var rData = roomSnap.exists ? (roomSnap.data() || {}) : {};
         if (rData.orientation) applyViewerBoxOrientation(rData.orientation);
@@ -17384,8 +17503,7 @@ function renderStudioPane() {
         if (!rData.active || !activeSess) {
           if (qEl) qEl.textContent = "📡 होस्ट लाइव प्रतीक्षा में";
           if (phEl) {
-            phEl.innerHTML =
-              "<div style=\"font-weight:800; color:#F7DC8B; margin-bottom:6px;\">📡 अभी होस्ट का लाइव स्ट्रीम सक्रिय नहीं है</div>" +
+            phEl.innerHTML = "<div style=\"font-weight:800; color:#F7DC8B; margin-bottom:6px;\">📡 अभी होस्ट का लाइव स्ट्रीम सक्रिय नहीं है</div>" +
               "<button type=\"button\" class=\"action-btn gold\" style=\"margin-top:8px; padding:6px 12px; font-size:12px;\" onclick=\"connectViewerToLiveStream()\">🔄 फिर से जांचें</button>";
           }
           return;
@@ -17393,13 +17511,7 @@ function renderStudioPane() {
 
         var viewerId = "viewer_" + Date.now() + "_" + Math.floor(Math.random() * 9999);
         var vRef = roomRef.collection("viewers").doc(viewerId);
-
-        vRef.set({
-          active: true,
-          sessionId: activeSess,
-          joinedAt: Date.now(),
-          updatedAt: Date.now()
-        }).catch(function() {});
+        vRef.set({ active: true, sessionId: activeSess, joinedAt: Date.now(), updatedAt: Date.now() }).catch(function() {});
 
         if (typeof RTCPeerConnection !== "undefined") {
           var pc = new RTCPeerConnection(getLiveRtcConfig());
@@ -17408,48 +17520,38 @@ function renderStudioPane() {
           var pendingHostIce = [];
           var remoteDescSet = false;
 
-          if (vidEl) {
-            vidEl.srcObject = remoteStream;
-            vidEl.playsInline = true;
-          }
+          if (vidEl) { vidEl.srcObject = remoteStream; vidEl.playsInline = true; }
 
           pc.ontrack = function(ev) {
+            if (relayImg) relayImg.style.display = "none";
             if (ev && ev.streams && ev.streams[0]) {
               if (vidEl) {
                 vidEl.srcObject = ev.streams[0];
                 vidEl.muted = false;
                 vidEl.style.display = "block";
-                vidEl.play().catch(function() {
-                  vidEl.muted = true;
-                  vidEl.play().catch(function() {});
-                });
+                vidEl.play().catch(function() { vidEl.muted = true; vidEl.play().catch(function() {}); });
               }
               if (phEl) phEl.style.display = "none";
-              if (qEl) qEl.textContent = "🟢 LIVE Real-Time Audio + Video";
+              if (qEl) qEl.textContent = "🟢 LIVE Ultra HD जुड़ा";
             } else if (ev && ev.track) {
               remoteStream.addTrack(ev.track);
-              if (vidEl) {
-                vidEl.style.display = "block";
-                vidEl.play().catch(function() {});
-              }
+              if (vidEl) { vidEl.style.display = "block"; vidEl.play().catch(function() {}); }
               if (phEl) phEl.style.display = "none";
-              if (qEl) qEl.textContent = "🟢 LIVE Real-Time Audio + Video";
+              if (qEl) qEl.textContent = "🟢 LIVE Ultra HD जुड़ा";
             }
           };
 
           pc.onicecandidate = function(ev) {
             if (ev && ev.candidate) {
-              vRef.collection("viewer_candidates").add({
-                candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate,
-                createdAt: Date.now()
-              }).catch(function() {});
+              vRef.collection("viewer_candidates").add({ candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate, createdAt: Date.now() }).catch(function() {});
             }
           };
 
           pc.onconnectionstatechange = function() {
             if (!qEl) return;
             if (pc.connectionState === "connected") {
-              qEl.textContent = "🟢 LIVE Audio + Video जुड़ा";
+              if (relayImg) relayImg.style.display = "none";
+              qEl.textContent = "🟢 LIVE Ultra HD (Audio + Video)";
             } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
               qEl.textContent = "⚠️ नेटवर्क धीमा — री-कनेक्ट करें";
             }
@@ -17468,10 +17570,7 @@ function renderStudioPane() {
                 })
                 .then(function(ans) {
                   return pc.setLocalDescription(ans).then(function() {
-                    return vRef.set({
-                      answer: { type: ans.type, sdp: ans.sdp },
-                      updatedAt: Date.now()
-                    }, { merge: true });
+                    return vRef.set({ answer: { type: ans.type, sdp: ans.sdp }, updatedAt: Date.now() }, { merge: true });
                   });
                 })
                 .catch(function() { remoteDescSet = false; });
@@ -17483,11 +17582,8 @@ function renderStudioPane() {
               if (chg.type === "added") {
                 var cd = chg.doc.data() || {};
                 if (cd.candidate) {
-                  if (remoteDescSet) {
-                    pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
-                  } else {
-                    pendingHostIce.push(cd.candidate);
-                  }
+                  if (remoteDescSet) pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
+                  else pendingHostIce.push(cd.candidate);
                 }
               }
             });
@@ -17499,33 +17595,15 @@ function renderStudioPane() {
         if (!docSnap.exists) return;
         var rd = docSnap.data() || {};
         if (rd.orientation) applyViewerBoxOrientation(rd.orientation);
-        if (rd.active && rd.frameData && (!vidEl || vidEl.style.display === "none")) {
-          var relayImg = document.getElementById("viewer-live-relay-img");
-          if (relayImg) {
-            relayImg.src = rd.frameData;
-            relayImg.style.display = "block";
-          }
+        // Only show HD relay fallback if WebRTC video is not yet playing!
+        var rtcPlaying = vidEl && vidEl.style.display !== "none" && vidEl.readyState >= 2 && vidEl.videoWidth > 0;
+        if (rd.active && rd.frameData && !rtcPlaying) {
+          if (relayImg) { relayImg.src = rd.frameData; relayImg.style.display = "block"; }
           if (phEl) phEl.style.display = "none";
-          if (qEl && qEl.textContent.indexOf("🟢") === -1) {
-            qEl.textContent = "🔴 LIVE फ़ीड सक्रिय";
-          }
+          if (qEl && qEl.textContent.indexOf("🟢") === -1) qEl.textContent = "🔴 LIVE HD फ़ीड सक्रिय";
         }
       });
     }
-
-    setTimeout(function() {
-      var qNow = document.getElementById("viewer-live-stream-quality");
-      var phNow = document.getElementById("viewer-live-rtc-placeholder");
-      if (qNow && qNow.textContent.indexOf("🟢") === -1) {
-        qNow.textContent = "🔴 LIVE रिले / री-कनेक्ट उपलब्ध";
-      }
-      if (phNow && phNow.style.display !== "none") {
-        phNow.innerHTML =
-          "<div style=\"font-weight:800; color:#F7DC8B; margin-bottom:6px;\">🔴 लाइव स्ट्रीम जुड़ने में देरी हो रही है</div>" +
-          "<div style=\"font-size:12px; color:#FFFDF7; margin-bottom:8px;\">मोबाइल नेटवर्क (4G/5G) पर तुरंत जुड़ने के लिए नीचे ‘री-कनेक्ट’ दबाएँ या YouTube/Facebook लिंक खोलें।</div>" +
-          "<button type=\"button\" class=\"action-btn gold\" style=\"padding:6px 13px; font-size:12px;\" onclick=\"connectViewerToLiveStream()\">🔄 तुरंत री-कनेक्ट करें</button>";
-      }
-    }, 7000);
   }
   window.connectViewerToLiveStream = connectViewerToLiveStream;
   window.joinViewerWebRtcBroadcast = connectViewerToLiveStream;
@@ -17534,7 +17612,7 @@ function renderStudioPane() {
     var st = ensureStudioState();
     if (customFacing) st.facingMode = customFacing;
     stopCameraTracks(st);
-    st.mediaStatusText = "कैमरा / vMix डिवाइस व माइक शुरू हो रहा है...";
+    st.mediaStatusText = "Ultra HD कैमरा / vMix व माइक शुरू हो रहा है...";
     var statusEl = document.getElementById("studio-live-media-status");
     if (statusEl) statusEl.textContent = st.mediaStatusText;
 
@@ -17544,11 +17622,11 @@ function renderStudioPane() {
       return Promise.resolve(false);
     }
 
-    var isVert = (st.orientation === "vertical");
+    // Request native high-res HD sensor (never force inverted portrait width/height which causes cropped/tilted zoom on Android!)
     var videoConstraints = {
-      width: { ideal: isVert ? 480 : 854, max: 1280 },
-      height: { ideal: isVert ? 854 : 480, max: 1280 },
-      frameRate: { ideal: 24, max: 30 }
+      width: { ideal: 1280, min: 640 },
+      height: { ideal: 720, min: 480 },
+      frameRate: { ideal: 30, max: 30 }
     };
     if (st.selectedVideoDeviceId) {
       videoConstraints.deviceId = { exact: st.selectedVideoDeviceId };
@@ -17558,32 +17636,30 @@ function renderStudioPane() {
 
     var audioConstraints = st.isMicMuted
       ? false
-      : (st.selectedAudioDeviceId ? { deviceId: { exact: st.selectedAudioDeviceId } } : true);
+      : (st.selectedAudioDeviceId
+          ? { deviceId: { exact: st.selectedAudioDeviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+          : { echoCancellation: true, noiseSuppression: true, autoGainControl: true });
 
     return navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: audioConstraints })
       .catch(function() {
-        return navigator.mediaDevices.getUserMedia({ video: true, audio: !st.isMicMuted });
+        return navigator.mediaDevices.getUserMedia({ video: { facingMode: st.facingMode || "user" }, audio: !st.isMicMuted });
       })
       .then(function(stream) {
         st.cameraStream = stream;
         refreshStudioMediaDevices();
         ensureCompositorRunning(st);
         var hasAudio = stream.getAudioTracks && stream.getAudioTracks().length > 0;
-        var camLabel = st.selectedVideoDeviceId ? "चयनित डिवाइस / vMix" : ((st.facingMode === "environment") ? "बैक कैमरा (Back)" : "फ़्रंट कैमरा (Front)");
+        var camLabel = st.selectedVideoDeviceId ? "चयनित डिवाइस / vMix" : ((st.facingMode === "environment") ? "बैक कैमरा (HD)" : "फ़्रंट कैमरा (HD)");
         var oriLabel = (st.orientation === "vertical") ? "9:16 वर्टिकल" : "16:9 होरिजेंटल";
-        var micLabel = st.isMicMuted ? "माइक म्यूट" : (hasAudio ? "माइक चालू (Audio)" : "माइक उपलब्ध नहीं");
-        st.mediaStatusText = camLabel + " (" + oriLabel + ") • " + micLabel + (st.isLiveOnApp ? " — LIVE जारी" : " — पूर्वावलोकन चालू");
+        var micLabel = st.isMicMuted ? "माइक म्यूट" : (hasAudio ? "माइक चालू" : "माइक उपलब्ध नहीं");
+        st.mediaStatusText = "✨ " + camLabel + " • " + oriLabel + " • " + micLabel + (st.portraitMode ? " • पोर्ट्रेट मोड" : "") + (st.isLiveOnApp ? " — LIVE जारी" : " — तैयार");
         attachVideoStream(st);
         var statusEl2 = document.getElementById("studio-live-media-status");
         if (statusEl2) statusEl2.textContent = st.mediaStatusText;
         var phEl = document.getElementById("studio-stage-placeholder");
         if (phEl) phEl.style.display = "none";
-        if (st.isLiveOnApp) {
-          startBroadcasterWebRTC(st);
-        }
-        if (!silentToast && typeof showToast === "function") {
-          showToast(camLabel + " (" + oriLabel + ") चालू ✓");
-        }
+        if (st.isLiveOnApp) startBroadcasterWebRTC(st);
+        if (!silentToast && typeof showToast === "function") showToast("✨ Ultra HD " + camLabel + " (" + oriLabel + ") चालू ✓");
         return true;
       })
       .catch(function(err) {
@@ -17615,15 +17691,29 @@ function renderStudioPane() {
       attachVideoStream(st);
     }
     if (st.isLiveOnApp && typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined") {
-      db.collection(ROOT_COL).doc("live_webrtc_room").set({
-        orientation: st.orientation,
-        updatedAt: Date.now()
-      }, { merge: true }).catch(function() {});
+      db.collection(ROOT_COL).doc("live_webrtc_room").set({ orientation: st.orientation, updatedAt: Date.now() }, { merge: true }).catch(function() {});
       syncLiveRecordInApp(st, true);
     }
     if (typeof showToast === "function") {
-      showToast(st.orientation === "vertical" ? "📱 वर्टिकल (9:16) स्ट्रीम मोड सक्रिय" : "🖥️ होरिजेंटल (16:9) स्ट्रीम मोड सक्रिय");
+      showToast(st.orientation === "vertical" ? "📱 वर्टिकल (9:16 HD) स्ट्रीम सक्रिय" : "🖥️ होरिजेंटल (16:9 HD) स्ट्रीम सक्रिय");
     }
+    if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+  };
+
+  window.setStudioFilterNow = function(filterId) {
+    var st = ensureStudioState();
+    st.videoFilter = filterId || "none";
+    if (typeof showToast === "function") {
+      var found = STUDIO_FILTERS.find(function(f) { return f.id === st.videoFilter; });
+      showToast("🎨 फ़िल्टर लागू: " + (found ? found.label : st.videoFilter));
+    }
+    if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+  };
+
+  window.toggleStudioPortraitMode = function() {
+    var st = ensureStudioState();
+    st.portraitMode = !st.portraitMode;
+    if (typeof showToast === "function") showToast(st.portraitMode ? "📸 पोर्ट्रेट मोड (Soft Depth) चालू ✓" : "पोर्ट्रेट मोड बंद");
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
   };
 
@@ -17631,10 +17721,7 @@ function renderStudioPane() {
     clearInterval(_liveTimerInterval);
     st.liveDurationSec = st.liveDurationSec || 0;
     _liveTimerInterval = setInterval(function() {
-      if (!st.isLiveOnApp) {
-        clearInterval(_liveTimerInterval);
-        return;
-      }
+      if (!st.isLiveOnApp) { clearInterval(_liveTimerInterval); return; }
       st.liveDurationSec = Number(st.liveDurationSec || 0) + 1;
       var tEl = document.getElementById("studio-live-timer");
       if (tEl) tEl.textContent = String(st.liveDurationSec);
@@ -17647,18 +17734,15 @@ function renderStudioPane() {
     var tmpCanvas = document.createElement("canvas");
     var tctx = tmpCanvas.getContext("2d");
     _relayCanvasTimer = setInterval(function() {
-      if (!st.isLiveOnApp) {
-        clearInterval(_relayCanvasTimer);
-        return;
-      }
+      if (!st.isLiveOnApp) { clearInterval(_relayCanvasTimer); return; }
       try {
         var isVert = (st.orientation === "vertical");
-        tmpCanvas.width = isVert ? 180 : 320;
-        tmpCanvas.height = isVert ? 320 : 180;
+        tmpCanvas.width = isVert ? 270 : 480;
+        tmpCanvas.height = isVert ? 480 : 270;
         var srcEl = (_compCanvas && _compCanvas.width > 0) ? _compCanvas : document.getElementById("studio-live-preview-video");
         if (srcEl) {
           tctx.drawImage(srcEl, 0, 0, tmpCanvas.width, tmpCanvas.height);
-          var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.45);
+          var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.65);
           db.collection(ROOT_COL).doc("live_relay").set({
             active: true,
             orientation: st.orientation || "horizontal",
@@ -17672,7 +17756,7 @@ function renderStudioPane() {
           }, { merge: true }).catch(function() {});
         }
       } catch (e) {}
-    }, 2200);
+    }, 2000);
   }
 
   function syncLiveRecordInApp(st, isGoingLive) {
@@ -17739,7 +17823,7 @@ function renderStudioPane() {
       startBroadcasterWebRTC(st);
       startRelayFrames(st);
       if (typeof showToast === "function") {
-        showToast("🔴 लाइव प्रसारण (" + (st.orientation === "vertical" ? "9:16 वर्टिकल" : "16:9 होरिजेंटल") + ") शुरू ✓");
+        showToast("🔴 Ultra HD लाइव प्रसारण (" + (st.orientation === "vertical" ? "9:16 वर्टिकल" : "16:9 होरिजेंटल") + ") शुरू ✓");
       }
       if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
     });
@@ -17751,10 +17835,7 @@ function renderStudioPane() {
     var tEl = document.getElementById("vmix-live-title");
     var sEl = document.getElementById("vmix-source-type");
     var url = uEl ? uEl.value.trim() : (st.vmixStreamUrl || "");
-    if (!url) {
-      if (typeof showToast === "function") showToast("कृपया vMix से जुड़े YouTube / Facebook / HLS लाइव का लिंक डालें");
-      return;
-    }
+    if (!url) { if (typeof showToast === "function") showToast("कृपया vMix से जुड़े YouTube / Facebook / HLS लाइव का लिंक डालें"); return; }
     st.vmixStreamUrl = url;
     st.liveStreamUrl = url;
     if (tEl && tEl.value.trim()) st.liveTitle = tEl.value.trim();
@@ -17776,7 +17857,6 @@ function renderStudioPane() {
     st.pendingEndChoice = true;
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
   };
-
   window.cancelEndLiveChoice = function() {
     var st = ensureStudioState();
     st.pendingEndChoice = false;
@@ -17851,7 +17931,6 @@ function renderStudioPane() {
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
   };
 
-  // Auto-start WebRTC live stream connection whenever a live video modal is opened
   var _origOpenVideoModal = window.openVideoModal;
   window.openVideoModal = function(id) {
     if (typeof _origOpenVideoModal === "function") _origOpenVideoModal(id);
@@ -17862,14 +17941,9 @@ function renderStudioPane() {
       if (localVid && (st.broadcastStream || st.cameraStream)) {
         localVid.srcObject = st.broadcastStream || st.cameraStream;
         localVid.muted = false;
-        localVid.play().catch(function() {
-          localVid.muted = true;
-          localVid.play().catch(function() {});
-        });
+        localVid.play().catch(function() { localVid.muted = true; localVid.play().catch(function() {}); });
       }
-      if (rtcVid) {
-        connectViewerToLiveStream();
-      }
+      if (rtcVid) connectViewerToLiveStream();
     }, 80);
   };
 
@@ -17881,7 +17955,8 @@ function renderStudioPane() {
 
   window.toggleFallbackFullCover = function() {
     var st = ensureStudioState();
-    st.fullCover = !(st.fullCover !== false);
+    st.fullCover = !st.fullCover;
+    if (typeof showToast === "function") showToast(st.fullCover ? "⛶ फुल-कवर मोड (Zoom Fill)" : "📐 स्मार्ट फिट मोड (वाइड एंगल + सॉफ्ट बैकग्राउंड)");
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
   };
   window.toggleFallbackStageFullscreen = function() {
@@ -17895,13 +17970,9 @@ function renderStudioPane() {
   };
   window.toggleFallbackLive = function() {
     var st = ensureStudioState();
-    if (!st.isLiveOnApp) {
-      window.startChaupalStudioLive();
-    } else {
-      window.requestEndLiveChoice();
-    }
+    if (!st.isLiveOnApp) window.startChaupalStudioLive();
+    else window.requestEndLiveChoice();
   };
-
   window.deleteSavedLiveRecording = function(recId) {
     var st = ensureStudioState();
     st.savedLives = (st.savedLives || []).filter(function(r) { return r.id !== recId; });
@@ -17918,7 +17989,7 @@ function renderStudioPane() {
   function renderFallbackStudioUI(studioBox) {
     var st = ensureStudioState();
     var ori = st.orientation || "horizontal";
-    var isFullCov = (st.fullCover !== false);
+    var isFullCov = !!st.fullCover;
     var isStageFs = !!st.liveFullscreen;
     var mode = st.subMode || "live";
     var camLabelShort = (st.facingMode === "environment") ? "बैक कैमरा" : "फ़्रंट कैमरा";
@@ -17928,7 +17999,6 @@ function renderStudioPane() {
       endChoiceOverlayHtml =
         "<div style=\"position:relative; z-index:10090; margin-bottom:8px; padding:12px; border-radius:14px; background:rgba(28,8,13,0.96); border:2px solid #F7DC8B; color:#FFFDF7;\">" +
           "<div style=\"font-size:13px; font-weight:800; color:#FCE49C; margin-bottom:6px;\">⏹️ लाइव समाप्त करने का विकल्प चुनें:</div>" +
-          "<div style=\"font-size:11.5px; color:rgba(255,253,247,0.85); margin-bottom:10px;\">क्या आप इस लाइव सत्र को ऐप पर प्रसारित/प्रकाशित करना चाहते हैं, रिकॉर्डिंग में सहेजना चाहते हैं, या डिलीट करना चाहते हैं?</div>" +
           "<div style=\"display:flex; gap:6px; flex-wrap:wrap;\">" +
             "<button type=\"button\" class=\"btn-approve\" style=\"padding:7px 11px; font-size:12px;\" onclick=\"finalizeEndLiveAction('publish_app')\">📺 ऐप पर प्रसारित करें</button>" +
             "<button type=\"button\" class=\"action-btn gold\" style=\"padding:7px 11px; font-size:12px;\" onclick=\"finalizeEndLiveAction('save_archive')\">💾 रिकॉर्डिंग में सहेजें</button>" +
@@ -17945,7 +18015,7 @@ function renderStudioPane() {
           "<h3 class=\"section-title\" style=\"margin:0 0 8px;\">🤝 अतिथि / सह-कवि प्रबंधन (Multi-Guest Studio)</h3>" +
           "<div style=\"padding:10px 12px; border-radius:12px; background:var(--gold-soft); border:1px solid var(--gold); margin-bottom:12px;\">" +
             "<div style=\"font-size:12.5px; font-weight:800; color:var(--primary); margin-bottom:4px;\">👑 होस्ट के लिए — अतिथि को स्टेज पर बुलाएँ</div>" +
-            "<div style=\"font-size:12px; color:var(--text); margin-bottom:8px;\">रूम कोड: <strong style=\"font-size:15px; color:var(--primary);\">" + String(st.guestRoomCode) + "</strong> (अतिथि जुड़ते ही आपकी स्ट्रीम में स्प्लिट-स्क्रीन में दिखेंगे)</div>" +
+            "<div style=\"font-size:12px; color:var(--text); margin-bottom:8px;\">रूम कोड: <strong style=\"font-size:15px; color:var(--primary);\">" + String(st.guestRoomCode) + "</strong></div>" +
             "<div style=\"display:flex; gap:6px; flex-wrap:wrap;\">" +
               "<button type=\"button\" class=\"action-btn gold\" style=\"padding:6px 11px; font-size:12px;\" onclick=\"copyGuestInviteLink()\">🔗 इनवाइट लिंक कॉपी</button>" +
               "<button type=\"button\" class=\"btn-approve\" style=\"padding:6px 11px; font-size:12px;\" onclick=\"shareGuestInviteWhatsApp()\">📲 WhatsApp पर भेजें</button>" +
@@ -17988,10 +18058,9 @@ function renderStudioPane() {
       extraSectionHtml =
         "<div class=\"form-box\" style=\"border:1.5px solid var(--gold); margin-bottom:14px;\">" +
           "<h3 class=\"section-title\" style=\"margin:0 0 8px;\">🖥️ vMix / OBS बाहरी सॉफ्टवेयर से लाइव प्रसारण</h3>" +
-          "<div style=\"font-size:12.5px; color:var(--text-muted); margin-bottom:10px; line-height:1.55;\">आप अपने Windows लैपटॉप पर <strong>vMix</strong> या <strong>OBS Studio</strong> से सीधे काव्य चौपाल ऐप पर 2 तरीकों से लाइव कर सकते हैं:</div>" +
           "<div style=\"padding:11px; border-radius:12px; background:var(--gold-soft); border:1px solid var(--gold); margin-bottom:12px;\">" +
             "<div style=\"font-size:13px; font-weight:800; color:var(--primary); margin-bottom:6px;\">तरीका 1: vMix Virtual Camera सीधे चौपाल स्टूडियो में (0 सेकंड देरी)</div>" +
-            "<div style=\"font-size:11.5px; color:var(--text); margin-bottom:8px;\">vMix में नीचे <strong>External</strong> बटन चालू करें, फिर नीचे से <strong>vMix Video</strong> और <strong>vMix Audio</strong> चुनकर 🔴 लाइव शुरू करें:</div>" +
+            "<div style=\"font-size:11.5px; color:var(--text); margin-bottom:8px;\">vMix में नीचे <strong>External</strong> बटन चालू करें, फिर नीचे से <strong>vMix Video</strong> और <strong>vMix Audio</strong> चुनें:</div>" +
             "<div class=\"two-fields\">" +
               "<div class=\"field\" style=\"margin-bottom:8px;\"><label>🎥 वीडियो इनपुट (vMix / OBS / कैमरा)</label>" +
                 "<select onchange=\"window.chaupalStudioState.selectedVideoDeviceId=this.value; startCameraPreview();\">" +
@@ -18019,7 +18088,6 @@ function renderStudioPane() {
           "</div>" +
           "<div style=\"padding:11px; border-radius:12px; background:var(--bg); border:1.5px solid var(--border);\">" +
             "<div style=\"font-size:13px; font-weight:800; color:var(--primary); margin-bottom:6px;\">तरीका 2: vMix → YouTube / Facebook / HLS (असीमित दर्शकों हेतु सर्वश्रेष्ठ)</div>" +
-            "<div style=\"font-size:11.5px; color:var(--text-muted); margin-bottom:8px;\">vMix से YouTube Live या Facebook Live शुरू करें और उसका लिंक यहाँ डालें — ऐप के होम पेज पर तुरंत HD लाइव प्लेयर खुल जाएगा।</div>" +
             "<div class=\"field\" style=\"margin-bottom:8px;\"><label>लाइव शीर्षक</label><input id=\"vmix-live-title\" value=\"" + String(st.liveTitle || "").replace(/"/g,"&quot;") + "\" /></div>" +
             "<div class=\"two-fields\">" +
               "<div class=\"field\" style=\"margin-bottom:8px;\"><label>प्रसारण स्रोत</label>" +
@@ -18060,9 +18128,45 @@ function renderStudioPane() {
                   "</div>" +
                 "</div>";
               }).join("")
-            : "<div class=\"empty-box\">अभी कोई लाइव रिकॉर्डिंग सहेजी नहीं गई है। लाइव समाप्त करते समय आप ‘रिकॉर्डिंग में सहेजें’ या ‘ऐप पर प्रसारित करें’ चुन सकते हैं।</div>") +
+            : "<div class=\"empty-box\">अभी कोई लाइव रिकॉर्डिंग सहेजी नहीं गई है।</div>") +
         "</div>";
     }
+
+    var filterBarHtml =
+      "<div style=\"margin-bottom:10px; padding:9px 11px; border-radius:12px; background:var(--bg); border:1px solid var(--border);\">" +
+        "<div style=\"display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-bottom:7px;\">" +
+          "<span style=\"font-size:12px; font-weight:800; color:var(--primary);\">🎨 अल्ट्रा HD फ़िल्टर व पोर्ट्रेट मोड:</span>" +
+          "<div style=\"display:flex; gap:5px; flex-wrap:wrap;\">" +
+            "<button type=\"button\" class=\"social-subbtn " + (st.portraitMode ? "active" : "") + "\" style=\"padding:4px 9px; font-size:11px;\" onclick=\"toggleStudioPortraitMode()\">📸 पोर्ट्रेट मोड: " + (st.portraitMode ? "चालू" : "बंद") + "</button>" +
+            "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 8px; font-size:11px;\" onclick=\"window.chaupalStudioState.mirrorFront=!window.chaupalStudioState.mirrorFront; openChaupalStudioNow();\">🪞 मिरर: " + (st.mirrorFront !== false ? "चालू" : "बंद") + "</button>" +
+          "</div>" +
+        "</div>" +
+        "<div style=\"display:flex; gap:5px; overflow-x:auto; padding-bottom:2px;\">" +
+          STUDIO_FILTERS.map(function(f) {
+            return "<button type=\"button\" class=\"social-subbtn " + ((st.videoFilter || "none") === f.id ? "active" : "") + "\" style=\"padding:5px 9px; font-size:11px; white-space:nowrap;\" onclick=\"setStudioFilterNow('" + f.id + "')\">" + f.label + "</button>";
+          }).join("") +
+        "</div>" +
+      "</div>";
+
+    var musicBarHtml =
+      "<div style=\"margin-bottom:10px; padding:9px 11px; border-radius:12px; background:var(--bg); border:1px solid var(--border);\">" +
+        "<div style=\"display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-bottom:7px;\">" +
+          "<span style=\"font-size:12px; font-weight:800; color:var(--primary);\">🎵 लाइव बैकग्राउंड म्यूज़िक (ऑडियो मिक्सर):</span>" +
+          "<span style=\"font-size:11px; font-weight:700; color:" + (st.bgmPlaying ? "#16A34A" : "var(--text-muted)") + ";\">" + (st.bgmPlaying ? ("▶️ बज रहा है: " + String(st.bgmName || "संगीत").slice(0, 22)) : "🔇 बंद") + "</span>" +
+        "</div>" +
+        "<div style=\"display:flex; gap:5px; flex-wrap:wrap; align-items:center; margin-bottom:7px;\">" +
+          "<label class=\"sm-btn\" style=\"cursor:pointer; margin:0; padding:5px 9px; font-size:11.5px;\">📂 अपना MP3 चुनें<input type=\"file\" accept=\"audio/*\" style=\"display:none;\" onchange=\"onStudioBgmFileSelected(this)\" /></label>" +
+          "<button type=\"button\" class=\"social-subbtn " + (st.bgmPreset === "tanpura" && st.bgmPlaying ? "active" : "") + "\" style=\"padding:5px 9px; font-size:11px;\" onclick=\"playStudioPresetMusic('tanpura')\">🪕 तानपूरा धुन</button>" +
+          "<button type=\"button\" class=\"social-subbtn " + (st.bgmPreset === "pad" && st.bgmPlaying ? "active" : "") + "\" style=\"padding:5px 9px; font-size:11px;\" onclick=\"playStudioPresetMusic('pad')\">🎹 शांत काव्य पैड</button>" +
+          "<button type=\"button\" class=\"sm-btn\" style=\"padding:5px 9px; font-size:11px;\" onclick=\"toggleStudioBgmPlay()\">" + (st.bgmPlaying ? "⏸️ रोकें" : "▶️ चलाएँ") + "</button>" +
+          (st.bgmPlaying ? "<button type=\"button\" class=\"sm-btn del\" style=\"padding:5px 8px; font-size:11px;\" onclick=\"playStudioPresetMusic('none')\">🔇 बंद</button>" : "") +
+        "</div>" +
+        "<div style=\"display:flex; align-items:center; gap:8px; font-size:11.5px;\">" +
+          "<span style=\"font-weight:700; color:var(--primary);\">🔊 संगीत आवाज़:</span>" +
+          "<input type=\"range\" min=\"0\" max=\"1\" step=\"0.05\" value=\"" + Number(st.bgmVolume !== undefined ? st.bgmVolume : 0.25) + "\" oninput=\"setStudioBgmVolume(this.value)\" style=\"flex:1; accent-color:var(--gold);\" />" +
+          "<span id=\"studio-bgm-vol-lbl\" style=\"font-weight:700; min-width:34px;\">" + Math.round(Number(st.bgmVolume !== undefined ? st.bgmVolume : 0.25) * 100) + "%</span>" +
+        "</div>" +
+      "</div>";
 
     studioBox.innerHTML =
       "<div style=\"display:flex; gap:7px; flex-wrap:wrap; margin-bottom:10px;\">" +
@@ -18071,8 +18175,6 @@ function renderStudioPane() {
         "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('videos');\">🎬 वीडियो</button>" +
         "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('competition');\">🏆 प्रतियोगिता</button>" +
         "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('ebooks');\">📚 लाइब्रेरी</button>" +
-        "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('matra');\">⚖️ मात्रा गणक</button>" +
-        "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('antakshari');\">🔤 अंताक्षरी</button>" +
       "</div>" +
       "<div style=\"display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px;\">" +
         "<button type=\"button\" class=\"social-subbtn " + (mode === "live" ? "active" : "") + "\" onclick=\"window.chaupalStudioState.subMode='live'; openChaupalStudioNow();\">🔴 ऐप पर लाइव</button>" +
@@ -18083,22 +18185,24 @@ function renderStudioPane() {
       extraSectionHtml +
       "<div class=\"form-box\" style=\"border:1.5px solid var(--gold);\">" +
         "<div style=\"display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;\">" +
-          "<h3 class=\"section-title\" style=\"margin:0;\">🔴 चौपाल स्टूडियो — लाइव प्रसारण कक्ष</h3>" +
-          "<span style=\"font-size:12px; font-weight:700; color:" + (st.isLiveOnApp ? "#16A34A" : "var(--primary)") + ";\">" + (st.isLiveOnApp ? ("🔴 LIVE जारी (" + (ori === "vertical" ? "9:16" : "16:9") + ")") : "● लाइव के लिए तैयार") + "</span>" +
+          "<h3 class=\"section-title\" style=\"margin:0;\">🔴 चौपाल स्टूडियो — Ultra HD लाइव कक्ष</h3>" +
+          "<span style=\"font-size:12px; font-weight:700; color:" + (st.isLiveOnApp ? "#16A34A" : "var(--primary)") + ";\">" + (st.isLiveOnApp ? ("🔴 LIVE HD (" + (ori === "vertical" ? "9:16" : "16:9") + ")") : "● Ultra HD तैयार") + "</span>" +
         "</div>" +
         "<div style=\"display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:9px 11px; border-radius:12px; background:var(--bg); border:1px solid var(--border);\">" +
           "<div style=\"display:flex; gap:6px; flex-wrap:wrap; align-items:center;\">" +
-            "<span style=\"font-size:12px; font-weight:700; color:var(--primary);\">📐 आउटपुट स्ट्रीम:</span>" +
+            "<span style=\"font-size:12px; font-weight:700; color:var(--primary);\">📐 आउटपुट:</span>" +
             "<button type=\"button\" class=\"social-subbtn " + (ori === "horizontal" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"setStudioOrientationNow('horizontal');\">🖥️ होरिजेंटल (16:9)</button>" +
             "<button type=\"button\" class=\"social-subbtn " + (ori === "vertical" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"setStudioOrientationNow('vertical');\">📱 वर्टिकल (9:16)</button>" +
           "</div>" +
           "<div style=\"display:flex; gap:6px; flex-wrap:wrap;\">" +
             "<button type=\"button\" class=\"sm-btn\" onclick=\"startCameraPreview();\">📷 कैमरा पूर्वावलोकन</button>" +
             "<button type=\"button\" class=\"sm-btn\" onclick=\"switchStudioCameraNow();\">🔄 " + camLabelShort + "</button>" +
-            "<button type=\"button\" class=\"sm-btn\" onclick=\"toggleFallbackFullCover();\">" + (isFullCov ? "⛶ फुल-कवर चालू" : "📐 फिट मोड") + "</button>" +
+            "<button type=\"button\" class=\"sm-btn\" onclick=\"toggleFallbackFullCover();\">" + (isFullCov ? "🔍 ज़ूम फिल" : "📐 वाइड फिट (सुझावित)") + "</button>" +
             "<button type=\"button\" class=\"sm-btn\" onclick=\"toggleFallbackStageFullscreen();\">" + (isStageFs ? "↙ सामान्य स्क्रीन" : "⛶ पूरी स्क्रीन") + "</button>" +
           "</div>" +
         "</div>" +
+        filterBarHtml +
+        musicBarHtml +
         "<div id=\"studio-live-media-status\" style=\"margin-bottom:10px; padding:8px 11px; border-radius:10px; background:var(--bg); border:1px solid var(--border); font-size:12px; font-weight:700; color:var(--primary);\">" +
           String(st.mediaStatusText || "").replace(/</g,"&lt;") +
         "</div>" +
@@ -18106,7 +18210,7 @@ function renderStudioPane() {
           ? "position:fixed; inset:0; z-index:10060; width:100vw; height:100vh; padding:12px 10px 84px 10px; background:#090507; display:flex; flex-direction:column; justify-content:space-between;"
           : ("position:relative; " + (ori === "vertical" ? "aspect-ratio:9/16; max-width:360px; min-height:430px; margin:0 auto 12px;" : "aspect-ratio:16/9; width:100%; min-height:230px; margin-bottom:12px;") + " border-radius:16px; overflow:hidden; background:#090507; border:2px solid var(--gold); display:flex; flex-direction:column; justify-content:space-between;")) + "\">" +
           "<div style=\"position:relative; z-index:10080; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; padding:7px 9px; border-radius:12px; background:rgba(20,10,13,0.9); border:1px solid rgba(247,220,139,0.65);\">" +
-            "<span style=\"font-size:11.5px; font-weight:800; color:#FCE49C;\">" + (st.isLiveOnApp ? ("🔴 LIVE • " + (ori === "vertical" ? "9:16" : "16:9") + " • <span id='studio-live-timer'>" + (st.liveDurationSec || 0) + "</span>s") : ("● " + camLabelShort + " • " + (ori === "vertical" ? "9:16" : "16:9"))) + "</span>" +
+            "<span style=\"font-size:11.5px; font-weight:800; color:#FCE49C;\">" + (st.isLiveOnApp ? ("🔴 LIVE HD • " + (ori === "vertical" ? "9:16" : "16:9") + " • <span id='studio-live-timer'>" + (st.liveDurationSec || 0) + "</span>s") : ("✨ " + camLabelShort + " • " + (ori === "vertical" ? "9:16" : "16:9"))) + "</span>" +
             "<div style=\"display:flex; gap:5px; flex-wrap:wrap;\">" +
               "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 8px; font-size:11px;\" onclick=\"window.chaupalStudioState.subMode='guest'; openChaupalStudioNow();\">🤝 गेस्ट (" + (st.guests ? st.guests.length : 0) + ")</button>" +
               "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 8px; font-size:11px;\" onclick=\"switchStudioCameraNow();\">🔄 कैमरा</button>" +
@@ -18119,7 +18223,7 @@ function renderStudioPane() {
           "<div id=\"studio-stage-placeholder\" style=\"position:relative; flex:1; display:" + ((st.broadcastStream || st.cameraStream) ? "none" : "flex") + "; flex-direction:column; align-items:center; justify-content:center; padding:14px; text-align:center; color:#FCE49C; background:radial-gradient(circle at 50% 40%, rgba(142,75,10,0.28), rgba(9,5,7,0.88)); z-index:2;\">" +
             "<div style=\"font-size:28px; margin-bottom:6px;\">" + (st.isLiveOnApp ? "🔴" : (ori === "vertical" ? "📱" : "🖥️")) + "</div>" +
             "<div style=\"font-size:14px; font-weight:800; color:#FFFDF7;\">" + String(st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण").replace(/</g,"&lt;") + "</div>" +
-            "<div style=\"font-size:11.5px; color:#F7DC8B; margin-top:4px;\">" + (st.isLiveOnApp ? "🔴 LIVE प्रसारण जारी — दर्शक ऐप पर लाइव देख/सुन सकते हैं" : "कैमरा देखने के लिए ‘📷 कैमरा पूर्वावलोकन’ या ‘🔴 लाइव शुरू करें’ दबाएँ") + "</div>" +
+            "<div style=\"font-size:11.5px; color:#F7DC8B; margin-top:4px;\">Ultra HD कैमरा देखने के लिए ‘📷 कैमरा पूर्वावलोकन’ या ‘🔴 लाइव शुरू करें’ दबाएँ</div>" +
           "</div>" +
           "<div style=\"position:relative; z-index:10080; padding:8px; display:flex; flex-direction:column; gap:6px; background:rgba(9,5,7,0.92);\">" +
             "<div style=\"padding:7px 11px; border-radius:11px; background:linear-gradient(90deg, rgba(91,17,24,0.95), rgba(142,75,10,0.92)); border:1px solid rgba(247,220,139,0.75);\">" +
@@ -18163,9 +18267,7 @@ function renderStudioPane() {
         "</div>" +
       "</div>";
 
-    if (st.broadcastStream || st.cameraStream) {
-      attachVideoStream(st);
-    }
+    if (st.broadcastStream || st.cameraStream) attachVideoStream(st);
   }
 
   function openChaupalStudioNow() {
@@ -18178,9 +18280,7 @@ function renderStudioPane() {
         document.querySelectorAll(".tab-view").forEach(function(v) { v.classList.remove("active"); });
         tabManch.classList.add("active");
         Array.prototype.forEach.call(tabManch.children, function(ch) {
-          if (ch.id !== "manch-studio" && !ch.classList.contains("hub-tabs")) {
-            ch.style.display = "none";
-          }
+          if (ch.id !== "manch-studio" && !ch.classList.contains("hub-tabs")) ch.style.display = "none";
         });
         var studioBox = document.getElementById("manch-studio");
         if (!studioBox) {
@@ -18190,23 +18290,19 @@ function renderStudioPane() {
           tabManch.appendChild(studioBox);
         }
         studioBox.style.display = "block";
-        if (typeof state !== "undefined") {
-          state.activeTab = "manch";
-          state.manchSub = "studio";
-        }
+        if (typeof state !== "undefined") { state.activeTab = "manch"; state.manchSub = "studio"; }
         renderFallbackStudioUI(studioBox);
       }
     } catch (e) {
       var sb = document.getElementById("manch-studio");
       if (sb) {
         sb.style.display = "block";
-        sb.innerHTML = "<div class=\"form-box\"><h3>🎙️ चौपाल स्टूडियो</h3><button type=\"button\" class=\"action-btn primary\" onclick=\"startChaupalStudioLive()\">🔴 लाइव शुरू करें</button> <button type=\"button\" class=\"sm-btn\" onclick=\"switchStudioCameraNow()\">🔄 कैमरा बदलें</button></div>";
+        sb.innerHTML = "<div class=\"form-box\"><h3>🎙️ चौपाल स्टूडियो</h3><button type=\"button\" class=\"action-btn primary\" onclick=\"startChaupalStudioLive()\">🔴 लाइव शुरू करें</button></div>";
       }
     }
   }
   window.openChaupalStudioNow = openChaupalStudioNow;
 
-  // Auto-open Guest Join tab if opened via ?guest_room=XXXX invite link
   try {
     var params = new URLSearchParams(window.location.search || "");
     var gCode = params.get("guest_room");
@@ -18228,15 +18324,11 @@ function renderStudioPane() {
         var el = target.closest('[data-sub="studio"], [onclick*="studio"]');
         if (el) matched = true;
       }
-      if (!matched && target && typeof target.textContent === "string" && target.textContent.indexOf("चौपाल स्टूडियो") !== -1) {
-        matched = true;
-      }
+      if (!matched && target && typeof target.textContent === "string" && target.textContent.indexOf("चौपाल स्टूडियो") !== -1) matched = true;
       if (!matched) return;
       openChaupalStudioNow();
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch (e) {
-      openChaupalStudioNow();
-    }
+    } catch (e) { openChaupalStudioNow(); }
   }
   document.addEventListener("click", forceOpenChaupalStudio, true);
   document.addEventListener("touchend", forceOpenChaupalStudio, true);
