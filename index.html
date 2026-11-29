@@ -17680,14 +17680,21 @@ function renderStudioPane() {
 
   // ---------------- 3. LIVE FILTERS ----------------
   var STUDIO_FILTERS = [
-    { id: "none", label: "सामान्य", css: "none" },
-    { id: "cinema8k", label: "🎬 8K सिनेमैटिक", css: "contrast(1.14) saturate(1.22) brightness(1.03) sepia(0.08)" },
-    { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.20) saturate(1.25) contrast(1.08) brightness(1.04)" },
-    { id: "golden", label: "🪔 सुनहरी आभा", css: "sepia(0.28) hue-rotate(-6deg) saturate(1.32) brightness(1.05)" },
-    { id: "soft", label: "🌸 कोमल पोर्ट्रेट", css: "brightness(1.07) contrast(0.96) saturate(1.12)" },
-    { id: "vintage", label: "🕯️ महफ़िल विंटेज", css: "sepia(0.45) contrast(1.10) brightness(0.97)" },
-    { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(1) contrast(1.22) brightness(1.02)" }
+    { id: "none", label: "सामान्य", css: "none", glow: "" },
+    { id: "beauty_glow", label: "💎 ब्यूटी ग्लो", css: "brightness(1.09) contrast(1.04) saturate(1.18) sepia(0.06)", glow: "radial-gradient(circle at 50% 38%, rgba(255,228,236,0.22), rgba(247,220,139,0.08) 55%, rgba(0,0,0,0.25) 100%)" },
+    { id: "glamour_radiance", label: "🌟 ग्लैमर निखार", css: "brightness(1.11) contrast(1.07) saturate(1.24)", glow: "radial-gradient(circle at 50% 35%, rgba(255,248,220,0.24), transparent 62%)" },
+    { id: "cinema8k", label: "🎬 8K सिनेमैटिक", css: "contrast(1.15) saturate(1.24) brightness(1.04) sepia(0.08)", glow: "radial-gradient(circle at 50% 50%, transparent 48%, rgba(5,2,4,0.48) 100%)" },
+    { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.22) saturate(1.28) contrast(1.08) brightness(1.05)", glow: "radial-gradient(circle at 50% 40%, rgba(252,211,77,0.16), transparent 65%)" },
+    { id: "golden", label: "🪔 सुनहरी आभा", css: "sepia(0.28) hue-rotate(-6deg) saturate(1.32) brightness(1.06)", glow: "radial-gradient(circle at 50% 40%, rgba(245,158,11,0.20), transparent 65%)" },
+    { id: "soft", label: "🌸 कोमल पोर्ट्रेट", css: "brightness(1.08) contrast(0.98) saturate(1.14) sepia(0.05)", glow: "radial-gradient(circle at 50% 40%, rgba(251,207,232,0.16), transparent 65%)" },
+    { id: "vintage", label: "🕯️ महफ़िल विंटेज", css: "sepia(0.45) contrast(1.10) brightness(0.98)", glow: "radial-gradient(circle at 50% 50%, transparent 45%, rgba(25,10,5,0.52) 100%)" },
+    { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(1) contrast(1.22) brightness(1.04)", glow: "radial-gradient(circle at 50% 50%, transparent 50%, rgba(0,0,0,0.42) 100%)" }
   ];
+
+  function getFilterGlow(id) {
+    var f = STUDIO_FILTERS.find(function(x) { return x.id === id; });
+    return (f && f.glow) ? f.glow : "";
+  }
 
   function getFilterCss(id) {
     var f = STUDIO_FILTERS.find(function(x) { return x.id === id; });
@@ -17787,10 +17794,21 @@ function renderStudioPane() {
       lfo.start();
       _musicNodes.push(lfo);
 
-      var freqs = mode === "tanpura" ? [130.81, 196.0, 261.63, 130.81 * 2]
-                : mode === "flute" ? [261.63, 329.63, 392.0, 523.25]
-                : [174.61, 220.0, 261.63, 329.63]; // mehfil pad
-      var waveType = mode === "tanpura" ? "sawtooth" : "sine";
+      var presetMap = {
+        tanpura: { freqs: [130.81, 196.0, 261.63, 261.63], wave: "sawtooth", lpf: 920, lfoRate: 0.35 },
+        flute:   { freqs: [261.63, 329.63, 392.0, 523.25],  wave: "sine",     lpf: 1450, lfoRate: 0.28 },
+        mehfil:  { freqs: [174.61, 220.0, 261.63, 329.63],  wave: "sine",     lpf: 1120, lfoRate: 0.24 },
+        sitar:   { freqs: [146.83, 220.0, 293.66, 440.0],   wave: "triangle", lpf: 1650, lfoRate: 0.45 },
+        sarod:   { freqs: [196.0, 246.94, 293.66, 392.0],   wave: "triangle", lpf: 1200, lfoRate: 0.32 },
+        santoor: { freqs: [220.0, 277.18, 329.63, 440.0],   wave: "sine",     lpf: 1850, lfoRate: 0.50 },
+        bhakti:  { freqs: [196.0, 293.66, 392.0, 493.88],   wave: "sine",     lpf: 1300, lfoRate: 0.22 },
+        ghazal:  { freqs: [164.81, 207.65, 246.94, 329.63],  wave: "triangle", lpf: 1050, lfoRate: 0.26 }
+      };
+      var pm = presetMap[mode] || presetMap.mehfil;
+      lpf.frequency.value = pm.lpf;
+      lfo.frequency.value = pm.lfoRate;
+      var freqs = pm.freqs;
+      var waveType = pm.wave;
 
       freqs.forEach(function(hz, idx) {
         var osc = ctx.createOscillator();
@@ -17827,7 +17845,18 @@ function renderStudioPane() {
       startSynthMusic(st.activeMusic, st.musicVolume);
     }
     if (typeof showToast === "function") {
-      var labels = { off: "🔇 बैकग्राउंड म्यूजिक बंद", tanpura: "🪕 तानपुरा चालू (लाइव व रिकॉर्डिंग में मिक्स)", flute: "🪈 बाँसुरी चालू (लाइव व रिकॉर्डिंग में मिक्स)", mehfil: "🎶 महफ़िल संगीत चालू (लाइव व रिकॉर्डिंग में मिक्स)", custom: "🎵 कस्टम MP3 चालू" };
+      var labels = {
+        off: "🔇 बैकग्राउंड म्यूजिक बंद",
+        tanpura: "🪕 तानपुरा चालू (लाइव व रिकॉर्डिंग में मिक्स)",
+        flute: "🪈 बाँसुरी चालू (लाइव व रिकॉर्डिंग में मिक्स)",
+        mehfil: "🎶 महफ़िल संगीत चालू (लाइव व रिकॉर्डिंग में मिक्स)",
+        sitar: "🎸 सितार तरंग चालू (लाइव व रिकॉर्डिंग में मिक्स)",
+        sarod: "🎻 सरोद राग चालू (लाइव व रिकॉर्डिंग में मिक्स)",
+        santoor: "🎹 संतूर आभा चालू (लाइव व रिकॉर्डिंग में मिक्स)",
+        bhakti: "🪷 भक्ति आरती स्वर चालू (लाइव व रिकॉर्डिंग में मिक्स)",
+        ghazal: "🌙 ग़ज़ल साज़ चालू (लाइव व रिकॉर्डिंग में मिक्स)",
+        custom: "🎵 कस्टम MP3 चालू"
+      };
       showToast(labels[st.activeMusic] || "🎵 म्यूजिक अपडेट");
     }
     if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
@@ -17936,6 +17965,7 @@ function renderStudioPane() {
 
     var pv = document.getElementById("studio-live-preview-video");
     var cw = _compCanvas.width, ch = _compCanvas.height;
+    var isVert = (stNow.orientation === "vertical");
 
     _compCtx.save();
     _compCtx.fillStyle = "#0A0507";
@@ -17943,7 +17973,14 @@ function renderStudioPane() {
 
     if (pv && pv.readyState >= 2 && pv.videoWidth > 0 && pv.videoHeight > 0) {
       var vw = pv.videoWidth, vh = pv.videoHeight;
-      var scale = Math.max(cw / vw, ch / vh);
+      var srcIsVert = (vh > vw);
+      var dstIsVert = (ch > cw);
+      // Use smart fit: if sensor orientation matches canvas orientation, fill cleanly;
+      // if sensor & canvas orientations differ (e.g., portrait sensor on 16:9 canvas or vice versa),
+      // use contain scaling so face/subject is NEVER over-zoomed!
+      var scale = (srcIsVert === dstIsVert && stNow.fullCover !== false)
+        ? Math.max(cw / vw, ch / vh)
+        : Math.min(cw / vw, ch / vh);
       var dw = vw * scale, dh = vh * scale;
       var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
 
@@ -17956,38 +17993,62 @@ function renderStudioPane() {
       if (isMirror) {
         _compCtx.translate(cw, 0);
         _compCtx.scale(-1, 1);
+        _compCtx.drawImage(pv, cw - dx - dw, dy, dw, dh);
+      } else {
+        _compCtx.drawImage(pv, dx, dy, dw, dh);
       }
-      _compCtx.drawImage(pv, dx, dy, dw, dh);
     }
     _compCtx.restore();
 
-    // Cached 8K Cinematic Vignette (zero per-frame gradient overhead!)
+    // Filter Beauty / Glow Layer (if active)
+    var glowCss = getFilterGlow(stNow.activeFilter);
+    if (glowCss) {
+      _compCtx.save();
+      var gGrad = _compCtx.createRadialGradient(cw * 0.5, ch * 0.42, Math.min(cw, ch) * 0.12, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.68);
+      if (stNow.activeFilter === "beauty_glow") {
+        gGrad.addColorStop(0, "rgba(255, 224, 236, 0.16)");
+        gGrad.addColorStop(0.6, "rgba(247, 220, 139, 0.06)");
+        gGrad.addColorStop(1, "rgba(10, 4, 7, 0.22)");
+      } else if (stNow.activeFilter === "glamour_radiance") {
+        gGrad.addColorStop(0, "rgba(255, 246, 214, 0.18)");
+        gGrad.addColorStop(1, "rgba(0, 0, 0, 0.14)");
+      } else {
+        gGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
+        gGrad.addColorStop(1, "rgba(8, 2, 4, 0.36)");
+      }
+      _compCtx.fillStyle = gGrad;
+      _compCtx.fillRect(0, 0, cw, ch);
+      _compCtx.restore();
+    }
+
+    // Cached 8K Cinematic Vignette
     if ((stNow.cinemaBars || stNow.activeFilter === "cinema8k") && _vigCacheCanvas) {
       _compCtx.drawImage(_vigCacheCanvas, 0, 0);
     }
 
-    var barH = stNow.cinemaBars ? Math.round(ch * 0.08) : 0;
+    var barH = stNow.cinemaBars ? Math.round(ch * 0.075) : 0;
     if (barH > 0) {
       _compCtx.fillStyle = "#050203";
       _compCtx.fillRect(0, 0, cw, barH);
       _compCtx.fillRect(0, ch - barH, cw, barH);
     }
 
-    // Top-Left Royal Broadcast Badge (respects showRoyalBadge toggle!)
+    // Top-Left Royal Broadcast Badge
     _compCtx.save();
     if (stNow.showRoyalBadge !== false) {
-    var badgeY = barH + 14;
-    _compCtx.fillStyle = "rgba(42, 7, 13, 0.78)";
-    _compCtx.fillRect(14, badgeY, Math.round(cw * 0.36), 28);
-    _compCtx.strokeStyle = "#F7DC8B";
-    _compCtx.lineWidth = 1.2;
-    _compCtx.strokeRect(14, badgeY, Math.round(cw * 0.36), 28);
-    _compCtx.font = "700 " + Math.max(12, Math.round(cw * 0.025)) + "px 'Yatra One', serif";
-    _compCtx.fillStyle = "#F7DC8B";
-    _compCtx.fillText(stNow.isLiveOnApp ? "● काव्य चौपाल • LIVE" : "👑 काव्य चौपाल स्टूडियो", 22, badgeY + 19);
+      var badgeY = barH + 14;
+      var badgeW = Math.max(150, Math.round(cw * (isVert ? 0.46 : 0.28)));
+      _compCtx.fillStyle = "rgba(42, 7, 13, 0.82)";
+      _compCtx.fillRect(14, badgeY, badgeW, 28);
+      _compCtx.strokeStyle = "#F7DC8B";
+      _compCtx.lineWidth = 1.2;
+      _compCtx.strokeRect(14, badgeY, badgeW, 28);
+      _compCtx.font = "700 " + Math.max(12, Math.round(Math.min(cw, ch) * 0.032)) + "px 'Yatra One', serif";
+      _compCtx.fillStyle = "#F7DC8B";
+      _compCtx.fillText(stNow.isLiveOnApp ? "● काव्य चौपाल • LIVE" : "👑 काव्य चौपाल स्टूडियो", 22, badgeY + 19);
     }
 
-    // Baked-in Royal Lower-Third (Poet Name + City + Poem) at bottom of recorded video!
+    // Baked-in Royal Lower-Third (Poet Name + City + Poem)
     var ltPoet = stNow.lowerThirdPoet || "";
     var ltPoem = stNow.lowerThirdPoem || "";
     if (ltPoet || ltPoem) {
@@ -17995,31 +18056,32 @@ function renderStudioPane() {
       var ltW = Math.round(cw * 0.88);
       var ltX = Math.round((cw - ltW) / 2);
       var ltY = ch - barH - ltH - 14;
-      _compCtx.fillStyle = "rgba(74, 11, 18, 0.82)";
+      _compCtx.fillStyle = "rgba(74, 11, 18, 0.85)";
       _compCtx.fillRect(ltX, ltY, ltW, ltH);
       _compCtx.fillStyle = "#F7DC8B";
       _compCtx.fillRect(ltX, ltY, 4, ltH);
-      _compCtx.font = "700 " + Math.max(13, Math.round(cw * 0.027)) + "px 'Noto Sans Devanagari', sans-serif";
+      var fMain = Math.max(13, Math.round(Math.min(cw, ch) * 0.034));
+      var fSub = Math.max(11, Math.round(Math.min(cw, ch) * 0.028));
+      _compCtx.font = "700 " + fMain + "px 'Noto Sans Devanagari', sans-serif";
       _compCtx.fillStyle = "#F7DC8B";
       _compCtx.fillText("✒️ " + ltPoet + (stNow.lowerThirdCity ? (" (" + stNow.lowerThirdCity + ")") : ""), ltX + 12, ltY + 20);
-      _compCtx.font = "600 " + Math.max(11, Math.round(cw * 0.022)) + "px 'Noto Sans Devanagari', sans-serif";
+      _compCtx.font = "600 " + fSub + "px 'Noto Sans Devanagari', sans-serif";
       _compCtx.fillStyle = "#FFF9EC";
       _compCtx.fillText("📜 " + ltPoem + (stNow.guestPoetName ? (" • सह-कवि: " + stNow.guestPoetName) : ""), ltX + 12, ltY + 39);
     }
     _compCtx.restore();
   }
 
-  function ensureCinemaCompositor(st) {
-    if (!_compCanvas) {
+  function ensureCinemaCompositor(st, forceRecreate) {
+    if (!_compCanvas || forceRecreate) {
       _compCanvas = document.createElement("canvas");
       _compCtx = _compCanvas.getContext("2d", { alpha: false });
+      _vigCacheCanvas = null;
     }
-    // Lightweight HD resolution (480x854 or 854x480) = 4x faster on mobile, 0 frame drops, 100% real-time!
     var isVert = (st.orientation === "vertical");
-    var targetW = isVert ? 480 : 854;
-    var targetH = isVert ? 854 : 480;
-    // Only set dimensions BEFORE MediaRecorder starts (changing mid-recording corrupts tracks!)
-    if ((!_mediaRecorder || _mediaRecorder.state !== "recording") && (_compCanvas.width !== targetW || _compCanvas.height !== targetH)) {
+    var targetW = isVert ? 540 : 960;
+    var targetH = isVert ? 960 : 540;
+    if (_compCanvas.width !== targetW || _compCanvas.height !== targetH) {
       _compCanvas.width = targetW;
       _compCanvas.height = targetH;
       _vigCacheCanvas = buildVignetteCache(targetW, targetH);
@@ -18035,7 +18097,7 @@ function renderStudioPane() {
           _compRafId = null;
           return;
         }
-        if (!ts || (ts - _compLastDrawMs >= 40)) { // ~24-25 FPS smooth lock
+        if (!ts || (ts - _compLastDrawMs >= 40)) {
           _compLastDrawMs = ts || Date.now();
           drawCompositorFrame();
         }
@@ -18043,7 +18105,6 @@ function renderStudioPane() {
       };
       _compRafId = requestAnimationFrame(loop);
     }
-    // Safety heartbeat if rAF is throttled when notification shade opens
     if (!_compFallbackTimer) {
       _compFallbackTimer = setInterval(function() {
         var stLoop = getProState();
@@ -18055,12 +18116,29 @@ function renderStudioPane() {
       }, 150);
     }
 
+    if (forceRecreate && _compStream) {
+      try { _compStream.getTracks().forEach(function(t) { t.stop(); }); } catch (e) {}
+      _compStream = null;
+    }
+
     if (!_compStream && _compCanvas.captureStream) {
       var videoStream = _compCanvas.captureStream(24);
       var tracks = [].concat(videoStream.getVideoTracks());
       ensureAudioMixer();
+      var addedAudio = false;
       if (_masterAudioDest && _masterAudioDest.stream) {
-        tracks = tracks.concat(_masterAudioDest.stream.getAudioTracks());
+        var mixAud = _masterAudioDest.stream.getAudioTracks();
+        if (mixAud && mixAud.length > 0) {
+          tracks = tracks.concat(mixAud);
+          addedAudio = true;
+        }
+      }
+      // Fallback: if Web Audio mixer didn't yield an audio track on this browser, attach raw mic track directly!
+      if (!addedAudio && st.cameraStream && st.cameraStream.getAudioTracks) {
+        var rawAud = st.cameraStream.getAudioTracks();
+        if (rawAud && rawAud.length > 0) {
+          tracks = tracks.concat(rawAud);
+        }
       }
       _compStream = new MediaStream(tracks);
     }
@@ -18097,20 +18175,25 @@ function renderStudioPane() {
     var st = getProState();
     connectMicToMasterMixer(camStream);
 
-    // Never reset chunks if already recording!
+    // If orientation changed since last recording, reset recorder & compositor so new 9:16 or 16:9 aspect applies cleanly!
+    var expectedVert = (st.orientation === "vertical");
     if (_mediaRecorder && _mediaRecorder.state === "recording") {
-      return;
+      var curVert = (_compCanvas && _compCanvas.height > _compCanvas.width);
+      if (curVert === expectedVert) {
+        return;
+      }
+      try { _mediaRecorder.stop(); } catch (eStop) {}
+      _mediaRecorder = null;
     }
 
     _recordedChunks = [];
     _lastRecordedBlob = null;
     _recStartedAtMs = Date.now();
 
-    var recStream = ensureCinemaCompositor(st) || camStream;
+    var recStream = ensureCinemaCompositor(st, true) || camStream;
     if (!recStream) return;
 
     try {
-      // Prefer hardware MP4 (native Android Gallery & iOS playback!) before WebM
       var candidates = [
         "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
         "video/mp4;codecs=avc1,mp4a.40.2",
@@ -18119,65 +18202,64 @@ function renderStudioPane() {
         "video/webm;codecs=vp9,opus",
         "video/webm"
       ];
-      var mime = "";
-      for (var i = 0; i < candidates.length; i++) {
-        if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(candidates[i])) {
-          mime = candidates[i];
-          break;
+      var chosenMime = "";
+      if (typeof MediaRecorder.isTypeSupported === "function") {
+        for (var i = 0; i < candidates.length; i++) {
+          if (MediaRecorder.isTypeSupported(candidates[i])) {
+            chosenMime = candidates[i];
+            break;
+          }
         }
       }
-      _recordedMimeType = mime ? mime.split(";")[0] : "video/webm";
-      _mediaRecorder = mime
-        ? new MediaRecorder(recStream, { mimeType: mime, videoBitsPerSecond: 950000, audioBitsPerSecond: 96000 })
-        : new MediaRecorder(recStream);
-      _mediaRecorder.ondataavailable = function(e) {
-        if (e.data && e.data.size > 0) _recordedChunks.push(e.data);
+      _recordedMimeType = chosenMime || "video/webm";
+      var opts = chosenMime
+        ? { mimeType: chosenMime, videoBitsPerSecond: 1200000, audioBitsPerSecond: 128000 }
+        : { videoBitsPerSecond: 1200000, audioBitsPerSecond: 128000 };
+      try {
+        _mediaRecorder = new MediaRecorder(recStream, opts);
+      } catch (eOpt) {
+        _mediaRecorder = new MediaRecorder(recStream);
+      }
+      _mediaRecorder.ondataavailable = function(ev) {
+        if (ev && ev.data && ev.data.size > 0) {
+          _recordedChunks.push(ev.data);
+        }
       };
       _mediaRecorder.start(1000);
-    } catch (e) {
-      try {
-        _mediaRecorder = new MediaRecorder(camStream);
-        _mediaRecorder.ondataavailable = function(ev) {
-          if (ev.data && ev.data.size > 0) _recordedChunks.push(ev.data);
-        };
-        _mediaRecorder.start(1000);
-      } catch (e2) {
-        _mediaRecorder = null;
-      }
-    }
+    } catch (e) {}
   }
 
   function stopLiveRecording() {
+    var durationMs = _recStartedAtMs ? Math.max(1000, Date.now() - _recStartedAtMs) : 0;
+    _recStartedAtMs = 0;
+    stopCinemaCompositor();
     return new Promise(function(resolve) {
-      var blobType = _recordedMimeType || "video/webm";
-      var durationMs = _recStartedAtMs ? Math.max(1000, Date.now() - _recStartedAtMs) : 0;
-      if (!_mediaRecorder || _mediaRecorder.state === "inactive") {
-        stopCinemaCompositor();
-        var rawB = _recordedChunks.length ? new Blob(_recordedChunks, { type: blobType }) : null;
-        return patchWebmDuration(rawB, durationMs).then(function(patched) {
-          _lastRecordedBlob = patched;
-          resolve(patched);
-        });
-      }
-      var settled = false;
       var finish = function() {
-        if (settled) return;
-        settled = true;
-        stopCinemaCompositor();
+        var blobType = (_mediaRecorder && _mediaRecorder.mimeType) || _recordedMimeType || "video/webm";
         var rawBlob = _recordedChunks.length ? new Blob(_recordedChunks, { type: blobType }) : null;
+        _mediaRecorder = null;
         patchWebmDuration(rawBlob, durationMs).then(function(patchedBlob) {
           _lastRecordedBlob = patchedBlob;
           resolve(patchedBlob);
         });
       };
-      _mediaRecorder.onstop = finish;
-      setTimeout(finish, 4000);
+      if (!_mediaRecorder || _mediaRecorder.state === "inactive") {
+        return finish();
+      }
+      var done = false;
+      var onceFinish = function() {
+        if (done) return;
+        done = true;
+        finish();
+      };
+      _mediaRecorder.addEventListener("stop", onceFinish, { once: true });
       try {
         if (_mediaRecorder.state === "recording" && typeof _mediaRecorder.requestData === "function") {
           _mediaRecorder.requestData();
         }
       } catch (e0) {}
-      try { _mediaRecorder.stop(); } catch (e) { finish(); }
+      try { _mediaRecorder.stop(); } catch (e) { onceFinish(); }
+      setTimeout(onceFinish, 3500);
     });
   }
 
@@ -18480,10 +18562,13 @@ function renderStudioPane() {
         var micLabel = st.isMicMuted ? "माइक म्यूट" : "स्टूडियो ऑडियो चालू";
         st.mediaStatusText = (isVert ? "📱 वर्टिकल" : "🖥️ होरिजेंटल") + " (" + resLabel + ") • " + camLabel + " • " + micLabel + (st.isLiveOnApp ? " • 🔴 LIVE जारी" : "");
 
-        // Prevent ugly 3x face zoom if mobile sensor returns landscape stream in vertical mode
+        // Prevent face/subject zoom when mobile sensor orientation differs from chosen 16:9 / 9:16 mode
         var smartFit = (st.fullCover !== false) ? "cover" : "contain";
-        if (isVert && sw > sh && st.fullCover !== false) {
-          smartFit = "contain";
+        if (sw > 0 && sh > 0 && st.fullCover !== false) {
+          var sensorIsVert = (sh > sw);
+          if (sensorIsVert !== isVert) {
+            smartFit = "contain";
+          }
         }
         var isMirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
 
@@ -19059,13 +19144,15 @@ function renderStudioPane() {
         stageBox.appendChild(guestTile);
       }
 
-      // 3c. 8K Cinema Letterbox & Vignette Frame
+      // 3c. 8K Cinema Letterbox, Beauty Glow & Vignette Frame
       var oldCin = document.getElementById("studio-cinema-frame");
       if (oldCin) oldCin.remove();
-      if (stNow.cinemaBars || stNow.activeFilter === "cinema8k") {
+      var fgCss = getFilterGlow(stNow.activeFilter);
+      if (stNow.cinemaBars || stNow.activeFilter === "cinema8k" || fgCss) {
         var cin = document.createElement("div");
         cin.id = "studio-cinema-frame";
-        cin.style.cssText = "position:absolute; inset:0; pointer-events:none; z-index:10060; box-shadow:inset 0 0 85px rgba(0,0,0,0.55);" + (stNow.cinemaBars ? " border-top:26px solid #050203; border-bottom:26px solid #050203;" : "");
+        var bgLayer = fgCss ? (" background:" + fgCss + ";") : "";
+        cin.style.cssText = "position:absolute; inset:0; pointer-events:none; z-index:10060;" + bgLayer + " box-shadow:inset 0 0 85px rgba(0,0,0,0.52);" + (stNow.cinemaBars ? " border-top:26px solid #050203; border-bottom:26px solid #050203;" : "");
         stageBox.appendChild(cin);
       }
 
@@ -19113,7 +19200,17 @@ function renderStudioPane() {
       var musicDrawerHtml = stNow.showMusicBar
         ? ("<div style=\"display:flex; flex-direction:column; gap:6px; padding:7px 9px; border-radius:10px; background:rgba(15,6,9,0.94); border:1px solid rgba(247,220,139,0.55); color:#FFFDF7;\">" +
             "<div style=\"display:flex; gap:5px; overflow-x:auto; align-items:center;\">" +
-              [["off","🔇 बंद"],["tanpura","🪕 तानपुरा"],["flute","🪈 बाँसुरी"],["mehfil","🎶 महफ़िल"]].map(function(m) {
+              [
+                ["off","🔇 बंद"],
+                ["tanpura","🪕 तानपुरा"],
+                ["flute","🪈 बाँसुरी"],
+                ["mehfil","🎶 महफ़िल"],
+                ["sitar","🎸 सितार"],
+                ["sarod","🎻 सरोद"],
+                ["santoor","🎹 संतूर"],
+                ["bhakti","🪷 भक्ति आरती"],
+                ["ghazal","🌙 ग़ज़ल साज़"]
+              ].map(function(m) {
                 var act = stNow.activeMusic === m[0];
                 return "<button type=\"button\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; cursor:pointer;\" onclick=\"setStudioMusic('" + m[0] + "')\">" + m[1] + "</button>";
               }).join("") +
