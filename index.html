@@ -3322,12 +3322,16 @@ function initFirebaseSync() {
         updatedAt: rd.updatedAt || 0
       };
       var imgEl = document.getElementById("viewer-live-relay-img");
-      var phEl = document.getElementById("viewer-live-relay-placeholder");
+      var vidEl = document.getElementById("viewer-live-rtc-video");
+      var phEl = document.getElementById("viewer-live-rtc-placeholder") || document.getElementById("viewer-live-relay-placeholder");
+      var rtcHasRealVideo = !!(vidEl && vidEl.style.display === "block" && vidEl.videoWidth > 0 && !vidEl.paused);
       if (isAct && imgEl) {
         imgEl.src = rd.frameData;
-        imgEl.style.display = "block";
-        if (phEl) phEl.style.display = "none";
-      } else if (!isAct && imgEl) {
+        if (!rtcHasRealVideo) {
+          imgEl.style.display = "block";
+          if (phEl) phEl.style.display = "none";
+        }
+      } else if (!isAct && imgEl && !rtcHasRealVideo) {
         imgEl.style.display = "none";
         if (phEl) phEl.style.display = "block";
       }
@@ -16588,6 +16592,8 @@ function renderStudioPane() {
     var servers = [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun2.l.google.com:19302" },
+      { urls: "stun:stun3.l.google.com:19302" },
       {
         urls: [
           "turn:openrelay.metered.ca:80",
@@ -16723,21 +16729,38 @@ function renderStudioPane() {
     return _audioCtx;
   }
 
+  var _audioSourceTrackIds = {};
+  var _hostMicGainNode = null;
+
   function syncAudioMix(st) {
     try {
       var ctx = ensureAudioContext();
       if (!ctx || !_audioDest) return;
-      if (_bgmGainNode) _bgmGainNode.gain.value = Number(st.bgmVolume !== undefined ? st.bgmVolume : 0.25);
+      if (ctx.state === "suspended" && ctx.resume) ctx.resume().catch(function() {});
+      if (_bgmGainNode) _bgmGainNode.gain.value = Number(st.bgmVolume !== undefined ? st.bgmVolume : 0.18);
 
-      if (st.cameraStream && st.cameraStream.getAudioTracks && st.cameraStream.getAudioTracks().length > 0 && !st.isMicMuted) {
-        if (!_audioSources["host"]) {
-          var hs = ctx.createMediaStreamSource(new MediaStream([st.cameraStream.getAudioTracks()[0]]));
-          hs.connect(_audioDest);
+      var micTracks = (st.cameraStream && st.cameraStream.getAudioTracks) ? st.cameraStream.getAudioTracks().filter(function(t) { return t && t.readyState === "live"; }) : [];
+      if (micTracks.length > 0 && !st.isMicMuted) {
+        var curTrack = micTracks[0];
+        curTrack.enabled = true;
+        if (!_audioSources["host"] || _audioSourceTrackIds["host"] !== curTrack.id) {
+          if (_audioSources["host"]) {
+            try { _audioSources["host"].disconnect(); } catch (e) {}
+          }
+          if (!_hostMicGainNode) {
+            _hostMicGainNode = ctx.createGain();
+            _hostMicGainNode.gain.value = 1.45;
+            _hostMicGainNode.connect(_audioDest);
+          }
+          var hs = ctx.createMediaStreamSource(new MediaStream([curTrack]));
+          hs.connect(_hostMicGainNode);
           _audioSources["host"] = hs;
+          _audioSourceTrackIds["host"] = curTrack.id;
         }
       } else if (_audioSources["host"]) {
         try { _audioSources["host"].disconnect(); } catch (e) {}
         delete _audioSources["host"];
+        delete _audioSourceTrackIds["host"];
       }
 
       (st.guests || []).forEach(function(g) {
@@ -17631,22 +17654,41 @@ function renderStudioPane() {
 
           if (vidEl) { vidEl.srcObject = remoteStream; vidEl.playsInline = true; }
 
+          var showRealRtcVideo = function() {
+            if (!vidEl) return;
+            if (vidEl.videoWidth > 0 || vidEl.readyState >= 2) {
+              if (relayImg) relayImg.style.display = "none";
+              vidEl.style.display = "block";
+              if (phEl) phEl.style.display = "none";
+              if (qEl) qEl.textContent = "🟢 LIVE Ultra HD (Audio + Video)";
+            }
+          };
+          if (vidEl) {
+            vidEl.onloadeddata = showRealRtcVideo;
+            vidEl.onplaying = showRealRtcVideo;
+          }
+
           pc.ontrack = function(ev) {
-            if (relayImg) relayImg.style.display = "none";
             if (ev && ev.streams && ev.streams[0]) {
               if (vidEl) {
                 vidEl.srcObject = ev.streams[0];
                 vidEl.muted = false;
-                vidEl.style.display = "block";
-                vidEl.play().catch(function() { vidEl.muted = true; vidEl.play().catch(function() {}); });
+                vidEl.play().then(showRealRtcVideo).catch(function() {
+                  vidEl.muted = true;
+                  vidEl.play().then(showRealRtcVideo).catch(function() {});
+                  if (typeof showToast === "function") showToast("🔊 आवाज़ सुनने के लिए वीडियो पर स्पीकर आइकन दबाएँ");
+                });
               }
-              if (phEl) phEl.style.display = "none";
-              if (qEl) qEl.textContent = "🟢 LIVE Ultra HD जुड़ा";
             } else if (ev && ev.track) {
               remoteStream.addTrack(ev.track);
-              if (vidEl) { vidEl.style.display = "block"; vidEl.play().catch(function() {}); }
-              if (phEl) phEl.style.display = "none";
-              if (qEl) qEl.textContent = "🟢 LIVE Ultra HD जुड़ा";
+              if (vidEl) {
+                vidEl.srcObject = remoteStream;
+                vidEl.muted = false;
+                vidEl.play().then(showRealRtcVideo).catch(function() {
+                  vidEl.muted = true;
+                  vidEl.play().then(showRealRtcVideo).catch(function() {});
+                });
+              }
             }
           };
 
@@ -17659,10 +17701,20 @@ function renderStudioPane() {
           pc.onconnectionstatechange = function() {
             if (!qEl) return;
             if (pc.connectionState === "connected") {
-              if (relayImg) relayImg.style.display = "none";
+              if (vidEl && vidEl.videoWidth > 0) {
+                if (relayImg) relayImg.style.display = "none";
+                vidEl.style.display = "block";
+              }
               qEl.textContent = "🟢 LIVE Ultra HD (Audio + Video)";
             } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-              qEl.textContent = "⚠️ नेटवर्क धीमा — री-कनेक्ट करें";
+              if (vidEl) vidEl.style.display = "none";
+              if (relayImg && relayImg.src) {
+                relayImg.style.display = "block";
+                if (phEl) phEl.style.display = "none";
+                qEl.textContent = "📡 लाइव रिले मोड सक्रिय";
+              } else {
+                qEl.textContent = "⚠️ नेटवर्क धीमा — री-कनेक्ट करें";
+              }
             }
           };
 
@@ -17936,7 +17988,7 @@ function renderStudioPane() {
         var srcEl = (_compCanvas && _compCanvas.width > 0) ? _compCanvas : document.getElementById("studio-live-preview-video");
         if (srcEl) {
           tctx.drawImage(srcEl, 0, 0, tmpCanvas.width, tmpCanvas.height);
-          var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.65);
+          var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.55);
           db.collection(ROOT_COL).doc("live_relay").set({
             active: true,
             orientation: st.orientation || "horizontal",
@@ -17950,7 +18002,7 @@ function renderStudioPane() {
           }, { merge: true }).catch(function() {});
         }
       } catch (e) {}
-    }, 4000);
+    }, 1000);
   }
 
   function syncLiveRecordInApp(st, isGoingLive) {
@@ -18010,8 +18062,31 @@ function renderStudioPane() {
   function startStudioMediaRecorder(st) {
     _kcLiveRecChunks = [];
     try {
-      var recStream = st.broadcastStream || st.cameraStream;
-      if (!recStream || typeof MediaRecorder === "undefined") return;
+      syncAudioMix(st);
+      var ctx = ensureAudioContext();
+      if (ctx && ctx.state === "suspended" && ctx.resume) ctx.resume().catch(function() {});
+
+      var recStream = new MediaStream();
+      var srcVidStream = st.broadcastStream || st.cameraStream;
+      if (srcVidStream && srcVidStream.getVideoTracks && srcVidStream.getVideoTracks().length > 0) {
+        recStream.addTrack(srcVidStream.getVideoTracks()[0]);
+      } else if (st.cameraStream && st.cameraStream.getVideoTracks && st.cameraStream.getVideoTracks().length > 0) {
+        recStream.addTrack(st.cameraStream.getVideoTracks()[0]);
+      }
+
+      // If BGM or guests are active, use mixed _audioDest (which now has boosted host mic + BGM + guests);
+      // otherwise prefer direct raw mic track for 100% guaranteed voice recording on all mobile devices.
+      var hasActiveGuests = (st.guests || []).some(function(g) { return g.onStage && !g.muted; });
+      var rawMicTrack = (st.cameraStream && st.cameraStream.getAudioTracks) ? st.cameraStream.getAudioTracks().find(function(t) { return t && t.readyState === "live"; }) : null;
+      if ((st.bgmPlaying || hasActiveGuests) && _audioDest && _audioDest.stream && _audioDest.stream.getAudioTracks().length > 0) {
+        recStream.addTrack(_audioDest.stream.getAudioTracks()[0]);
+      } else if (rawMicTrack && !st.isMicMuted) {
+        recStream.addTrack(rawMicTrack);
+      } else if (_audioDest && _audioDest.stream && _audioDest.stream.getAudioTracks().length > 0) {
+        recStream.addTrack(_audioDest.stream.getAudioTracks()[0]);
+      }
+
+      if (!recStream.getTracks().length || typeof MediaRecorder === "undefined") return;
       var mime = "";
       if (MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")) mime = "video/webm;codecs=vp8,opus";
       else if (MediaRecorder.isTypeSupported("video/webm")) mime = "video/webm";
@@ -18020,7 +18095,7 @@ function renderStudioPane() {
       _kcLiveRecorder.ondataavailable = function(ev) {
         if (ev.data && ev.data.size > 0) _kcLiveRecChunks.push(ev.data);
       };
-      _kcLiveRecorder.start(1500);
+      _kcLiveRecorder.start(1000);
     } catch (e) {
       _kcLiveRecorder = null;
     }
