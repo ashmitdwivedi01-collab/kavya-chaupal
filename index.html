@@ -17542,8 +17542,8 @@ function renderStudioPane() {
         "<div style=\"display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:9px 11px; border-radius:12px; background:var(--bg); border:1px solid var(--border);\">" +
           "<div style=\"display:flex; gap:6px; flex-wrap:wrap; align-items:center;\">" +
             "<span style=\"font-size:12px; font-weight:700; color:var(--primary);\">📐 फ़्रेम:</span>" +
-            "<button type=\"button\" class=\"social-subbtn " + (ori === "horizontal" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"window.chaupalStudioState.orientation='horizontal'; openChaupalStudioNow();\">🖥️ होरिजेंटल (16:9)</button>" +
-            "<button type=\"button\" class=\"social-subbtn " + (ori === "vertical" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"window.chaupalStudioState.orientation='vertical'; openChaupalStudioNow();\">📱 वर्टिकल (9:16)</button>" +
+            "<button type=\"button\" class=\"social-subbtn " + (ori === "horizontal" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"setStudioOrientation('horizontal');\">🖥️ होरिजेंटल (16:9)</button>" +
+            "<button type=\"button\" class=\"social-subbtn " + (ori === "vertical" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"setStudioOrientation('vertical');\">📱 वर्टिकल (9:16)</button>" +
           "</div>" +
           "<div style=\"display:flex; gap:6px; flex-wrap:wrap;\">" +
             "<button type=\"button\" class=\"sm-btn\" onclick=\"startCameraPreview();\">📷 कैमरा पूर्वावलोकन</button>" +
@@ -18698,10 +18698,14 @@ function renderStudioPane() {
                   }, 250);
                 }).catch(function() {});
               }
-              var stageEl = document.getElementById("studio-live-stage-box");
-              if (stageEl && !st.liveFullscreen) {
-                stageEl.style.aspectRatio = isVert ? "9 / 16" : "16 / 9";
-                stageEl.style.maxWidth = isVert ? "400px" : "100%";
+              if (typeof window.applyStudioStageRatioNow === "function") {
+                window.applyStudioStageRatioNow(st);
+              } else {
+                var stageEl = document.getElementById("studio-live-stage-box");
+                if (stageEl && !st.liveFullscreen) {
+                  stageEl.style.aspectRatio = isVert ? "9 / 16" : "16 / 9";
+                  stageEl.style.maxWidth = isVert ? "400px" : "100%";
+                }
               }
               if (typeof window.applySmartStudioVideoFit === "function") {
                 window.applySmartStudioVideoFit(vid, st);
@@ -18739,21 +18743,98 @@ function renderStudioPane() {
       });
   };
 
+  window.applyStudioStageRatioNow = function(stNow) {
+    stNow = stNow || getProState();
+    var isV = (stNow.orientation === "vertical");
+    var stageEl = document.getElementById("studio-live-stage-box");
+    var vidEl = document.getElementById("studio-live-preview-video");
+    if (stageEl && !stNow.liveFullscreen) {
+      if (isV) {
+        stageEl.style.aspectRatio = "9 / 16";
+        stageEl.style.maxWidth = "400px";
+        stageEl.style.minHeight = "520px";
+        stageEl.style.margin = "0 auto 12px";
+      } else {
+        stageEl.style.aspectRatio = "16 / 9";
+        stageEl.style.maxWidth = "100%";
+        stageEl.style.width = "100%";
+        stageEl.style.minHeight = "220px";
+        stageEl.style.margin = "0 0 12px";
+      }
+    }
+    if (vidEl && typeof window.applySmartStudioVideoFit === "function") {
+      window.applySmartStudioVideoFit(vidEl, stNow);
+    }
+    // Update orientation button labels & active states in-place without rebuilding DOM
+    var studioBox = document.getElementById("manch-studio");
+    if (studioBox) {
+      studioBox.querySelectorAll("button").forEach(function(b) {
+        var oc = b.getAttribute("onclick") || "";
+        if (oc.indexOf("horizontal") !== -1 && oc.indexOf("setStudioOrientation") !== -1) {
+          b.classList.toggle("active", !isV);
+        } else if (oc.indexOf("vertical") !== -1 && oc.indexOf("setStudioOrientation") !== -1) {
+          b.classList.toggle("active", isV);
+        } else if (oc.indexOf("toggleFallbackOrientation") !== -1) {
+          b.textContent = isV ? "📱 9:16" : "🖥️ 16:9";
+        }
+      });
+    }
+  };
+
   window.setStudioOrientation = function(newOri) {
     var st = getProState();
     st.orientation = (newOri === "vertical") ? "vertical" : "horizontal";
-    if (st.cameraStream) {
-      window.startCameraPreview(st.facingMode, false).then(function() {
-        if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    var isVNow = (st.orientation === "vertical");
+    window.applyStudioStageRatioNow(st);
+
+    var pushOrientationMeta = function() {
+      if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined" && st.isLiveOnApp) {
+        var syncMeta = {
+          orientation: st.orientation,
+          aspectW: isVNow ? 480 : 854,
+          aspectH: isVNow ? 854 : 480,
+          updatedAt: Date.now()
+        };
+        db.collection(ROOT_COL).doc("live_relay").set(syncMeta, { merge: true }).catch(function() {});
+        db.collection(ROOT_COL).doc("live_webrtc_room").set(syncMeta, { merge: true }).catch(function() {});
+      }
+    };
+
+    var vTrack = (st.cameraStream && st.cameraStream.getVideoTracks) ? st.cameraStream.getVideoTracks()[0] : null;
+    if (vTrack && vTrack.applyConstraints) {
+      var cObj = isVNow
+        ? { aspectRatio: { ideal: 9 / 16 }, width: { ideal: 480, max: 720 }, height: { ideal: 854, max: 1280 }, frameRate: { ideal: 25, max: 30 } }
+        : { aspectRatio: { ideal: 16 / 9 }, width: { ideal: 854, max: 1280 }, height: { ideal: 480, max: 720 }, frameRate: { ideal: 25, max: 30 } };
+      vTrack.applyConstraints(cObj).then(function() {
+        var vidEl = document.getElementById("studio-live-preview-video");
+        var gs = vTrack.getSettings ? vTrack.getSettings() : {};
+        var rw = (vidEl && vidEl.videoWidth) || gs.width || 0;
+        var rh = (vidEl && vidEl.videoHeight) || gs.height || 0;
+        // If mobile sensor/driver locked in opposite aspect despite applyConstraints, re-acquire stream cleanly
+        var mismatch = (rw > 0 && rh > 0) && ((isVNow && rw > rh * 1.15) || (!isVNow && rh > rw * 1.15));
+        if (mismatch) {
+          window.startCameraPreview(st.facingMode, true).then(function() {
+            window.applyStudioStageRatioNow(st);
+            pushOrientationMeta();
+          });
+        } else {
+          window.applyStudioStageRatioNow(st);
+          pushOrientationMeta();
+          if (typeof showToast === "function") {
+            showToast(isVNow ? "📱 वर्टिकल (9:16) फ़्रेम सेट ✓" : "🖥️ होरिजेंटल (16:9) फ़्रेम सेट ✓");
+          }
+        }
+      }).catch(function() {
+        window.startCameraPreview(st.facingMode, true).then(function() {
+          window.applyStudioStageRatioNow(st);
+          pushOrientationMeta();
+        });
       });
     } else {
-      if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
-    }
-    if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined" && st.isLiveOnApp) {
-      var isVNow = (st.orientation === "vertical");
-      var syncMeta = { orientation: st.orientation, aspectW: isVNow ? 480 : 854, aspectH: isVNow ? 854 : 480, updatedAt: Date.now() };
-      db.collection(ROOT_COL).doc("live_relay").set(syncMeta, { merge: true }).catch(function() {});
-      db.collection(ROOT_COL).doc("live_webrtc_room").set(syncMeta, { merge: true }).catch(function() {});
+      pushOrientationMeta();
+      if (typeof showToast === "function") {
+        showToast(isVNow ? "📱 वर्टिकल (9:16) फ़्रेम सेट ✓" : "🖥️ होरिजेंटल (16:9) फ़्रेम सेट ✓");
+      }
     }
   };
 
@@ -19153,9 +19234,10 @@ function renderStudioPane() {
       ? state.videos.find(function(x) { return x && x.id === id; })
       : null;
 
-    var isRecordedItem = !!(v && !v.isLive && (v.hasRecordedBlob || (v.id && String(v.id).indexOf("live_rec_") === 0)));
     var rawUrlCheck = v ? String(v.url || "").trim() : "";
-    var isCloudDirectVid = rawUrlCheck && (rawUrlCheck.indexOf("firebasestorage.googleapis.com") !== -1 || /\.(mp4|webm|ogg)(\?|$)/i.test(rawUrlCheck));
+    var ytIdCheck = (typeof extractYouTubeId === "function") ? extractYouTubeId(rawUrlCheck) : "";
+    var isRecordedItem = !!(v && !v.isLive && !ytIdCheck && (v.hasRecordedBlob || (v.id && String(v.id).indexOf("live_rec_") === 0)));
+    var isCloudDirectVid = !!(rawUrlCheck && !ytIdCheck && (rawUrlCheck.indexOf("firebasestorage.googleapis.com") !== -1 || /\.(mp4|webm|ogg)(\?|$)/i.test(rawUrlCheck)));
 
     if (isRecordedItem || isCloudDirectVid) {
       var modalEl = document.getElementById("video-modal");
