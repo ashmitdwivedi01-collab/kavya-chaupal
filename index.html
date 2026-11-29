@@ -16540,15 +16540,43 @@ function renderStudioPane() {
     if (st) st.cameraStream = null;
   }
 
+  function applySmartStudioVideoFit(pv, st) {
+    if (!pv) return;
+    st = st || window.chaupalStudioState || {};
+    var isMirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
+    pv.style.transform = isMirror ? "scaleX(-1)" : "none";
+    var stage = document.getElementById("studio-live-stage-box");
+    var stagePortrait = stage ? (stage.clientHeight > stage.clientWidth) : (st.orientation === "vertical" || !!st.liveFullscreen);
+    var vw = pv.videoWidth || 0;
+    var vh = pv.videoHeight || 0;
+    if ((!vw || !vh) && st.cameraStream && st.cameraStream.getVideoTracks) {
+      var vt = st.cameraStream.getVideoTracks()[0];
+      if (vt && vt.getSettings) {
+        var gs = vt.getSettings();
+        vw = gs.width || 0;
+        vh = gs.height || 0;
+      }
+    }
+    var fitMode = (st.fullCover !== false) ? "cover" : "contain";
+    if (stagePortrait && vw > vh && (vw / Math.max(vh, 1)) > 1.15) {
+      fitMode = "contain";
+    } else if (!stagePortrait && vh > vw && (vh / Math.max(vw, 1)) > 1.15) {
+      fitMode = "contain";
+    }
+    pv.style.objectFit = fitMode;
+  }
+  window.applySmartStudioVideoFit = applySmartStudioVideoFit;
+
   function attachVideoStream(st) {
     var pv = document.getElementById("studio-live-preview-video");
     if (!pv) return;
     if (st.cameraStream) {
-      pv.srcObject = st.cameraStream;
+      if (pv.srcObject !== st.cameraStream) pv.srcObject = st.cameraStream;
       pv.muted = true;
       pv.playsInline = true;
       pv.style.display = "block";
-      pv.style.objectFit = (st.fullCover !== false) ? "cover" : "contain";
+      pv.onloadedmetadata = function() { applySmartStudioVideoFit(pv, st); };
+      applySmartStudioVideoFit(pv, st);
       if (pv.play) pv.play().catch(function() {});
     } else {
       pv.srcObject = null;
@@ -17266,7 +17294,13 @@ function renderStudioPane() {
   window.toggleFallbackStageFullscreen = function() {
     var st = ensureStudioState();
     st.liveFullscreen = !st.liveFullscreen;
+    var bnav = document.querySelector(".bottom-nav");
+    if (bnav) bnav.style.display = st.liveFullscreen ? "none" : "";
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    setTimeout(function() {
+      var pv = document.getElementById("studio-live-preview-video");
+      if (pv && typeof window.applySmartStudioVideoFit === "function") window.applySmartStudioVideoFit(pv, st);
+    }, 60);
   };
   window.toggleFallbackOrientation = function() {
     var st = ensureStudioState();
@@ -17614,7 +17648,7 @@ function renderStudioPane() {
     st.activeFilter = filterId || "none";
     var vid = document.getElementById("studio-live-preview-video");
     if (vid) vid.style.filter = getFilterCss(st.activeFilter);
-    if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
   };
 
   // ---------------- 4. LIVE BACKGROUND MUSIC ENGINE ----------------
@@ -17676,7 +17710,7 @@ function renderStudioPane() {
     } else {
       startSynthMusic(st.activeMusic, st.musicVolume);
     }
-    if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
   };
 
   window.setStudioMusicVolume = function(val) {
@@ -17924,14 +17958,20 @@ function renderStudioPane() {
 
   window.toggleStudioGuestOnStage = function() {
     var st = getProState();
-    var gInput = document.getElementById("studio-lt-guest");
-    if (gInput && gInput.value.trim()) st.guestPoetName = gInput.value.trim();
-    if (!st.guestPoetName) st.guestPoetName = "अतिथि कवि";
     st.guestActive = !st.guestActive;
-    if (typeof showToast === "function") {
-      showToast(st.guestActive ? ("🤝 " + st.guestPoetName + " मंच पर जुड़े ✓") : "अतिथि को मंच से हटाया गया");
+    if (st.guestActive && !st.guestLayout) st.guestLayout = "pip";
+    if (st.guestActive && !st.guestPoetName) {
+      var gEl = document.getElementById("studio-lt-guest");
+      st.guestPoetName = (gEl && gEl.value.trim()) ? gEl.value.trim() : "अतिथि कवि";
     }
-    if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    if (typeof window.refreshStudioProOverlay === "function") {
+      window.refreshStudioProOverlay();
+    } else if (typeof window.openChaupalStudioNow === "function") {
+      window.openChaupalStudioNow();
+    }
+    if (typeof showToast === "function") {
+      showToast(st.guestActive ? ("🤝 अतिथि मंच पर जुड़े (कोड: " + st.guestRoomCode + ")") : "अतिथि को मंच से हटाया गया");
+    }
   };
 
   // ---------------- 9. OVERRIDE END LIVE TO SAVE RECORDING + OWNER PERMISSIONS ----------------
@@ -18210,77 +18250,93 @@ function renderStudioPane() {
       }
     });
 
-    // 3. Inject On-Screen Fullscreen Controls (Filters + Music + Guest Split/PiP) inside #studio-live-stage-box
-    var stageBox = document.getElementById("studio-live-stage-box");
-    if (stageBox && !document.getElementById("studio-pro-stage-overlay")) {
-      // Guest Split/PiP Slot
-      if (st.guestActive) {
+    // 3. Zero-Freeze On-Screen Overlay Renderer (Updates Guest + Filter + Music WITHOUT touching <video>)
+    window.refreshStudioProOverlay = function() {
+      var stNow = getProState();
+      var stageBox = document.getElementById("studio-live-stage-box");
+      if (!stageBox) return;
+
+      var oldGuest = document.getElementById("studio-guest-tile");
+      if (oldGuest) oldGuest.remove();
+
+      if (stNow.guestActive) {
+        var isPortraitStage = (stageBox.clientHeight > stageBox.clientWidth) || stNow.orientation === "vertical";
+        var isSplit = (stNow.guestLayout === "split");
         var guestTile = document.createElement("div");
         guestTile.id = "studio-guest-tile";
-        guestTile.style.cssText = (st.guestLayout === "pip")
-          ? "position:absolute; top:52px; right:12px; width:132px; height:156px; z-index:10075; border-radius:12px; background:linear-gradient(135deg,#3A0C16,#1A070C); border:2px solid #F7DC8B; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:8px; text-align:center; color:#FFFDF7; box-shadow:0 6px 18px rgba(0,0,0,0.55);"
-          : "position:absolute; top:52px; right:8px; width:46%; bottom:118px; z-index:10075; border-radius:12px; background:linear-gradient(135deg,#3A0C16,#1A070C); border:2px solid #F7DC8B; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:10px; text-align:center; color:#FFFDF7;";
+        if (!isSplit) {
+          guestTile.style.cssText = "position:absolute; top:54px; right:10px; width:126px; padding:10px 8px; z-index:10075; border-radius:14px; background:rgba(28,8,14,0.88); backdrop-filter:blur(8px); border:1.5px solid #F7DC8B; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; color:#FFFDF7; box-shadow:0 8px 22px rgba(0,0,0,0.55);";
+        } else if (isPortraitStage) {
+          guestTile.style.cssText = "position:absolute; left:10px; right:10px; bottom:138px; height:30%; min-height:126px; max-height:195px; z-index:10075; border-radius:16px; background:linear-gradient(145deg, rgba(48,10,20,0.92), rgba(18,7,11,0.94)); backdrop-filter:blur(8px); border:1.5px solid #F7DC8B; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:10px; text-align:center; color:#FFFDF7; box-shadow:0 8px 24px rgba(0,0,0,0.55);";
+        } else {
+          guestTile.style.cssText = "position:absolute; top:50px; right:10px; width:44%; bottom:120px; z-index:10075; border-radius:14px; background:linear-gradient(145deg, rgba(48,10,20,0.92), rgba(18,7,11,0.94)); backdrop-filter:blur(8px); border:1.5px solid #F7DC8B; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:10px; text-align:center; color:#FFFDF7;";
+        }
         guestTile.innerHTML =
-          "<div style=\"font-size:26px; margin-bottom:4px;\">🎤</div>" +
-          "<div style=\"font-size:12.5px; font-weight:800; color:#F7DC8B;\">" + String(st.guestPoetName || "अतिथि कवि").replace(/</g,"&lt;") + "</div>" +
-          "<div style=\"font-size:10px; color:#FCE49C; margin-top:2px;\">🤝 सह-कवि मंच पर • कोड: " + st.guestRoomCode + "</div>" +
-          "<div style=\"display:flex; gap:4px; margin-top:8px;\">" +
-            "<button type=\"button\" class=\"sm-btn\" style=\"padding:3px 6px; font-size:10px;\" onclick=\"window.chaupalStudioState.guestLayout=(window.chaupalStudioState.guestLayout==='pip'?'split':'pip'); openChaupalStudioNow();\">" + (st.guestLayout === "pip" ? "स्प्लिट" : "PiP") + "</button>" +
-            "<button type=\"button\" class=\"sm-btn\" style=\"padding:3px 6px; font-size:10px;\" onclick=\"window.chaupalStudioState.guestMuted=!window.chaupalStudioState.guestMuted; openChaupalStudioNow();\">" + (st.guestMuted ? "🔇" : "🔊") + "</button>" +
-            "<button type=\"button\" class=\"sm-btn del\" style=\"padding:3px 6px; font-size:10px;\" onclick=\"toggleStudioGuestOnStage();\">✕</button>" +
+          "<div style=\"font-size:22px; margin-bottom:3px;\">🎤</div>" +
+          "<div style=\"font-size:12px; font-weight:800; color:#F7DC8B;\">" + String(stNow.guestPoetName || "अतिथि कवि").replace(/</g,"&lt;") + "</div>" +
+          "<div style=\"font-size:10px; color:#FCE49C; margin-top:2px;\">कोड: " + stNow.guestRoomCode + "</div>" +
+          "<div style=\"display:flex; gap:5px; margin-top:7px;\">" +
+            "<button type=\"button\" class=\"sm-btn\" style=\"padding:3px 7px; font-size:10px;\" onclick=\"window.chaupalStudioState.guestLayout=(window.chaupalStudioState.guestLayout==='split'?'pip':'split'); refreshStudioProOverlay();\">" + (isSplit ? "PiP" : "स्प्लिट") + "</button>" +
+            "<button type=\"button\" class=\"sm-btn\" style=\"padding:3px 7px; font-size:10px;\" onclick=\"window.chaupalStudioState.guestMuted=!window.chaupalStudioState.guestMuted; refreshStudioProOverlay();\">" + (stNow.guestMuted ? "🔇" : "🔊") + "</button>" +
+            "<button type=\"button\" class=\"sm-btn del\" style=\"padding:3px 7px; font-size:10px;\" onclick=\"toggleStudioGuestOnStage();\">✕</button>" +
           "</div>";
         stageBox.appendChild(guestTile);
       }
 
-      // Floating On-Screen Filter & Music Bar (works in BOTH normal & fullscreen!)
       var proOverlay = document.createElement("div");
       proOverlay.id = "studio-pro-stage-overlay";
-      proOverlay.style.cssText = "position:relative; z-index:10085; display:flex; flex-direction:column; gap:6px; margin:4px 0;";
+      proOverlay.style.cssText = "position:relative; z-index:10085; display:flex; flex-direction:column; gap:6px; margin:2px 0;";
 
-      var filterDrawerHtml = st.showFilterBar
+      var filterDrawerHtml = stNow.showFilterBar
         ? ("<div style=\"display:flex; gap:5px; overflow-x:auto; padding:6px 8px; border-radius:10px; background:rgba(15,6,9,0.92); border:1px solid rgba(247,220,139,0.55);\">" +
             STUDIO_FILTERS.map(function(f) {
-              var act = st.activeFilter === f.id;
+              var act = stNow.activeFilter === f.id;
               return "<button type=\"button\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; cursor:pointer;\" onclick=\"setStudioFilter('" + f.id + "')\">🎨 " + f.label + "</button>";
             }).join("") +
           "</div>")
         : "";
 
-      var musicDrawerHtml = st.showMusicBar
+      var musicDrawerHtml = stNow.showMusicBar
         ? ("<div style=\"display:flex; flex-direction:column; gap:6px; padding:7px 9px; border-radius:10px; background:rgba(15,6,9,0.94); border:1px solid rgba(247,220,139,0.55); color:#FFFDF7;\">" +
             "<div style=\"display:flex; gap:5px; overflow-x:auto; align-items:center;\">" +
               [["off","🔇 बंद"],["tanpura","🪕 तानपुरा"],["flute","🪈 बाँसुरी"],["mehfil","🎶 महफ़िल"]].map(function(m) {
-                var act = st.activeMusic === m[0];
+                var act = stNow.activeMusic === m[0];
                 return "<button type=\"button\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; cursor:pointer;\" onclick=\"setStudioMusic('" + m[0] + "')\">" + m[1] + "</button>";
               }).join("") +
               "<label style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid #F7DC8B; background:rgba(142,75,10,0.45); color:#FCE49C; cursor:pointer;\">📂 MP3 चुनें<input type=\"file\" accept=\"audio/*\" style=\"display:none;\" onchange=\"handleStudioCustomMusicFile(this)\" /></label>" +
             "</div>" +
             "<div style=\"display:flex; align-items:center; gap:8px; font-size:11px; color:#FCE49C;\">" +
               "<span>🔊 वॉल्यूम:</span>" +
-              "<input type=\"range\" min=\"0\" max=\"1\" step=\"0.05\" value=\"" + (st.musicVolume || 0.28) + "\" oninput=\"setStudioMusicVolume(this.value)\" style=\"flex:1; accent-color:#F7DC8B;\" />" +
+              "<input type=\"range\" min=\"0\" max=\"1\" step=\"0.05\" value=\"" + (stNow.musicVolume || 0.28) + "\" oninput=\"setStudioMusicVolume(this.value)\" style=\"flex:1; accent-color:#F7DC8B;\" />" +
             "</div>" +
           "</div>")
         : "";
 
       proOverlay.innerHTML =
-        "<div style=\"display:flex; gap:5px; flex-wrap:wrap; justify-content:flex-end; padding:0 4px;\">" +
-          "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(20,10,13,0.9); color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showFilterBar=!window.chaupalStudioState.showFilterBar; window.chaupalStudioState.showMusicBar=false; openChaupalStudioNow();\">🎨 फ़िल्टर" + (st.activeFilter !== "none" ? " ✓" : "") + "</button>" +
-          "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(20,10,13,0.9); color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showMusicBar=!window.chaupalStudioState.showMusicBar; window.chaupalStudioState.showFilterBar=false; openChaupalStudioNow();\">🎵 म्यूजिक" + (st.activeMusic !== "off" ? " ✓" : "") + "</button>" +
-          "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(20,10,13,0.9); color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"toggleStudioGuestOnStage();\">🤝 " + (st.guestActive ? "गेस्ट हटाएँ" : "गेस्ट जोड़ें") + "</button>" +
+        "<div style=\"display:flex; gap:5px; flex-wrap:wrap; justify-content:flex-end; padding:0 2px;\">" +
+          "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(20,10,13,0.88); color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showFilterBar=!window.chaupalStudioState.showFilterBar; window.chaupalStudioState.showMusicBar=false; refreshStudioProOverlay();\">🎨 फ़िल्टर" + (stNow.activeFilter !== "none" ? " ✓" : "") + "</button>" +
+          "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(20,10,13,0.88); color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showMusicBar=!window.chaupalStudioState.showMusicBar; window.chaupalStudioState.showFilterBar=false; refreshStudioProOverlay();\">🎵 म्यूजिक" + (stNow.activeMusic !== "off" ? " ✓" : "") + "</button>" +
+          "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(20,10,13,0.88); color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"toggleStudioGuestOnStage();\">🤝 " + (stNow.guestActive ? "गेस्ट हटाएँ" : "गेस्ट जोड़ें") + "</button>" +
         "</div>" +
         filterDrawerHtml +
         musicDrawerHtml;
 
-      // Mount cleanly inside the dedicated bottom dock slot so video stays 85%+ clear
       var dockSlot = document.getElementById("studio-pro-dock-slot");
       if (dockSlot) {
         dockSlot.innerHTML = "";
         dockSlot.appendChild(proOverlay);
       } else {
+        var oldOv = document.getElementById("studio-pro-stage-overlay");
+        if (oldOv) oldOv.remove();
         var lastChild = stageBox.lastElementChild;
         if (lastChild) stageBox.insertBefore(proOverlay, lastChild);
         else stageBox.appendChild(proOverlay);
       }
+    };
+
+    var stageBox = document.getElementById("studio-live-stage-box");
+    if (stageBox) {
+      window.refreshStudioProOverlay();
     }
 
     // 4. Add Download button to End-Live Choice Overlay if visible
