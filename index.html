@@ -16748,11 +16748,24 @@ function renderStudioPane() {
     _broadcasterUnsub = roomRef.collection("viewers").onSnapshot(function(snap) {
       if (!st.isLiveOnApp || !st.cameraStream) return;
       snap.docChanges().forEach(function(chg) {
-        if (chg.type === "added" || ch.type === "modified") {
-          var vd = chg.doc.data() || {};
-          if (vd.active !== false) {
-            createBroadcasterPeerForViewer(chg.doc.id, chg.doc.ref, st.cameraStream);
+        var vid = chg.doc.id;
+        if (chg.type === "removed") {
+          if (_broadcasterPcs[vid]) {
+            try { _broadcasterPcs[vid].close(); } catch (e) {}
+            delete _broadcasterPcs[vid];
           }
+          return;
+        }
+        if (chg.type === "added") {
+          var vd = chg.doc.data() || {};
+          var isRecent = !vd.joinedAt || (Date.now() - Number(vd.joinedAt) < 120000);
+          if (vd.active !== false && isRecent && !vd.offer && !vd.answer && !_broadcasterPcs[vid]) {
+            createBroadcasterPeerForViewer(vid, chg.doc.ref, st.cameraStream);
+          }
+        }
+      });
+    });
+  }
         }
       });
     });
@@ -16845,12 +16858,19 @@ function renderStudioPane() {
           }
         };
 
+        var _pendingHostIce = [];
         _viewerUnsub = vRef.onSnapshot(function(snap) {
           if (!snap.exists) return;
           var d = snap.data() || {};
           if (d.offer && d.offer.sdp && !pc.currentRemoteDescription) {
             pc.setRemoteDescription(new RTCSessionDescription(d.offer))
-              .then(function() { return pc.createAnswer(); })
+              .then(function() {
+                while (_pendingHostIce.length) {
+                  var c0 = _pendingHostIce.shift();
+                  pc.addIceCandidate(new RTCIceCandidate(c0)).catch(function() {});
+                }
+                return pc.createAnswer();
+              })
               .then(function(ans) {
                 return pc.setLocalDescription(ans).then(function() {
                   return vRef.set({
@@ -16868,7 +16888,11 @@ function renderStudioPane() {
             if (chg.type === "added") {
               var cd = chg.doc.data() || {};
               if (cd.candidate) {
-                pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
+                if (pc.remoteDescription && pc.remoteDescription.type) {
+                  pc.addIceCandidate(new RTCIceCandidate(cd.candidate)).catch(function() {});
+                } else {
+                  _pendingHostIce.push(cd.candidate);
+                }
               }
             }
           });
@@ -16922,10 +16946,10 @@ function renderStudioPane() {
   }
   window.connectViewerToLiveStream = connectViewerToLiveStream;
 
-  function startCameraPreview(customFacing, silentToast) {
+  function startCameraPreview(customFacing, silentToast, forceRestart) {
     var st = ensureStudioState();
     var targetFacing = customFacing || st.facingMode || "user";
-    var isFacingSwitch = !!(customFacing && customFacing !== st.facingMode);
+    var isFacingSwitch = !!(forceRestart || (customFacing && customFacing !== st.facingMode));
     st.facingMode = targetFacing;
 
     // REUSE existing live camera+mic stream if not switching camera! Prevents Android "Device Busy" (NotReadableError).
@@ -17019,8 +17043,8 @@ function renderStudioPane() {
 
   function switchStudioCameraNow() {
     var st = ensureStudioState();
-    st.facingMode = (st.facingMode === "environment") ? "user" : "environment";
-    startCameraPreview(st.facingMode, false).then(function() {
+    var nextFacing = (st.facingMode === "environment") ? "user" : "environment";
+    startCameraPreview(nextFacing, false, true).then(function() {
       if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
     });
   }
@@ -17143,11 +17167,14 @@ function renderStudioPane() {
     st.liveDurationSec = 0;
     syncLiveRecordInApp(st, true);
     startLiveTimer(st);
-    startCameraPreview(st.facingMode, true).then(function() {
-      startBroadcasterWebRTC(st);
-      startRelayFrames(st);
-      if (typeof showToast === "function") {
-        showToast("🔴 लाइव ऑडियो+वीडियो प्रसारण शुरू! Home व मंच पर बैनर सक्रिय है");
+    if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    startCameraPreview(st.facingMode, true, false).then(function(ok) {
+      if (ok && st.cameraStream) {
+        startBroadcasterWebRTC(st);
+        startRelayFrames(st);
+        if (typeof showToast === "function") {
+          showToast("🔴 लाइव ऑडियो+वीडियो प्रसारण शुरू! दर्शक अब लाइव देख/सुन सकते हैं");
+        }
       }
       if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
     });
