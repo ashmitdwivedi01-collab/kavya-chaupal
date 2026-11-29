@@ -16546,6 +16546,7 @@ function renderStudioPane() {
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
       { urls: "stun:stun2.l.google.com:19302" },
+      { urls: "stun:stun3.l.google.com:19302" },
       { urls: "stun:stun.cloudflare.com:3478" },
       {
         urls: [
@@ -18682,12 +18683,20 @@ function renderStudioPane() {
             var rw = vid.videoWidth || 0, rh = vid.videoHeight || 0;
             if (rw > 0 && rh > 0) {
               updateRealStatusLabel(rw, rh);
-              var deliveredVert = (rh > rw);
+              if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined" && st.isLiveOnApp) {
+                db.collection(ROOT_COL).doc("live_webrtc_room").set({
+                  orientation: st.orientation || (isVert ? "vertical" : "horizontal"),
+                  aspectW: rw,
+                  aspectH: rh,
+                  updatedAt: Date.now()
+                }, { merge: true }).catch(function() {});
+              }
+              var deliveredVert = (rh > rw * 1.05);
               // Self-correct once if hardware/driver delivered opposite orientation!
               if (!swappedOnce && deliveredVert !== isVert && vTrack && vTrack.applyConstraints) {
                 swappedOnce = true;
                 var retryC = isVert
-                  ? { width: { ideal: 854, max: 1280 }, height: { ideal: 480, max: 720 } }
+                  ? { width: { ideal: 480, max: 720 }, height: { ideal: 854, max: 1280 }, aspectRatio: { ideal: 9 / 16 } }
                   : { width: { ideal: 854, max: 1280 }, height: { ideal: 480, max: 720 }, aspectRatio: { ideal: 16 / 9 } };
                 vTrack.applyConstraints(retryC).then(function() {
                   setTimeout(function() {
@@ -19335,6 +19344,40 @@ function renderStudioPane() {
         btn.setAttribute("onclick", "setStudioOrientation('vertical');");
       }
     });
+
+    // 2b. 1-tap Live Stream Re-Sync button for instant viewer/aspect sync
+    var liveStatusRow = studioBox.querySelector("#studio-live-media-status");
+    if (liveStatusRow && !document.getElementById("studio-live-resync-btn") && liveStatusRow.parentNode) {
+      var resyncBtn = document.createElement("button");
+      resyncBtn.id = "studio-live-resync-btn";
+      resyncBtn.type = "button";
+      resyncBtn.className = "sm-btn";
+      resyncBtn.style.cssText = "padding:3px 9px; font-size:11px; border-color:var(--gold);";
+      resyncBtn.textContent = "🔄 स्ट्रीम सिंक";
+      resyncBtn.onclick = function() {
+        var stR = getProState();
+        if (stR.cameraStream && typeof window.replaceLiveBroadcastTracks === "function") {
+          window.replaceLiveBroadcastTracks(stR.cameraStream);
+        }
+        if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined" && stR.isLiveOnApp) {
+          var isVR = (stR.orientation === "vertical");
+          db.collection(ROOT_COL).doc("live_webrtc_room").set({
+            active: true,
+            orientation: stR.orientation || "horizontal",
+            aspectW: stR.actualAspectW || (isVR ? 480 : 854),
+            aspectH: stR.actualAspectH || (isVR ? 854 : 480),
+            updatedAt: Date.now()
+          }, { merge: true }).catch(function() {});
+        }
+        if (typeof showToast === "function") showToast("🔄 लाइव स्ट्रीम व रेशियो सिंक किया गया ✓");
+      };
+      var wrapBar = document.createElement("div");
+      wrapBar.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:7px 11px; border-radius:10px; background:var(--bg); border:1px solid var(--border);";
+      liveStatusRow.style.cssText = "margin:0; padding:0; border:none; background:transparent; font-size:12px; font-weight:700; color:var(--primary); flex:1; min-width:180px;";
+      liveStatusRow.parentNode.insertBefore(wrapBar, liveStatusRow);
+      wrapBar.appendChild(liveStatusRow);
+      wrapBar.appendChild(resyncBtn);
+    }
 
     // 3. Zero-Freeze On-Screen Overlay Renderer (Royal Badge + Teleprompter + Filters + Music + 8K Cinema + Guest + Standalone REC)
     window.refreshStudioProOverlay = function() {
