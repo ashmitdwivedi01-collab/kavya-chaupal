@@ -3305,33 +3305,7 @@ function initFirebaseSync() {
   syncCollection("social_permissions", "socialPermissions", "createdAt");
   syncCollection("social_users", "socialUsers", "updatedAt");
 
-    rootRef.doc("live_relay").onSnapshot(function(docSnap) {
-    try {
-      if (!docSnap.exists) return;
-      var rd = docSnap.data() || {};
-      var isAct = !!(rd.active && rd.frameData && (Date.now() - Number(rd.updatedAt || 0) < 12000));
-      window.chaupalLiveRelayState = {
-        active: isAct,
-        frameData: isAct ? rd.frameData : "",
-        title: rd.title || "",
-        poet: rd.poet || "",
-        city: rd.city || "",
-        poem: rd.poem || "",
-        guest: rd.guest || "",
-        updatedAt: rd.updatedAt || 0
-      };
-      var imgEl = document.getElementById("viewer-live-relay-img");
-      var phEl = document.getElementById("viewer-live-relay-placeholder");
-      if (isAct && imgEl) {
-        imgEl.src = rd.frameData;
-        imgEl.style.display = "block";
-        if (phEl) phEl.style.display = "none";
-      } else if (!isAct && imgEl) {
-        imgEl.style.display = "none";
-        if (phEl) phEl.style.display = "block";
-      }
-    } catch (e) {}
-  });
+    // Removed legacy Firestore JPEG frame listener. Live video is WebRTC/LiveKit only.
 
 rootRef.doc("competition").onSnapshot(function(docSnap) {
     if (docSnap.exists) {
@@ -5681,13 +5655,12 @@ function openVideoPlayer(id) {
       "<div style=\"padding:14px; border-radius:16px; background:linear-gradient(145deg, #4B0D14 0%, #24130C 100%); border:1.5px solid #F7DC8B; color:#FFF9EC; margin-bottom:12px; text-align:center;\">" +
         "<div style=\"display:inline-flex; align-items:center; gap:7px; padding:4px 12px; border-radius:999px; background:rgba(239,68,68,0.22); border:1px solid #FCA5A5; color:#FCA5A5; font-size:12px; font-weight:800; margin-bottom:10px;\"><span style=\"width:9px; height:9px; border-radius:50%; background:#EF4444; display:inline-block;\"></span>काव्य चौपाल ऐप • सजीव वीडियो प्रसारण</div>" +
         "<div style=\"position:relative; width:100%; aspect-ratio:" + (v.liveAspectRatio === "portrait" ? "9/16" : "16/9") + "; border-radius:14px; overflow:hidden; background:#11090C; border:1.5px solid #F7DC8B; margin-bottom:12px; display:flex; align-items:center; justify-content:center;\">" +
-          "<img id=\"viewer-live-relay-img\" src=\"" + (hasRelayFrame ? rel.frameData : "") + "\" alt=\"सजीव प्रसारण वीडियो\" style=\"width:100%; height:100%; object-fit:cover; display:" + (hasRelayFrame ? "block" : "none") + ";\" />" +
-          "<div id=\"viewer-live-relay-placeholder\" style=\"padding:16px; font-size:13px; color:#FCE49C; display:" + (hasRelayFrame ? "none" : "block") + ";\">📡 सजीव वीडियो फ़ीड जुड़ रहा है…</div>" +
+          "<div id=\"viewer-live-relay-placeholder\" style=\"padding:16px; font-size:13px; color:#FCE49C;\">📡 वास्तविक LiveKit वीडियो फ़ीड से जुड़ रहा है…</div>" +
           "<div id=\"viewer-livekit-media\" style=\"position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;\"></div>" +
         "</div>" +
         "<div class=\"font-royal\" style=\"font-size:19px; color:#F7DC8B; margin-bottom:6px;\">" + esc(v.title || "सजीव काव्य प्रसारण") + "</div>" +
         "<div style=\"font-size:12.5px; color:rgba(255,249,236,0.88); margin-bottom:12px; line-height:1.5;\">" + esc(v.description || "काव्य चौपाल मंच पर सजीव सत्र जारी है।") + "</div>" +
-        "<div id=\"viewer-livekit-status\" style=\"font-size:12px;color:#FCE49C;margin:8px 0;\">" + (v.liveKitRoomName ? "LiveKit HD वीडियो से जुड़ने के लिए नीचे दबाएँ" : "कम गुणवत्ता वाला वैकल्पिक फ़ीड उपलब्ध हो सकता है") + "</div>" +
+        "<div id=\"viewer-livekit-status\" style=\"font-size:12px;color:#FCE49C;margin:8px 0;\">" + (v.liveKitRoomName ? "वास्तविक लाइव वीडियो से सुरक्षित कनेक्शन बन रहा है…" : "इस लाइव के लिए सक्रिय LiveKit रूम उपलब्ध नहीं है।") + "</div>" +
         (v.liveKitRoomName ? "<button type=\"button\" class=\"action-btn primary\" onclick=\"joinKcLiveKitViewer('" + esc(v.liveKitRoomName) + "')\">▶️ ऐप में HD लाइव देखें</button>" : "") +
         "<div style=\"display:flex; gap:8px; justify-content:center; flex-wrap:wrap;\">" +
           "<button type=\"button\" class=\"action-btn gold\" onclick=\"closeVideoModal(); if(typeof chaupalSocialState!=='undefined'){chaupalSocialState.subTab='call';} if(typeof switchTab==='function')switchTab('social');\">🎙️ लाइव कॉन्फ्रेंस कक्ष खोलें</button>" +
@@ -5734,6 +5707,9 @@ function openVideoPlayer(id) {
     }
   } catch (e) {}
   modalEl.classList.add("open");
+  if (v && v.isLive && v.liveKitRoomName) {
+    setTimeout(function(){ if (document.getElementById("viewer-livekit-media")) window.joinKcLiveKitViewer(v.liveKitRoomName); }, 120);
+  }
 }
 
 function openVideoModal(id) {
@@ -12694,8 +12670,8 @@ window.addEventListener("beforeunload", function() {
       "<div style='font-weight:700; font-size:14.5px; color:#F7DC8B; margin-bottom:4px;'>🔔 फ़ोन रिंग व कॉल नोटिफिकेशन चालू करें</div>" +
       "<div style='font-size:12.5px; line-height:1.5; margin-bottom:10px;'>आने वाली कॉल की रिंग व अलर्ट सीधे आपके फ़ोन पर पाने के लिए नोटिफिकेशन अनुमति ऑन करें।</div>" +
       "<div style='display:flex; gap:8px; justify-content:flex-end;'>" +
-        "<button type='button' class='sm-btn' onclick='var el=document.getElementById("kc-ring-perm-popup"); if(el)el.remove();'>बाद में</button>" +
-        "<button type='button' class='action-btn gold' style='padding:7px 14px; font-size:12.5px;' onclick='if(typeof enableDevicePushNotifications==="function"){enableDevicePushNotifications();} var el=document.getElementById("kc-ring-perm-popup"); if(el)el.remove();'>🔔 अभी ऑन करें</button>" +
+        "<button type='button' class='sm-btn' onclick='var el=document.getElementById(&quot;kc-ring-perm-popup&quot;); if(el)el.remove();'>बाद में</button>" +
+        "<button type='button' class='action-btn gold' style='padding:7px 14px; font-size:12.5px;' onclick='if(typeof enableDevicePushNotifications===&quot;function&quot;){enableDevicePushNotifications();} var el=document.getElementById(&quot;kc-ring-perm-popup&quot;); if(el)el.remove();'>🔔 अभी ऑन करें</button>" +
       "</div>";
     document.body.appendChild(div);
   };
@@ -12793,7 +12769,7 @@ window.addEventListener("beforeunload", function() {
         ringBar.style.cssText = "margin-bottom:10px; padding:10px 13px; border-radius:14px; background:var(--gold-soft); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;";
         ringBar.innerHTML =
           "<span style='font-size:12.5px; font-weight:700;'>🔔 फ़ोन पर सीधे रिंग व कॉल अलर्ट पाने के लिए नोटिफिकेशन चालू करें</span>" +
-          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications==="function")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
+          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications===&quot;function&quot;)enableDevicePushNotifications();'>🔔 ऑन करें</button>";
         body.insertBefore(ringBar, body.firstChild);
       }
 
@@ -12807,7 +12783,7 @@ window.addEventListener("beforeunload", function() {
           rejoinDiv.style.cssText = "margin-bottom:12px; padding:13px 15px; border-radius:16px; background:var(--bg-elevated); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;";
           rejoinDiv.innerHTML =
             "<div><div style='font-weight:700; font-size:14px;'>आप इस कॉल से लेफ्ट हुए थे</div><div style='font-size:12px; color:var(--text-muted);'>" + (og.targetLabel || "सक्रिय कॉन्फ्रेंस कॉल") + "</div></div>" +
-            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='if(typeof rejoinConferenceCall==="function")rejoinConferenceCall("" + og.id + "", false)'>🔄 दोबारा कॉल से जुड़ें</button>";
+            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='if(typeof rejoinConferenceCall===&quot;function&quot;)rejoinConferenceCall(&quot;" + og.id + "&quot;, false)'>🔄 दोबारा कॉल से जुड़ें</button>";
           body.insertBefore(rejoinDiv, body.firstChild);
         }
       }
@@ -13821,7 +13797,7 @@ window.addEventListener("beforeunload", function() {
         ringBar.style.cssText = "margin-bottom:10px; padding:10px 13px; border-radius:14px; background:var(--gold-soft); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;";
         ringBar.innerHTML =
           "<span style='font-size:12.5px; font-weight:700;'>🔔 फ़ोन पर सीधे रिंग व कॉल अलर्ट पाने के लिए नोटिफिकेशन चालू करें</span>" +
-          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications==="function")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
+          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications===&quot;function&quot;)enableDevicePushNotifications();'>🔔 ऑन करें</button>";
         body.insertBefore(ringBar, body.firstChild);
       }
 
@@ -13835,7 +13811,7 @@ window.addEventListener("beforeunload", function() {
           rejoinDiv.style.cssText = "margin-bottom:12px; padding:13px 15px; border-radius:16px; background:var(--bg-elevated); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;";
           rejoinDiv.innerHTML =
             "<div><div style='font-weight:700; font-size:14px;'>आप इस कॉल से लेफ्ट हुए थे</div><div style='font-size:12px; color:var(--text-muted);'>" + (og.targetLabel || "सक्रिय कॉन्फ्रेंस कॉल") + "</div></div>" +
-            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='if(typeof rejoinConferenceCall==="function")rejoinConferenceCall("" + og.id + "", false)'>🔄 दोबारा कॉल से जुड़ें</button>";
+            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='if(typeof rejoinConferenceCall===&quot;function&quot;)rejoinConferenceCall(&quot;" + og.id + "&quot;, false)'>🔄 दोबारा कॉल से जुड़ें</button>";
           body.insertBefore(rejoinDiv, body.firstChild);
         }
       }
@@ -15821,181 +15797,82 @@ window.addEventListener("beforeunload", function() {
       });
   };
 
-  function startLiveFrameRelay(camStream) {
-    try {
-      stopLiveFrameRelay();
-      if (!camStream || typeof document === "undefined" || typeof db === "undefined" || !db) return;
-      var vTracks = camStream.getVideoTracks ? camStream.getVideoTracks() : [];
-      if (!vTracks || !vTracks.length) return;
-      var vid = document.createElement("video");
-      vid.muted = true;
-      vid.playsInline = true;
-      vid.srcObject = camStream;
-      vid.play().catch(function() {});
-
-      var cvs = document.createElement("canvas");
-      var relayPortrait = window.chaupalStudioState && window.chaupalStudioState.liveAspectRatio === "portrait";
-      cvs.width = relayPortrait ? 270 : 480;
-      cvs.height = relayPortrait ? 480 : 270;
-      var cctx = cvs.getContext("2d");
-
-      window._kcLiveRelayTimer = setInterval(function() {
-        var st = window.chaupalStudioState;
-        if (!st || !st.isLiveOnApp || !st.cameraStream) {
-          stopLiveFrameRelay();
-          return;
-        }
-        try {
-          if (vid.readyState >= 2 && cctx) {
-            cctx.drawImage(vid, 0, 0, cvs.width, cvs.height);
-            var frameUrl = cvs.toDataURL("image/jpeg", 0.52);
-            if (frameUrl && frameUrl.length > 200 && frameUrl.length < 750000) {
-              db.collection(ROOT_COL).doc("live_relay").set({
-                active: true,
-                title: st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण",
-                poet: st.lowerThirdPoet || "राहुल द्विवेदी 'स्मित' (लखनऊ)",
-                city: st.lowerThirdCity || "",
-                poem: st.lowerThirdPoem || "सजीव काव्य पाठ",
-                guest: st.guestPoetName || "",
-                frameData: frameUrl,
-                updatedAt: Date.now()
-              }).catch(function() {});
-            }
-          }
-        } catch (e) {}
-      }, 2200);
-    } catch (e) {}
-  }
-
+  // Deprecated: Firestore JPEG frame relay caused slideshow playback and excessive writes.
+  // App live video is delivered only through the real LiveKit WebRTC tracks.
+  function startLiveFrameRelay() { stopLiveFrameRelay(); }
   function stopLiveFrameRelay() {
-    if (window._kcLiveRelayTimer) {
-      clearInterval(window._kcLiveRelayTimer);
-      window._kcLiveRelayTimer = null;
-    }
-    try {
-      if (typeof db !== "undefined" && db) {
-        db.collection(ROOT_COL).doc("live_relay").set({
-          active: false,
-          frameData: "",
-          updatedAt: Date.now()
-        }, { merge: true }).catch(function() {});
-      }
-    } catch (e) {}
+    if (window._kcLiveRelayTimer) { clearInterval(window._kcLiveRelayTimer); window._kcLiveRelayTimer = null; }
   }
+
+  window.prepareChaupalStudioLive = function() {
+    var st = window.chaupalStudioState;
+    if (!st) return;
+    if (st.cameraStream && st.cameraStream.getTracks().some(function(t){return t.readyState === 'live';})) {
+      attachStreamToPreviewVideo(st.cameraStream);
+      if (typeof showToast === 'function') showToast('कैमरा प्रीव्यू तैयार है। जाँचकर अब लाइव शुरू करें।');
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (typeof showToast === 'function') showToast('इस ब्राउज़र में कैमरा अनुमति/HTTPS आवश्यक है।');
+      return;
+    }
+    var portrait = st.liveAspectRatio === 'portrait';
+    var q = String(st.liveQuality || '1080');
+    var requested = q === '2160' ? (portrait ? [2160,3840] : [3840,2160]) : q === '1080' ? (portrait ? [1080,1920] : [1920,1080]) : (portrait ? [720,1280] : [1280,720]);
+    var ladder = [requested, portrait ? [1080,1920] : [1920,1080], portrait ? [720,1280] : [1280,720], null];
+    function tryAt(i) {
+      if (i >= ladder.length) return Promise.reject(new Error('कैमरा/माइक अनुमति या डिवाइस उपलब्ध नहीं'));
+      var size = ladder[i];
+      var constraints = {video:size ? {facingMode:st.facingMode || 'user',width:{ideal:size[0]},height:{ideal:size[1]}} : {facingMode:st.facingMode || 'user'}, audio:{echoCancellation:true,noiseSuppression:true}};
+      return navigator.mediaDevices.getUserMedia(constraints).catch(function(){return tryAt(i+1);});
+    }
+    if (typeof showToast === 'function') showToast('कैमरा प्रीव्यू खोल रहे हैं—अभी प्रसारण शुरू नहीं होगा।');
+    tryAt(0).then(function(stream){
+      st.cameraStream = stream; st.livePreviewStream = stream;
+      var vt = stream.getVideoTracks()[0], settings = vt && vt.getSettings ? vt.getSettings() : {};
+      st.liveActualResolution = settings.width && settings.height ? settings.width + '×' + settings.height : '';
+      st.mediaStatusText = 'प्रीव्यू तैयार • ' + (st.liveActualResolution || 'कैमरा गुणवत्ता डिवाइस पर निर्भर') + ' • माइक ' + (stream.getAudioTracks().length ? 'तैयार' : 'नहीं मिला');
+      attachStreamToPreviewVideo(stream); saveStudioStorage(); window.renderStudioPane();
+      setTimeout(function(){attachStreamToPreviewVideo(stream);},80);
+      if (typeof showToast === 'function') showToast('प्रीव्यू तैयार। आवाज़/चित्र जाँचकर लाइव शुरू करें।');
+    }).catch(function(err){st.mediaStatusText = 'कैमरा अनुमति नहीं मिली: ' + (err.message || 'त्रुटि'); var el=document.getElementById('studio-live-media-status'); if(el)el.textContent=st.mediaStatusText; if(typeof showToast==='function')showToast(st.mediaStatusText);});
+  };
 
   window.startChaupalStudioLive = function(includeConfCall) {
     var st = window.chaupalStudioState;
-    var titleEl = document.getElementById("studio-live-title");
-    var platEl = document.getElementById("studio-live-platform");
-    var urlEl = document.getElementById("studio-live-url");
-    var keyEl = document.getElementById("studio-live-key");
-
-    if (titleEl && titleEl.value.trim()) st.liveTitle = titleEl.value.trim();
-    if (!st.liveTitle) st.liveTitle = "काव्य चौपाल — सजीव काव्य प्रसारण";
-    if (platEl && platEl.value) st.platform = platEl.value;
-    if (urlEl) st.liveStreamUrl = urlEl.value.trim();
-    if (keyEl) st.liveStreamKey = keyEl.value.trim();
-    var aspectEl = document.getElementById("studio-live-aspect");
-    var qualityEl = document.getElementById("studio-live-quality");
-    if (aspectEl) st.liveAspectRatio = aspectEl.value || "landscape";
-    if (qualityEl) st.liveQuality = qualityEl.value || "1080";
-    st.liveKitRoomName = "kc-live-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
-    st.liveKitIdentity = "kc-host-" + Date.now().toString(36);
-
-    if (includeConfCall && String(st.platform || "").indexOf("कॉन्फ्रेंस") === -1) {
-      st.platform = "कॉन्फ्रेंस कॉल + " + (st.platform || "काव्य चौपाल ऐप लाइव");
+    var titleEl=document.getElementById('studio-live-title'), platEl=document.getElementById('studio-live-platform'), urlEl=document.getElementById('studio-live-url'), keyEl=document.getElementById('studio-live-key');
+    if(titleEl && titleEl.value.trim()) st.liveTitle=titleEl.value.trim();
+    if(!st.liveTitle) st.liveTitle='काव्य चौपाल — सजीव काव्य प्रसारण';
+    if(platEl && platEl.value) st.platform=platEl.value;
+    if(urlEl) st.liveStreamUrl=urlEl.value.trim(); if(keyEl) st.liveStreamKey=keyEl.value.trim();
+    var aspectEl=document.getElementById('studio-live-aspect'), qualityEl=document.getElementById('studio-live-quality');
+    if(aspectEl) st.liveAspectRatio=aspectEl.value || 'landscape'; if(qualityEl) st.liveQuality=qualityEl.value || '1080';
+    if(includeConfCall && String(st.platform||'').indexOf('कॉन्फ्रेंस')===-1) st.platform='कॉन्फ्रेंस कॉल + '+(st.platform||'काव्य चौपाल ऐप लाइव');
+    if(!st.cameraStream || !st.cameraStream.getTracks().some(function(t){return t.readyState==='live';})) {
+      if(typeof showToast==='function') showToast('पहले “कैमरा/माइक प्रीव्यू” दबाएँ, अनुमति दें और जाँचें। लाइव अभी शुरू नहीं हुआ।');
+      window.prepareChaupalStudioLive(); return;
     }
-
-    st.isLiveOnApp = true;
-    st.liveStartedAt = Date.now();
-    st.liveDurationSec = 0;
-    st.liveChunks = [];
-    st.mediaStatusText = "कैमरा व माइक जोड़ा जा रहा है...";
-
-    if (window._kcStudioClockTimer) {
-      clearInterval(window._kcStudioClockTimer);
-      window._kcStudioClockTimer = null;
-    }
-    window._kcStudioClockTimer = setInterval(function() {
-      if (!st.isLiveOnApp || !st.liveStartedAt) return;
-      var sec = Math.max(0, Math.floor((Date.now() - st.liveStartedAt) / 1000));
-      st.liveDurationSec = sec;
-      var tEl = document.getElementById("studio-live-timer");
-      if (tEl) tEl.textContent = String(sec);
-    }, 1000);
-
-    saveStudioStorage();
-    window.renderStudioPane();
-
-    var acquireStream = function() {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        st.mediaStatusText = "📱 ब्राउज़र लाइव प्रसारण सक्रिय";
-        var sb0 = document.getElementById("studio-live-media-status");
-        if (sb0) sb0.textContent = st.mediaStatusText;
+    if(st.isLiveOnApp || st.liveKitConnecting) { if(typeof showToast==='function')showToast('लाइव कनेक्शन पहले से शुरू/सक्रिय है।'); return; }
+    st.liveKitRoomName='kc-live-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7);
+    st.liveKitIdentity='kc-host-'+Date.now().toString(36);
+    st.isLiveOnApp=true; st.liveStartedAt=Date.now(); st.liveDurationSec=0; st.liveChunks=[];
+    st.mediaStatusText='सुरक्षित LiveKit कनेक्शन और ट्रैक प्रकाशन की पुष्टि हो रही है…';
+    saveStudioStorage(); window.renderStudioPane();
+    setTimeout(function(){attachStreamToPreviewVideo(st.cameraStream);},70);
+    connectKcLiveKitBroadcast(st.cameraStream).then(function(ok){
+      if(!ok) {
+        st.isLiveOnApp=false; st.liveStartedAt=0; st.mediaStatusText='लाइव प्रकाशित नहीं हुआ—कनेक्शन/टोकन जाँचें।';
+        window.renderStudioPane();
+        if(typeof showToast==='function')showToast('लाइव शुरू नहीं हुआ। नेटवर्क या LiveKit Worker त्रुटि ठीक करके पुनः प्रयास करें।');
         return;
       }
-      var portrait = st.liveAspectRatio === "portrait";
-      var q = String(st.liveQuality || "1080");
-      var requested = q === "2160" ? (portrait ? [2160, 3840] : [3840, 2160])
-        : q === "1080" ? (portrait ? [1080, 1920] : [1920, 1080])
-        : (portrait ? [720, 1280] : [1280, 720]);
-      var ladder = [
-        requested,
-        portrait ? [1080, 1920] : [1920, 1080],
-        portrait ? [720, 1280] : [1280, 720],
-        null,
-        "audio"
-      ];
-      function tryMediaAt(index) {
-        if (index >= ladder.length) return Promise.reject(new Error("कैमरा/माइक उपलब्ध नहीं"));
-        var size = ladder[index];
-        var constraints = size === "audio"
-          ? { audio: { echoCancellation: true, noiseSuppression: true }, video: false }
-          : {
-              video: size ? { facingMode: st.facingMode || "user", width: { ideal: size[0] }, height: { ideal: size[1] } } : { facingMode: st.facingMode || "user" },
-              audio: { echoCancellation: true, noiseSuppression: true }
-            };
-        return navigator.mediaDevices.getUserMedia(constraints).catch(function() { return tryMediaAt(index + 1); });
-      }
-      tryMediaAt(0).then(function(camStream) {
-        if (!st.isLiveOnApp) {
-          try { camStream.getTracks().forEach(function(tr) { tr.stop(); }); } catch (e) {}
-          return;
-        }
-        st.cameraStream = camStream;
-        st.livePreviewStream = camStream;
-        var hasAudio = camStream.getAudioTracks().length > 0;
-        var hasVideo = camStream.getVideoTracks().length > 0;
-        var videoSettings = hasVideo && camStream.getVideoTracks()[0].getSettings ? camStream.getVideoTracks()[0].getSettings() : {};
-        st.liveActualResolution = videoSettings.width && videoSettings.height ? (videoSettings.width + "×" + videoSettings.height) : "";
-        st.mediaStatusText = (hasVideo ? ("📹 कैमरा चालू" + (st.liveActualResolution ? " • " + st.liveActualResolution : "")) : "🎤 केवल ऑडियो लाइव") + " • " + (hasAudio ? "🎤 माइक ऑडियो चालू" : "🔇 माइक नहीं मिला");
-        var sb = document.getElementById("studio-live-media-status");
-        if (sb) sb.textContent = st.mediaStatusText;
-        attachStreamToPreviewVideo(camStream);
-        startLiveFrameRelay(camStream);
-        startContinuousMediaRecorder(camStream);
-        connectKcLiveKitBroadcast(camStream);
-      }).catch(function() {
-        st.mediaStatusText = "⚠️ कैमरा/माइक अनुमति जांचें — लाइव टाइमर व प्रसारण सक्रिय";
-        var sb2 = document.getElementById("studio-live-media-status");
-        if (sb2) sb2.textContent = st.mediaStatusText;
-      });
-    };
-
-    setTimeout(acquireStream, 80);
-
-    if (typeof pushNotification === "function") {
-      pushNotification(
-        "🔴 लाइव प्रसारण शुरू: " + st.liveTitle,
-        (st.lowerThirdPoet ? (st.lowerThirdPoet + " • ") : "") + st.platform + " पर सजीव प्रसारण जारी है।",
-        "info",
-        "live_broadcast_current",
-        ""
-      );
-    }
-    if (typeof showToast === "function") {
-      showToast("🔴 सजीव प्रसारण शुरू (" + st.platform + ")");
-    }
+      startContinuousMediaRecorder(st.cameraStream);
+      if(window._kcStudioClockTimer) clearInterval(window._kcStudioClockTimer);
+      window._kcStudioClockTimer=setInterval(function(){if(!st.isLiveOnApp||!st.liveStartedAt)return;st.liveDurationSec=Math.floor((Date.now()-st.liveStartedAt)/1000);var t=document.getElementById('studio-live-timer');if(t)t.textContent=String(st.liveDurationSec);},1000);
+      saveStudioStorage(); window.renderStudioPane();
+      if(typeof pushNotification==='function') pushNotification('🔴 लाइव प्रसारण शुरू: '+st.liveTitle,(st.lowerThirdPoet?st.lowerThirdPoet+' • ':'')+st.platform+' पर सजीव प्रसारण जारी है।','info','live_broadcast_current','');
+      if(typeof showToast==='function')showToast('🔴 LiveKit पर वास्तविक ऐप लाइव प्रकाशित हो गया।');
+    });
   };
 
   window.stopChaupalStudioLive = function(shouldSave) {
@@ -16293,7 +16170,7 @@ window.addEventListener("beforeunload", function() {
           (st.isLiveOnApp ? ("<div style=\"font-size:13px; color:#16A34A; font-weight:700; margin-bottom:10px;\">⏱️ लाइव समय: <span id=\"studio-live-timer\">" + (st.liveDurationSec || 0) + "</span> सेकंड</div>") : "") +
           "<div style=\"display:flex; gap:8px; flex-wrap:wrap;\">" +
             (!st.isLiveOnApp
-              ? ("<button type=\"button\" class=\"action-btn primary\" onclick=\"startChaupalStudioLive(" + (isConf ? "true" : "false") + ")\">🔴 लाइव शुरू करें</button>")
+              ? ("<button type=\"button\" class=\"action-btn gold\" onclick=\"prepareChaupalStudioLive()\">📷 कैमरा/माइक प्रीव्यू</button><button type=\"button\" class=\"action-btn primary\" onclick=\"startChaupalStudioLive(" + (isConf ? "true" : "false") + ")\">🔴 जाँचकर लाइव शुरू करें</button>")
               : ("<button type=\"button\" class=\"action-btn gold\" onclick=\"stopChaupalStudioLive(true)\">💾 लाइव सहेजें व रोकें</button><button type=\"button\" class=\"action-btn danger\" onclick=\"stopChaupalStudioLive(false)\">⏹️ बिना सहेजे लाइव रोकें</button>")) +
             "<button type=\"button\" class=\"action-btn\" onclick=\"toggleStudioMicMute()\">" + (st.isMicMuted ? "🔇 माइक अनम्यूट करें" : "🎤 माइक म्यूट करें") + "</button>" +
             "<button type=\"button\" class=\"action-btn\" onclick=\"switchStudioCameraFacing()\">🔄 कैमरा बदलें</button>" +
