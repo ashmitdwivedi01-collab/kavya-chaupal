@@ -16543,7 +16543,7 @@ function renderStudioPane() {
     if (!st.orientation) st.orientation = "horizontal";
     if (st.fullCover === undefined) st.fullCover = false; // Default Fit+Ambient Blur prevents over-zooming on mobile!
     if (st.portraitMode === undefined) st.portraitMode = true; // Inbuilt Portrait Soft-Bokeh active by default
-    if (!st.videoFilter) st.videoFilter = "beauty";
+    if (!st.videoFilter) st.videoFilter = "none";
     if (st.mirrorFront === undefined) st.mirrorFront = true;
     if (st.liveFullscreen === undefined) st.liveFullscreen = false;
     if (!st.facingMode) st.facingMode = "user";
@@ -16603,6 +16603,7 @@ function renderStudioPane() {
   function stopCompositor(st) {
     clearInterval(_compTimer);
     _compTimer = null;
+    if (_compRafId) { cancelAnimationFrame(_compRafId); _compRafId = null; }
     stopSynthMusic();
     if (_bgmAudioEl) {
       try { _bgmAudioEl.pause(); } catch (e) {}
@@ -16773,7 +16774,34 @@ function renderStudioPane() {
     if (lbl) lbl.textContent = Math.round(st.bgmVolume * 100) + "%";
   };
 
-  /* ================= ULTRA HD VIDEO DRAWING (ZERO DISTORTION + PORTRAIT BOKEH + FILTERS) ================= */
+  /* ================= ZERO-LAG SMOOTH HD VIDEO ENGINE (HARDWARE-FRIENDLY) ================= */
+  var _compRafId = null;
+  var _lastCompTs = 0;
+  var _cachedVigCanvas = null;
+  var _cachedVigKey = "";
+  var _isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+
+  function getCachedVignette(W, H) {
+    var key = W + "x" + H;
+    if (_cachedVigCanvas && _cachedVigKey === key) return _cachedVigCanvas;
+    var c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    var cctx = c.getContext("2d");
+    var cx = W * 0.5, cy = H * 0.44;
+    var rInner = Math.min(W, H) * 0.32;
+    var rOuter = Math.max(W, H) * 0.72;
+    var vig = cctx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
+    vig.addColorStop(0, "rgba(255, 248, 232, 0.03)");
+    vig.addColorStop(0.65, "rgba(0, 0, 0, 0.06)");
+    vig.addColorStop(1, "rgba(12, 4, 8, 0.45)");
+    cctx.fillStyle = vig;
+    cctx.fillRect(0, 0, W, H);
+    _cachedVigCanvas = c;
+    _cachedVigKey = key;
+    return c;
+  }
+
   function drawVideoSmart(ctx, videoEl, dx, dy, dw, dh, fitMode, mirrorX, filterCss, portraitOn) {
     if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
       ctx.fillStyle = "#14070B";
@@ -16789,31 +16817,16 @@ function renderStudioPane() {
     ctx.beginPath();
     ctx.rect(dx, dy, dw, dh);
     ctx.clip();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
 
-    var activeFilter = (filterCss && filterCss !== "none") ? filterCss : "none";
-
-    // Ambient soft-blur background when in Fit mode (eliminates ugly black bars & prevents over-zooming!)
+    // Fast royal ambient background (ZERO software blur lag on mobile!)
     if (fitMode === "contain" && Math.abs(vr - dr) > 0.08) {
-      ctx.save();
-      ctx.filter = "blur(22px) brightness(0.55) saturate(1.15)";
-      var bgSw = vw, bgSh = vh, bgSx = 0, bgSy = 0;
-      if (vr > dr) { bgSw = vh * dr; bgSx = (vw - bgSw) / 2; }
-      else { bgSh = vw / dr; bgSy = (vh - bgSh) / 2; }
-      if (mirrorX) {
-        ctx.translate(dx + dw, dy);
-        ctx.scale(-1, 1);
-        ctx.drawImage(videoEl, bgSx, bgSy, bgSw, bgSh, 0, 0, dw, dh);
-      } else {
-        ctx.drawImage(videoEl, bgSx, bgSy, bgSw, bgSh, dx, dy, dw, dh);
-      }
-      ctx.restore();
+      ctx.fillStyle = "#16070B";
+      ctx.fillRect(dx, dy, dw, dh);
     }
 
-    // Main sharp foreground video
-    ctx.save();
-    ctx.filter = activeFilter;
+    var activeFilter = (filterCss && filterCss !== "none") ? filterCss : "none";
+    if (activeFilter !== "none") ctx.filter = activeFilter;
+
     if (fitMode === "contain") {
       var nw = dw, nh = dh, nx = dx, ny = dy;
       if (vr > dr) {
@@ -16847,31 +16860,114 @@ function renderStudioPane() {
         ctx.drawImage(videoEl, sx, sy, sw, sh, dx, dy, dw, dh);
       }
     }
-    ctx.restore();
+    ctx.filter = "none";
 
-    // Inbuilt Portrait Mode: Soft studio vignette + subtle warm center highlight for DSLR depth look
+    // Pre-cached Portrait Mode soft vignette (0ms GPU blit)
     if (portraitOn) {
-      var cx = dx + dw * 0.5;
-      var cy = dy + dh * 0.44;
-      var rInner = Math.min(dw, dh) * 0.30;
-      var rOuter = Math.max(dw, dh) * 0.72;
-      var vig = ctx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
-      vig.addColorStop(0, "rgba(255, 248, 232, 0.04)");
-      vig.addColorStop(0.65, "rgba(0, 0, 0, 0.08)");
-      vig.addColorStop(1, "rgba(12, 4, 8, 0.48)");
-      ctx.fillStyle = vig;
-      ctx.fillRect(dx, dy, dw, dh);
+      ctx.drawImage(getCachedVignette(dw, dh), dx, dy, dw, dh);
     }
 
     ctx.restore();
   }
 
+  function renderCompFrame(ts) {
+    var cur = ensureStudioState();
+    if (!cur.cameraStream || !_compCtx) {
+      _compRafId = null;
+      return;
+    }
+    _compRafId = requestAnimationFrame(renderCompFrame);
+    // Throttle cleanly to ~25fps on mobile, 30fps on desktop so frames never queue up
+    var minGap = _isMobileDevice ? 38 : 32;
+    if (ts - _lastCompTs < minGap) return;
+    _lastCompTs = ts;
+
+    var vert = (cur.orientation === "vertical");
+    var W = vert ? (_isMobileDevice ? 540 : 720) : (_isMobileDevice ? 960 : 1280);
+    var H = vert ? (_isMobileDevice ? 960 : 1280) : (_isMobileDevice ? 540 : 720);
+    if (_compCanvas.width !== W || _compCanvas.height !== H) {
+      _compCanvas.width = W;
+      _compCanvas.height = H;
+    }
+    var fitMode = cur.fullCover ? "cover" : "contain";
+    var mirrorHost = (cur.facingMode !== "environment" && !cur.selectedVideoDeviceId && cur.mirrorFront !== false);
+    var fCss = getFilterCssById(cur.videoFilter || "none");
+    var pMode = !!cur.portraitMode;
+    var activeGuests = (cur.guests || []).filter(function(g) { return g.onStage && g.videoEl && g.videoEl.readyState >= 2; });
+
+    _compCtx.fillStyle = "#090507";
+    _compCtx.fillRect(0, 0, W, H);
+
+    if (activeGuests.length === 0) {
+      drawVideoSmart(_compCtx, window._hostSourceVideo, 0, 0, W, H, fitMode, mirrorHost, fCss, pMode);
+    } else if (cur.guestLayout === "pip") {
+      drawVideoSmart(_compCtx, window._hostSourceVideo, 0, 0, W, H, fitMode, mirrorHost, fCss, pMode);
+      var pw = vert ? Math.round(W * 0.36) : Math.round(W * 0.28);
+      var ph = vert ? Math.round(H * 0.24) : Math.round(H * 0.34);
+      var px = W - pw - 16;
+      var py = 16;
+      _compCtx.save();
+      drawVideoSmart(_compCtx, activeGuests[0].videoEl, px, py, pw, ph, "cover", false, fCss, false);
+      _compCtx.strokeStyle = "#F7DC8B";
+      _compCtx.lineWidth = 3;
+      _compCtx.strokeRect(px, py, pw, ph);
+      drawNamePill(_compCtx, activeGuests[0].name || "अतिथि", px + 6, py + ph - 32);
+      _compCtx.restore();
+    } else {
+      var slots = [{ videoEl: window._hostSourceVideo, name: cur.lowerThirdPoet || "होस्ट", mirror: mirrorHost }];
+      activeGuests.slice(0, 3).forEach(function(g) {
+        slots.push({ videoEl: g.videoEl, name: g.name || "अतिथि", mirror: false });
+      });
+      var count = slots.length;
+      if (!vert) {
+        if (count === 2) {
+          var hw = Math.floor(W / 2);
+          drawVideoSmart(_compCtx, slots[0].videoEl, 0, 0, hw, H, "cover", slots[0].mirror, fCss, pMode);
+          drawVideoSmart(_compCtx, slots[1].videoEl, hw, 0, W - hw, H, "cover", false, fCss, pMode);
+          _compCtx.fillStyle = "#F7DC8B";
+          _compCtx.fillRect(hw - 2, 0, 4, H);
+          drawNamePill(_compCtx, slots[0].name, 14, H - 44);
+          drawNamePill(_compCtx, slots[1].name, hw + 14, H - 44);
+        } else {
+          var gw = Math.floor(W / 2), gh = Math.floor(H / 2);
+          slots.forEach(function(sl, i) {
+            var cx = (i % 2) * gw, cy = Math.floor(i / 2) * gh;
+            drawVideoSmart(_compCtx, sl.videoEl, cx, cy, gw, gh, "cover", sl.mirror, fCss, false);
+            drawNamePill(_compCtx, sl.name, cx + 10, cy + gh - 38);
+          });
+          _compCtx.fillStyle = "#F7DC8B";
+          _compCtx.fillRect(gw - 2, 0, 4, H);
+          _compCtx.fillRect(0, gh - 2, W, 4);
+        }
+      } else {
+        if (count === 2) {
+          var hh = Math.floor(H / 2);
+          drawVideoSmart(_compCtx, slots[0].videoEl, 0, 0, W, hh, "cover", slots[0].mirror, fCss, pMode);
+          drawVideoSmart(_compCtx, slots[1].videoEl, 0, hh, W, H - hh, "cover", false, fCss, pMode);
+          _compCtx.fillStyle = "#F7DC8B";
+          _compCtx.fillRect(0, hh - 2, W, 4);
+          drawNamePill(_compCtx, slots[0].name, 14, hh - 42);
+          drawNamePill(_compCtx, slots[1].name, 14, H - 44);
+        } else {
+          var vw2 = Math.floor(W / 2), vh2 = Math.floor(H / 2);
+          slots.forEach(function(sl, i) {
+            var cx = (i % 2) * vw2, cy = Math.floor(i / 2) * vh2;
+            drawVideoSmart(_compCtx, sl.videoEl, cx, cy, vw2, vh2, "cover", sl.mirror, fCss, false);
+            drawNamePill(_compCtx, sl.name, cx + 8, cy + vh2 - 36);
+          });
+          _compCtx.fillStyle = "#F7DC8B";
+          _compCtx.fillRect(vw2 - 2, 0, 4, H);
+          _compCtx.fillRect(0, vh2 - 2, W, 4);
+        }
+      }
+    }
+  }
+
   function ensureCompositorRunning(st) {
     if (!st.cameraStream) return null;
     var isVert = (st.orientation === "vertical");
-    // True HD 720p canvas (1280x720 horizontal / 720x1280 vertical)
-    var targetW = isVert ? 720 : 1280;
-    var targetH = isVert ? 1280 : 720;
+    var targetW = isVert ? (_isMobileDevice ? 540 : 720) : (_isMobileDevice ? 960 : 1280);
+    var targetH = isVert ? (_isMobileDevice ? 960 : 1280) : (_isMobileDevice ? 540 : 720);
 
     if (!_compCanvas) {
       _compCanvas = document.createElement("canvas");
@@ -16896,97 +16992,17 @@ function renderStudioPane() {
 
     syncAudioMix(st);
 
-    if (!_compTimer) {
-      _compTimer = setInterval(function() {
-        var cur = ensureStudioState();
-        if (!cur.cameraStream || !_compCtx) return;
-        var vert = (cur.orientation === "vertical");
-        var W = vert ? 720 : 1280;
-        var H = vert ? 1280 : 720;
-        if (_compCanvas.width !== W || _compCanvas.height !== H) {
-          _compCanvas.width = W;
-          _compCanvas.height = H;
-        }
-        var fitMode = cur.fullCover ? "cover" : "contain";
-        var mirrorHost = (cur.facingMode !== "environment" && !cur.selectedVideoDeviceId && cur.mirrorFront !== false);
-        var fCss = getFilterCssById(cur.videoFilter || "none");
-        var pMode = !!cur.portraitMode;
-        var activeGuests = (cur.guests || []).filter(function(g) { return g.onStage && g.videoEl && g.videoEl.readyState >= 2; });
-
-        _compCtx.fillStyle = "#090507";
-        _compCtx.fillRect(0, 0, W, H);
-
-        if (activeGuests.length === 0) {
-          drawVideoSmart(_compCtx, window._hostSourceVideo, 0, 0, W, H, fitMode, mirrorHost, fCss, pMode);
-        } else if (cur.guestLayout === "pip") {
-          drawVideoSmart(_compCtx, window._hostSourceVideo, 0, 0, W, H, fitMode, mirrorHost, fCss, pMode);
-          var pw = vert ? Math.round(W * 0.36) : Math.round(W * 0.28);
-          var ph = vert ? Math.round(H * 0.24) : Math.round(H * 0.34);
-          var px = W - pw - 20;
-          var py = 20;
-          _compCtx.save();
-          drawVideoSmart(_compCtx, activeGuests[0].videoEl, px, py, pw, ph, "cover", false, fCss, false);
-          _compCtx.strokeStyle = "#F7DC8B";
-          _compCtx.lineWidth = 4;
-          _compCtx.strokeRect(px, py, pw, ph);
-          drawNamePill(_compCtx, activeGuests[0].name || "अतिथि", px + 8, py + ph - 34);
-          _compCtx.restore();
-        } else {
-          var slots = [{ videoEl: window._hostSourceVideo, name: cur.lowerThirdPoet || "होस्ट", mirror: mirrorHost }];
-          activeGuests.slice(0, 3).forEach(function(g) {
-            slots.push({ videoEl: g.videoEl, name: g.name || "अतिथि", mirror: false });
-          });
-          var count = slots.length;
-          if (!vert) {
-            if (count === 2) {
-              var hw = Math.floor(W / 2);
-              drawVideoSmart(_compCtx, slots[0].videoEl, 0, 0, hw, H, "cover", slots[0].mirror, fCss, pMode);
-              drawVideoSmart(_compCtx, slots[1].videoEl, hw, 0, W - hw, H, "cover", false, fCss, pMode);
-              _compCtx.fillStyle = "#F7DC8B";
-              _compCtx.fillRect(hw - 2, 0, 4, H);
-              drawNamePill(_compCtx, slots[0].name, 16, H - 48);
-              drawNamePill(_compCtx, slots[1].name, hw + 16, H - 48);
-            } else {
-              var gw = Math.floor(W / 2), gh = Math.floor(H / 2);
-              slots.forEach(function(sl, i) {
-                var cx = (i % 2) * gw, cy = Math.floor(i / 2) * gh;
-                drawVideoSmart(_compCtx, sl.videoEl, cx, cy, gw, gh, "cover", sl.mirror, fCss, false);
-                drawNamePill(_compCtx, sl.name, cx + 12, cy + gh - 40);
-              });
-              _compCtx.fillStyle = "#F7DC8B";
-              _compCtx.fillRect(gw - 2, 0, 4, H);
-              _compCtx.fillRect(0, gh - 2, W, 4);
-            }
-          } else {
-            if (count === 2) {
-              var hh = Math.floor(H / 2);
-              drawVideoSmart(_compCtx, slots[0].videoEl, 0, 0, W, hh, "cover", slots[0].mirror, fCss, pMode);
-              drawVideoSmart(_compCtx, slots[1].videoEl, 0, hh, W, H - hh, "cover", false, fCss, pMode);
-              _compCtx.fillStyle = "#F7DC8B";
-              _compCtx.fillRect(0, hh - 2, W, 4);
-              drawNamePill(_compCtx, slots[0].name, 16, hh - 46);
-              drawNamePill(_compCtx, slots[1].name, 16, H - 48);
-            } else {
-              var vw2 = Math.floor(W / 2), vh2 = Math.floor(H / 2);
-              slots.forEach(function(sl, i) {
-                var cx = (i % 2) * vw2, cy = Math.floor(i / 2) * vh2;
-                drawVideoSmart(_compCtx, sl.videoEl, cx, cy, vw2, vh2, "cover", sl.mirror, fCss, false);
-                drawNamePill(_compCtx, sl.name, cx + 10, cy + vh2 - 38);
-              });
-              _compCtx.fillStyle = "#F7DC8B";
-              _compCtx.fillRect(vw2 - 2, 0, 4, H);
-              _compCtx.fillRect(0, vh2 - 2, W, 4);
-            }
-          }
-        }
-      }, 33); // 30 FPS smooth Ultra HD rendering
+    if (!_compRafId) {
+      _lastCompTs = 0;
+      _compRafId = requestAnimationFrame(renderCompFrame);
     }
 
     if (!st.broadcastStream || sizeChanged) {
       if (st.broadcastStream && st.broadcastStream.getTracks) {
         try { st.broadcastStream.getTracks().forEach(function(t) { t.stop(); }); } catch (e) {}
       }
-      var capStream = _compCanvas.captureStream ? _compCanvas.captureStream(30) : st.cameraStream;
+      var capFps = _isMobileDevice ? 25 : 30;
+      var capStream = _compCanvas.captureStream ? _compCanvas.captureStream(capFps) : st.cameraStream;
       var combined = new MediaStream();
       if (capStream && capStream.getVideoTracks && capStream.getVideoTracks().length > 0) {
         combined.addTrack(capStream.getVideoTracks()[0]);
@@ -17006,16 +17022,16 @@ function renderStudioPane() {
 
   function drawNamePill(ctx, text, x, y) {
     ctx.save();
-    ctx.font = "bold 18px sans-serif";
+    ctx.font = "bold 16px sans-serif";
     var label = String(text || "").slice(0, 24);
     var tw = ctx.measureText(label).width;
     ctx.fillStyle = "rgba(45, 7, 13, 0.85)";
-    ctx.fillRect(x, y, tw + 22, 32);
+    ctx.fillRect(x, y, tw + 20, 28);
     ctx.strokeStyle = "#F7DC8B";
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(x, y, tw + 22, 32);
+    ctx.strokeRect(x, y, tw + 20, 28);
     ctx.fillStyle = "#FCE49C";
-    ctx.fillText(label, x + 11, y + 22);
+    ctx.fillText(label, x + 10, y + 19);
     ctx.restore();
   }
 
@@ -17026,7 +17042,8 @@ function renderStudioPane() {
         if (sender.track && sender.track.kind === "video" && sender.getParameters && sender.setParameters) {
           var params = sender.getParameters();
           if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-          params.encodings[0].maxBitrate = 2200000; // 2.2 Mbps Ultra HD quality
+          params.encodings[0].maxBitrate = _isMobileDevice ? 1200000 : 1800000;
+          params.encodings[0].maxFramerate = _isMobileDevice ? 25 : 30;
           sender.setParameters(params).catch(function() {});
         }
       });
@@ -17051,13 +17068,24 @@ function renderStudioPane() {
   function attachVideoStream(st) {
     var pv = document.getElementById("studio-live-preview-video");
     if (!pv) return;
-    var streamToShow = st.broadcastStream || st.cameraStream;
+    var activeGuests = (st.guests || []).filter(function(g) { return g.onStage && g.videoEl && g.videoEl.readyState >= 2; });
+    // ZERO-LAG HARDWARE PREVIEW: When solo, show direct hardware cameraStream with CSS filter & mirror!
+    var useDirectPreview = (activeGuests.length === 0 && !!st.cameraStream);
+    var streamToShow = useDirectPreview ? st.cameraStream : (st.broadcastStream || st.cameraStream);
     if (streamToShow) {
-      pv.srcObject = streamToShow;
+      if (pv.srcObject !== streamToShow) pv.srcObject = streamToShow;
       pv.muted = true;
       pv.playsInline = true;
       pv.style.display = "block";
-      pv.style.objectFit = "contain";
+      pv.style.objectFit = useDirectPreview ? (st.fullCover ? "cover" : "contain") : "contain";
+      if (useDirectPreview) {
+        var mirrorHost = (st.facingMode !== "environment" && !st.selectedVideoDeviceId && st.mirrorFront !== false);
+        pv.style.transform = mirrorHost ? "scaleX(-1)" : "none";
+        pv.style.filter = getFilterCssById(st.videoFilter || "none");
+      } else {
+        pv.style.transform = "none";
+        pv.style.filter = "none";
+      }
       if (pv.play) pv.play().catch(function() {});
     } else {
       pv.srcObject = null;
@@ -17737,8 +17765,8 @@ function renderStudioPane() {
       if (!st.isLiveOnApp) { clearInterval(_relayCanvasTimer); return; }
       try {
         var isVert = (st.orientation === "vertical");
-        tmpCanvas.width = isVert ? 270 : 480;
-        tmpCanvas.height = isVert ? 480 : 270;
+        tmpCanvas.width = isVert ? 180 : 320;
+        tmpCanvas.height = isVert ? 320 : 180;
         var srcEl = (_compCanvas && _compCanvas.width > 0) ? _compCanvas : document.getElementById("studio-live-preview-video");
         if (srcEl) {
           tctx.drawImage(srcEl, 0, 0, tmpCanvas.width, tmpCanvas.height);
@@ -17756,7 +17784,7 @@ function renderStudioPane() {
           }, { merge: true }).catch(function() {});
         }
       } catch (e) {}
-    }, 2000);
+    }, 4000);
   }
 
   function syncLiveRecordInApp(st, isGoingLive) {
