@@ -1697,6 +1697,11 @@
     }
     .photo-preview-thumb img { width: 100%; height: 100%; object-fit: cover; }
 
+    body.studio-fs-active #toast {
+      bottom: auto !important;
+      top: 58px !important;
+      z-index: 10200 !important;
+    }
     #toast {
       position: fixed; left: 50%; bottom: calc(var(--nav-height) + 16px); transform: translateX(-50%) translateY(20px);
       background: #23110E; color: #F7DC8B; border: 1px solid var(--gold); padding: 10px 18px; border-radius: 99px;
@@ -17060,8 +17065,9 @@ function renderStudioPane() {
   function switchStudioCameraNow() {
     var st = ensureStudioState();
     st.facingMode = (st.facingMode === "environment") ? "user" : "environment";
-    startCameraPreview(st.facingMode, false).then(function() {
-      if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    var fn = (typeof window.startCameraPreview === "function") ? window.startCameraPreview : startCameraPreview;
+    fn(st.facingMode, false).then(function() {
+      if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
     });
   }
   window.switchStudioCameraNow = switchStudioCameraNow;
@@ -17183,7 +17189,7 @@ function renderStudioPane() {
     st.liveDurationSec = 0;
     syncLiveRecordInApp(st, true);
     startLiveTimer(st);
-    startCameraPreview(st.facingMode, true).then(function() {
+    (typeof window.startCameraPreview === "function" ? window.startCameraPreview : startCameraPreview)(st.facingMode, true).then(function() {
       startBroadcasterWebRTC(st);
       startRelayFrames(st);
       if (typeof showToast === "function") {
@@ -17291,6 +17297,7 @@ function renderStudioPane() {
     st.liveFullscreen = !st.liveFullscreen;
     var bnav = document.querySelector(".bottom-nav");
     if (bnav) bnav.style.display = st.liveFullscreen ? "none" : "";
+    if (document.body) document.body.classList.toggle("studio-fs-active", !!st.liveFullscreen);
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
     setTimeout(function() {
       var pv = document.getElementById("studio-live-preview-video");
@@ -17414,10 +17421,11 @@ function renderStudioPane() {
             "<div style=\"font-size:14.5px; font-weight:800; color:#FFFDF7;\">" + String(st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण").replace(/</g,"&lt;") + "</div>" +
             "<div style=\"font-size:11.5px; color:#F7DC8B; margin-top:5px; max-width:290px;\">" + (st.isLiveOnApp ? "🔴 LIVE ऑडियो+वीडियो प्रसारण जारी — दर्शक ऐप पर लाइव देख/सुन सकते हैं" : "नीचे ‘📷 कैमरा’ या ‘🔴 लाइव शुरू करें’ दबाकर सजीव मंच प्रारंभ करें") + "</div>" +
           "</div>" +
-          "<div style=\"position:relative; z-index:10080; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:10px 10px 14px 10px; background:linear-gradient(to bottom, rgba(9,5,7,0.78) 0%, rgba(9,5,7,0.25) 70%, transparent 100%);\">" +
+          "<div style=\"position:relative; z-index:10080; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:10px 10px 14px 10px; background:linear-gradient(to bottom, rgba(9,5,7,0.82) 0%, rgba(9,5,7,0.28) 70%, transparent 100%);\">" +
             "<div style=\"display:flex; align-items:center; gap:6px; flex-wrap:wrap;\">" +
-              "<span style=\"display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:999px; background:" + (st.isLiveOnApp ? "rgba(220,38,38,0.88)" : "rgba(18,9,12,0.72)") + "; border:1px solid rgba(247,220,139,0.65); font-size:11px; font-weight:800; color:#FFFDF7;\">" + (st.isLiveOnApp ? ("🔴 LIVE • <span id='studio-live-timer'>" + (st.liveDurationSec || 0) + "</span>s") : ("● " + camLabelShort)) + "</span>" +
-              (st.isLiveOnApp ? "<span style=\"display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border-radius:999px; background:rgba(18,9,12,0.72); border:1px solid rgba(247,220,139,0.5); font-size:11px; font-weight:700; color:#FCE49C;\">👁️ <span id='studio-live-viewer-count'>0</span></span>" : "") +
+              "<span style=\"display:inline-flex; align-items:center; gap:5px; padding:4px 11px; border-radius:999px; background:linear-gradient(135deg, rgba(91,17,24,0.92), rgba(142,75,10,0.88)); border:1.5px solid #F7DC8B; font-family:'Yatra One',serif; font-size:11.5px; font-weight:700; color:#FCE49C; box-shadow:0 3px 12px rgba(0,0,0,0.45);\">🪔 काव्य चौपाल</span>" +
+              "<span id=\"studio-top-live-pill\" style=\"display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:999px; background:" + (st.isLiveOnApp ? "rgba(220,38,38,0.92)" : (st.isStudioRecording ? "rgba(185,28,28,0.9)" : "rgba(18,9,12,0.75)")) + "; border:1px solid rgba(247,220,139,0.65); font-size:11px; font-weight:800; color:#FFFDF7;\">" + (st.isLiveOnApp ? ("🔴 LIVE • <span id='studio-live-timer'>00:00</span>") : (st.isStudioRecording ? ("⏺️ REC • <span id='studio-live-timer'>00:00</span>") : ("● " + camLabelShort))) + "</span>" +
+              (st.isLiveOnApp ? "<span style=\"display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border-radius:999px; background:rgba(18,9,12,0.75); border:1px solid rgba(247,220,139,0.5); font-size:11px; font-weight:700; color:#FCE49C;\">👁️ <span id='studio-live-viewer-count'>0</span></span>" : "") +
             "</div>" +
             "<div style=\"display:flex; gap:5px; align-items:center;\">" +
               "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(18,9,12,0.75); color:#FCE49C; border:1px solid rgba(247,220,139,0.55);\" onclick=\"switchStudioCameraNow();\">🔄</button>" +
@@ -17607,11 +17615,11 @@ function renderStudioPane() {
   // ---------------- 3. LIVE FILTERS ----------------
   var STUDIO_FILTERS = [
     { id: "none", label: "सामान्य", css: "none" },
-    { id: "cinema8k", label: "🎬 8K सिनेमैटिक", css: "contrast(1.14) saturate(1.22) brightness(1.03) sepia(0.08)" },
-    { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.20) saturate(1.25) contrast(1.08) brightness(1.04)" },
-    { id: "golden", label: "🪔 सुनहरी आभा", css: "sepia(0.28) hue-rotate(-6deg) saturate(1.32) brightness(1.05)" },
-    { id: "soft", label: "🌸 कोमल पोर्ट्रेट", css: "brightness(1.07) contrast(0.96) saturate(1.12)" },
-    { id: "vintage", label: "🕯️ महफ़िल विंटेज", css: "sepia(0.45) contrast(1.10) brightness(0.97)" },
+    { id: "cinema8k", label: "🎬 8K सिनेमैटिक", css: "contrast(1.15) saturate(1.24) brightness(1.04) sepia(0.07)" },
+    { id: "beauty", label: "✨ ब्यूटी ग्लो", css: "brightness(1.09) contrast(0.95) saturate(1.14) sepia(0.06)" },
+    { id: "warm", label: "🪔 शाही वार्म", css: "sepia(0.20) saturate(1.26) contrast(1.08) brightness(1.04)" },
+    { id: "golden", label: "🌟 गोल्डन आवर", css: "sepia(0.28) hue-rotate(-6deg) saturate(1.34) brightness(1.06)" },
+    { id: "mehfil", label: "🌙 महफ़िल नाइट", css: "contrast(1.16) brightness(0.96) saturate(1.18) hue-rotate(-10deg)" },
     { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(1) contrast(1.22) brightness(1.02)" }
   ];
 
@@ -18574,6 +18582,7 @@ function renderStudioPane() {
       st.liveFullscreen = false;
       var bnav = document.querySelector(".bottom-nav");
       if (bnav) bnav.style.display = "";
+      if (document.body) document.body.classList.remove("studio-fs-active");
       if (st.cameraStream) {
         try { st.cameraStream.getTracks().forEach(function(t) { t.stop(); }); } catch (e) {}
         st.cameraStream = null;
@@ -18797,11 +18806,145 @@ function renderStudioPane() {
     if (typeof _prevOpenVideoPlayer === "function") _prevOpenVideoPlayer(id);
   };
 
+  // ---------------- 11A. TOP-LEVEL TELEPROMPTER, 3-2-1 COUNTDOWN & STANDALONE RECORDER ----------------
+  var _tpInterval = null;
+  var _standaloneRecTimer = null;
+
+  window.stopTeleprompterScroll = function() {
+    if (_tpInterval) { clearInterval(_tpInterval); _tpInterval = null; }
+    var st = getProState();
+    st.tpScrolling = false;
+  };
+
+  window.toggleTeleprompterScroll = function() {
+    var st = getProState();
+    if (st.tpScrolling) {
+      window.stopTeleprompterScroll();
+    } else {
+      st.tpScrolling = true;
+      var ms = st.tpSpeed === "fast" ? 32 : (st.tpSpeed === "slow" ? 95 : 58);
+      if (_tpInterval) clearInterval(_tpInterval);
+      _tpInterval = setInterval(function() {
+        var box = document.getElementById("studio-tp-scroll-area");
+        if (box) box.scrollTop += 1;
+      }, ms);
+    }
+    if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
+  };
+
+  window.cycleTeleprompterSpeed = function() {
+    var st = getProState();
+    var order = ["slow", "medium", "fast"];
+    var idx = order.indexOf(st.tpSpeed || "medium");
+    st.tpSpeed = order[(idx + 1) % order.length];
+    if (st.tpScrolling) {
+      window.stopTeleprompterScroll();
+      window.toggleTeleprompterScroll();
+    } else if (typeof window.refreshStudioProOverlay === "function") {
+      window.refreshStudioProOverlay();
+    }
+  };
+
+  window.adjustTeleprompterFont = function(delta) {
+    var st = getProState();
+    st.tpFontSize = Math.max(12, Math.min(24, Number(st.tpFontSize || 15) + delta));
+    if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
+  };
+
+  window.editTeleprompterText = function() {
+    var st = getProState();
+    var current = st.teleprompterText || "";
+    var val = prompt("📜 अपनी कविता की पंक्तियाँ यहाँ पेस्ट/लिखें (टेलीप्रॉम्प्टर के लिए):", current);
+    if (val !== null) {
+      st.teleprompterText = val.trim();
+      if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
+    }
+  };
+
+  window.loadPoemIntoTeleprompter = function(poemId) {
+    if (!poemId || typeof state === "undefined" || !Array.isArray(state.poems)) return;
+    var p = state.poems.find(function(x) { return x && x.id === poemId; });
+    if (!p) return;
+    var st = getProState();
+    st.teleprompterText = "✦ " + (p.title || "") + " ✦\n\n" + (p.content || "");
+    if (p.title) st.lowerThirdPoem = p.title;
+    if (p.poet) st.lowerThirdPoet = p.poet;
+    if (typeof showToast === "function") showToast("📜 कविता टेलीप्रॉम्प्टर में लोड हुई ✓");
+    if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
+  };
+
+  function runStudioCountdown(labelText, onDone) {
+    var stageBox = document.getElementById("studio-live-stage-box");
+    if (!stageBox) { onDone(); return; }
+    var oldCd = document.getElementById("studio-countdown-overlay");
+    if (oldCd) oldCd.remove();
+    var ov = document.createElement("div");
+    ov.id = "studio-countdown-overlay";
+    ov.style.cssText = "position:absolute; inset:0; z-index:10150; display:flex; flex-direction:column; align-items:center; justify-content:center; background:rgba(12,3,6,0.68); backdrop-filter:blur(4px); color:#F7DC8B; text-align:center;";
+    stageBox.appendChild(ov);
+    var count = 3;
+    var tick = function() {
+      if (count <= 0) {
+        ov.remove();
+        onDone();
+        return;
+      }
+      ov.innerHTML =
+        "<div style=\"font-size:13px; font-weight:700; color:#FCE49C; margin-bottom:6px;\">" + labelText + "</div>" +
+        "<div style=\"font-family:'Yatra One',serif; font-size:78px; line-height:1; color:#F7DC8B; text-shadow:0 0 28px rgba(247,220,139,0.75);\">" + count + "</div>";
+      count--;
+      setTimeout(tick, 820);
+    };
+    tick();
+  }
+
+  window.toggleStandaloneStudioRecord = function() {
+    var st = getProState();
+    if (!st.isStudioRecording) {
+      var beginRec = function() {
+        runStudioCountdown("🎥 स्टूडियो रिकॉर्डिंग शुरू हो रही है…", function() {
+          if (!st.cameraStream) return;
+          st.isStudioRecording = true;
+          st.liveDurationSec = 0;
+          startLiveRecording(st.cameraStream);
+          clearInterval(_standaloneRecTimer);
+          _standaloneRecTimer = setInterval(function() {
+            if (!st.isStudioRecording) { clearInterval(_standaloneRecTimer); return; }
+            st.liveDurationSec = Number(st.liveDurationSec || 0) + 1;
+            var mmss = formatSecMMSS(st.liveDurationSec);
+            var tEl = document.getElementById("studio-live-timer");
+            if (tEl) tEl.textContent = mmss;
+            var pill = document.getElementById("studio-top-live-pill");
+            if (pill) {
+              pill.style.background = "rgba(185,28,28,0.92)";
+              pill.innerHTML = "⏺️ REC • <span id='studio-live-timer'>" + mmss + "</span>";
+            }
+            var sEl = document.getElementById("studio-live-media-status");
+            if (sEl) sEl.textContent = "🎥 स्टूडियो वीडियो रिकॉर्डिंग जारी • " + mmss + " (8K सिनेमा + म्यूज़िक मिक्स)";
+          }, 1000);
+          if (typeof showToast === "function") showToast("🎥 रिकॉर्डिंग शुरू! (फ़िल्टर, म्यूज़िक व प्रॉम्प्टर तैयार)");
+          if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
+        });
+      };
+      if (st.cameraStream) {
+        beginRec();
+      } else {
+        window.startCameraPreview(st.facingMode, true).then(beginRec);
+      }
+    } else {
+      clearInterval(_standaloneRecTimer);
+      st.pendingEndChoice = true;
+      if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+      if (typeof showToast === "function") showToast("⏹️ रिकॉर्डिंग तैयार — गैलरी में प्रकाशित या डाउनलोड चुनें");
+    }
+  };
+
   // ---------------- 11. PRO STUDIO UI ENHANCEMENT INJECTOR ----------------
   var _origOpenStudio = window.openChaupalStudioNow;
   window.openChaupalStudioNow = function() {
     if (typeof _origOpenStudio === "function") _origOpenStudio();
-    setTimeout(enhanceStudioDOM, 10);
+    enhanceStudioDOM();
+    setTimeout(enhanceStudioDOM, 40);
   };
 
   function enhanceStudioDOM() {
@@ -18902,17 +19045,28 @@ function renderStudioPane() {
         var tp = document.createElement("div");
         tp.id = "studio-teleprompter-box";
         tp.style.cssText = "position:absolute; top:50px; left:10px; right:10px; max-height:36%; z-index:10076; border-radius:14px; background:rgba(14,5,8,0.78); backdrop-filter:blur(6px); border:1.5px solid rgba(247,220,139,0.7); color:#FFFDF7; padding:8px 11px; display:flex; flex-direction:column; gap:5px; box-shadow:0 8px 24px rgba(0,0,0,0.45);";
-        var tpText = stNow.teleprompterText || "यहाँ अपनी कविता की पंक्तियाँ लिखें या पेस्ट करें…\nकैमरे की ओर देखते हुए सहजता से काव्य-पाठ करें।";
+        var tpText = stNow.teleprompterText || "यहाँ अपनी कविता की पंक्तियाँ लिखें या ऊपर से अपनी रचना चुनें…\nकैमरे की ओर देखते हुए सहजता से काव्य-पाठ करें।";
+        var spdLabel = stNow.tpSpeed === "fast" ? "तेज़" : (stNow.tpSpeed === "slow" ? "धीमा" : "मध्यम");
+        var fSize = Number(stNow.tpFontSize || 15);
+        var appPoemsOpts = (typeof state !== "undefined" && Array.isArray(state.poems))
+          ? state.poems.slice(0, 25).map(function(pm) {
+              return "<option value=\"" + String(pm.id || "").replace(/"/g,"") + "\">" + String(pm.title || "रचना").replace(/</g,"&lt;").slice(0, 34) + "</option>";
+            }).join("")
+          : "";
         tp.innerHTML =
-          "<div style=\"display:flex; justify-content:space-between; align-items:center; gap:6px;\">" +
+          "<div style=\"display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;\">" +
             "<span style=\"font-size:11px; font-weight:800; color:#F7DC8B;\">📜 काव्य टेलीप्रॉम्प्टर</span>" +
-            "<div style=\"display:flex; gap:4px;\">" +
+            "<div style=\"display:flex; gap:3px; flex-wrap:wrap;\">" +
               "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 7px; font-size:10px;\" onclick=\"toggleTeleprompterScroll()\">" + (stNow.tpScrolling ? "⏸️ रोकें" : "▶️ स्क्रॉल") + "</button>" +
+              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"cycleTeleprompterSpeed()\">⚡ " + spdLabel + "</button>" +
+              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"adjustTeleprompterFont(-1)\">A-</button>" +
+              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"adjustTeleprompterFont(1)\">A+</button>" +
               "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 7px; font-size:10px;\" onclick=\"editTeleprompterText()\">✏️ लिखें</button>" +
-              "<button type=\"button\" class=\"sm-btn del\" style=\"padding:2px 7px; font-size:10px;\" onclick=\"window.chaupalStudioState.showTeleprompter=false; stopTeleprompterScroll(); refreshStudioProOverlay();\">✕</button>" +
+              "<button type=\"button\" class=\"sm-btn del\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"window.chaupalStudioState.showTeleprompter=false; stopTeleprompterScroll(); refreshStudioProOverlay();\">✕</button>" +
             "</div>" +
           "</div>" +
-          "<div id=\"studio-tp-scroll-area\" style=\"overflow-y:auto; max-height:140px; font-size:14.5px; line-height:1.75; white-space:pre-line; font-family:'Noto Serif Devanagari',serif; padding-right:4px;\">" +
+          (appPoemsOpts ? ("<select onchange=\"loadPoemIntoTeleprompter(this.value)\" style=\"width:100%; padding:3px 7px; border-radius:8px; background:rgba(255,255,255,0.1); color:#FCE49C; border:1px solid rgba(247,220,139,0.45); font-size:11px;\"><option value=\"\">📖 ऐप की कविताओं में से 1-क्लिक चुनें…</option>" + appPoemsOpts + "</select>") : "") +
+          "<div id=\"studio-tp-scroll-area\" style=\"overflow-y:auto; max-height:140px; font-size:" + fSize + "px; line-height:1.75; white-space:pre-line; font-family:'Noto Serif Devanagari',serif; padding-right:4px;\">" +
             String(tpText).replace(/</g, "&lt;") +
           "</div>";
         stageBox.appendChild(tp);
@@ -18965,73 +19119,7 @@ function renderStudioPane() {
     }
 
     // 5. Append Guest Panel & vMix/OBS External Streaming Panel below the Studio form
-  // ---------------- 12. TELEPROMPTER & STANDALONE STUDIO VIDEO RECORDER ----------------
-  var _tpInterval = null;
-  var _standaloneRecTimer = null;
 
-  window.stopTeleprompterScroll = function() {
-    if (_tpInterval) { clearInterval(_tpInterval); _tpInterval = null; }
-    var st = getProState();
-    st.tpScrolling = false;
-  };
-
-  window.toggleTeleprompterScroll = function() {
-    var st = getProState();
-    if (st.tpScrolling) {
-      window.stopTeleprompterScroll();
-    } else {
-      st.tpScrolling = true;
-      _tpInterval = setInterval(function() {
-        var box = document.getElementById("studio-tp-scroll-area");
-        if (box) box.scrollTop += 1;
-      }, 65);
-    }
-    if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
-  };
-
-  window.editTeleprompterText = function() {
-    var st = getProState();
-    var current = st.teleprompterText || "";
-    var val = prompt("📜 अपनी कविता की पंक्तियाँ यहाँ पेस्ट/लिखें (टेलीप्रॉम्प्टर के लिए):", current);
-    if (val !== null) {
-      st.teleprompterText = val.trim();
-      if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
-    }
-  };
-
-  window.toggleStandaloneStudioRecord = function() {
-    var st = getProState();
-    if (!st.isStudioRecording) {
-      st.isStudioRecording = true;
-      st.liveDurationSec = 0;
-      var goRec = function() {
-        if (!st.cameraStream) {
-          st.isStudioRecording = false;
-          return;
-        }
-        startLiveRecording(st.cameraStream);
-        clearInterval(_standaloneRecTimer);
-        _standaloneRecTimer = setInterval(function() {
-          if (!st.isStudioRecording) { clearInterval(_standaloneRecTimer); return; }
-          st.liveDurationSec = Number(st.liveDurationSec || 0) + 1;
-          var sEl = document.getElementById("studio-live-media-status");
-          if (sEl) sEl.textContent = "🎥 स्टूडियो वीडियो रिकॉर्डिंग जारी • " + formatSecMMSS(st.liveDurationSec) + " (8K सिनेमा + म्यूज़िक मिक्स)";
-        }, 1000);
-        if (typeof showToast === "function") showToast("🎥 स्टूडियो वीडियो रिकॉर्डिंग शुरू! (फ़िल्टर, म्यूज़िक व प्रॉम्प्टर तैयार)");
-        if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
-      };
-      if (st.cameraStream) {
-        goRec();
-      } else {
-        window.startCameraPreview(st.facingMode, true).then(goRec);
-      }
-    } else {
-      clearInterval(_standaloneRecTimer);
-      st.pendingEndChoice = true;
-      if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
-      if (typeof showToast === "function") showToast("⏹️ रिकॉर्डिंग तैयार — गैलरी में प्रकाशित या डाउनलोड चुनें");
-    }
-  };
 
     if (!document.getElementById("studio-pro-panels")) {
       var panels = document.createElement("div");
@@ -19081,6 +19169,14 @@ function renderStudioPane() {
       studioBox.appendChild(panels);
     }
   }
+
+  // Auto-ensure Pro Dock is ALWAYS populated whenever #studio-pro-dock-slot appears empty
+  setInterval(function() {
+    var slot = document.getElementById("studio-pro-dock-slot");
+    if (slot && slot.children.length === 0) {
+      enhanceStudioDOM();
+    }
+  }, 500);
 })();
 </script>
 
