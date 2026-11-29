@@ -16578,7 +16578,7 @@ function renderStudioPane() {
       window.chaupalStudioState = st;
     }
     if (!st.subMode) st.subMode = "live";
-    if (!st.orientation) st.orientation = "horizontal";
+    if (!st.orientation) st.orientation = (window.innerHeight > window.innerWidth) ? "vertical" : "horizontal";
     if (st.fullCover === undefined) st.fullCover = true;
     if (st.liveFullscreen === undefined) st.liveFullscreen = false;
     if (!st.facingMode) st.facingMode = "user";
@@ -16705,10 +16705,10 @@ function renderStudioPane() {
                 if (!params.encodings || !params.encodings.length) params.encodings = [{}];
                 if (track.kind === "video") {
                   params.degradationPreference = "maintain-framerate";
-                  params.encodings[0].maxBitrate = 1800000;
-                  params.encodings[0].maxFramerate = 30;
+                  params.encodings[0].maxBitrate = 680000;
+                  params.encodings[0].maxFramerate = 24;
                 } else if (track.kind === "audio") {
-                  params.encodings[0].maxBitrate = 96000;
+                  params.encodings[0].maxBitrate = 64000;
                 }
                 sender.setParameters(params).catch(function() {});
               } catch (e2) {}
@@ -16804,8 +16804,7 @@ function renderStudioPane() {
         if (chg.type === "added" || chg.type === "modified") {
           var vd = chg.doc.data() || {};
           if (vd.active !== false && vd.sessionId === sessId) {
-            var liveOutStream = (typeof window.getLiveBroadcastOutputStream === "function" && window.getLiveBroadcastOutputStream()) || st.cameraStream;
-            createBroadcasterPeerForViewer(chg.doc.id, chg.doc.ref, liveOutStream);
+            createBroadcasterPeerForViewer(chg.doc.id, chg.doc.ref, st.cameraStream);
           }
         }
       });
@@ -17201,28 +17200,36 @@ function renderStudioPane() {
         clearInterval(_relayCanvasTimer);
         return;
       }
+      // If active WebRTC viewers are already connected, skip heavy Firestore Base64 uploads so bandwidth stays 100% smooth!
+      var rtcCount = 0;
+      Object.keys(_broadcasterPcs).forEach(function(k) {
+        var p = _broadcasterPcs[k];
+        if (p && (p.connectionState === "connected" || p.iceConnectionState === "connected")) rtcCount++;
+      });
+      if (rtcCount > 0) return;
+
       try {
-        var compEl = (typeof window.getStudioCompositorCanvas === "function") ? window.getStudioCompositorCanvas() : null;
-        var srcEl = (compEl && compEl.width > 0 && compEl.height > 0) ? compEl : document.getElementById("studio-live-preview-video");
-        if (!srcEl) return;
-        var vw = srcEl.videoWidth || srcEl.width || 0;
-        var vh = srcEl.videoHeight || srcEl.height || 0;
+        var srcEl = document.getElementById("studio-live-preview-video");
+        if (!srcEl || srcEl.readyState < 2) return;
+        var vw = srcEl.videoWidth || 0;
+        var vh = srcEl.videoHeight || 0;
         if (vw > 0 && vh > 0) {
-          var maxDim = 440;
-          var scale = Math.min(maxDim / Math.max(vw, vh), 1);
-          var cw = Math.max(160, Math.round(vw * scale));
-          var ch = Math.max(160, Math.round(vh * scale));
+          var isVert = (st.orientation === "vertical");
+          var cw = isVert ? 240 : 360;
+          var ch = isVert ? 426 : 202;
           if (tmpCanvas.width !== cw || tmpCanvas.height !== ch) {
             tmpCanvas.width = cw;
             tmpCanvas.height = ch;
           }
+          var scale = Math.max(cw / vw, ch / vh);
+          var dw = vw * scale, dh = vh * scale;
+          var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
           tctx.clearRect(0, 0, cw, ch);
-          tctx.drawImage(srcEl, 0, 0, cw, ch);
-          var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.56);
-          var actualOri = (vh > vw) ? "vertical" : "horizontal";
+          tctx.drawImage(srcEl, dx, dy, dw, dh);
+          var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.45);
           db.collection(ROOT_COL).doc("live_relay").set({
             active: true,
-            orientation: actualOri,
+            orientation: isVert ? "vertical" : "horizontal",
             aspectW: cw,
             aspectH: ch,
             frameData: dataUrl,
@@ -17235,7 +17242,7 @@ function renderStudioPane() {
           }, { merge: true }).catch(function() {});
         }
       } catch (e) {}
-    }, 850);
+    }, 1800);
   }
   window.stopLiveRelayAndWebRTC = function() {
     clearInterval(_liveTimerInterval);
@@ -17706,7 +17713,7 @@ function renderStudioPane() {
   function getProState() {
     if (!window.chaupalStudioState) window.chaupalStudioState = {};
     var st = window.chaupalStudioState;
-    if (!st.orientation) st.orientation = "horizontal";
+    if (!st.orientation) st.orientation = (window.innerHeight > window.innerWidth) ? "vertical" : "horizontal";
     if (typeof st.activeFilter === "undefined") st.activeFilter = "none";
     if (typeof st.activeMusic === "undefined") st.activeMusic = "off";
     if (typeof st.musicVolume === "undefined") st.musicVolume = 0.28;
@@ -18011,24 +18018,9 @@ function renderStudioPane() {
   }
 
   function computeTrueRatioCanvasSize(st) {
-    var pv = document.getElementById("studio-live-preview-video");
-    var vw = (pv && pv.videoWidth > 0) ? pv.videoWidth : (st.actualAspectW || 0);
-    var vh = (pv && pv.videoHeight > 0) ? pv.videoHeight : (st.actualAspectH || 0);
-
-    // If camera stream has real pixel dimensions, lock canvas to the EXACT ratio of the video!
-    if (vw > 0 && vh > 0) {
-      var isVertReal = (vh > vw);
-      st.orientation = isVertReal ? "vertical" : "horizontal";
-      st.actualAspectW = vw;
-      st.actualAspectH = vh;
-      var maxLong = 960;
-      var scale = maxLong / Math.max(vw, vh);
-      var tw = Math.max(320, Math.round((vw * scale) / 2) * 2);
-      var th = Math.max(320, Math.round((vh * scale) / 2) * 2);
-      return { w: tw, h: th, isVert: isVertReal };
-    }
-    var fallbackVert = (st.orientation === "vertical");
-    return { w: fallbackVert ? 540 : 960, h: fallbackVert ? 960 : 540, isVert: fallbackVert };
+    // Strictly honor chosen orientation (vertical 9:16 or horizontal 16:9) at smooth mobile-friendly HD (480x854 / 854x480)
+    var isVert = (st.orientation === "vertical");
+    return isVert ? { w: 480, h: 854, isVert: true } : { w: 854, h: 480, isVert: false };
   }
 
   window.getStudioCompositorCanvas = function() {
@@ -18289,8 +18281,8 @@ function renderStudioPane() {
       }
       _recordedMimeType = chosenMime || "video/webm";
       var opts = chosenMime
-        ? { mimeType: chosenMime, videoBitsPerSecond: 1200000, audioBitsPerSecond: 128000 }
-        : { videoBitsPerSecond: 1200000, audioBitsPerSecond: 128000 };
+        ? { mimeType: chosenMime, videoBitsPerSecond: 850000, audioBitsPerSecond: 96000 }
+        : { videoBitsPerSecond: 850000, audioBitsPerSecond: 96000 };
       try {
         _mediaRecorder = new MediaRecorder(recStream, opts);
       } catch (eOpt) {
@@ -18600,8 +18592,8 @@ function renderStudioPane() {
     }
 
     var videoConstraints = isVert
-      ? { aspectRatio: { ideal: 9 / 16 }, width: { ideal: 720, max: 1080 }, height: { ideal: 1280, max: 1920 }, frameRate: { ideal: 30, max: 30 } }
-      : { aspectRatio: { ideal: 16 / 9 }, width: { ideal: 1280, max: 1920 }, height: { ideal: 720, max: 1080 }, frameRate: { ideal: 30, max: 30 } };
+      ? { aspectRatio: { ideal: 9 / 16 }, width: { ideal: 540, max: 720 }, height: { ideal: 960, max: 1280 }, frameRate: { ideal: 24, max: 30 } }
+      : { aspectRatio: { ideal: 16 / 9 }, width: { ideal: 960, max: 1280 }, height: { ideal: 540, max: 720 }, frameRate: { ideal: 24, max: 30 } };
 
     if (st.selectedVideoDeviceId) {
       videoConstraints.deviceId = { exact: st.selectedVideoDeviceId };
@@ -18636,8 +18628,6 @@ function renderStudioPane() {
         if (sw > 0 && sh > 0) {
           st.actualAspectW = sw;
           st.actualAspectH = sh;
-          st.orientation = (sh > sw) ? "vertical" : "horizontal";
-          isVert = (st.orientation === "vertical");
         }
         var resLabel = (sw && sh) ? (sw + "x" + sh) : (isVert ? "9:16" : "16:9");
         var camLabel = st.selectedVideoDeviceId ? "कस्टम/vMix कैमरा" : ((st.facingMode === "environment") ? "बैक कैमरा" : "फ़्रंट कैमरा");
@@ -18657,12 +18647,10 @@ function renderStudioPane() {
             if (vid.videoWidth > 0 && vid.videoHeight > 0) {
               st.actualAspectW = vid.videoWidth;
               st.actualAspectH = vid.videoHeight;
-              var realVert = (vid.videoHeight > vid.videoWidth);
-              st.orientation = realVert ? "vertical" : "horizontal";
               var stageEl = document.getElementById("studio-live-stage-box");
               if (stageEl && !st.liveFullscreen) {
-                stageEl.style.aspectRatio = vid.videoWidth + " / " + vid.videoHeight;
-                stageEl.style.maxWidth = realVert ? "400px" : "100%";
+                stageEl.style.aspectRatio = (st.orientation === "vertical") ? "9 / 16" : "16 / 9";
+                stageEl.style.maxWidth = (st.orientation === "vertical") ? "400px" : "100%";
               }
             }
           };
@@ -18902,10 +18890,6 @@ function renderStudioPane() {
       setTimeout(function() {
         if (st.cameraStream) {
           startLiveRecording(st.cameraStream);
-          var outStream = window.getLiveBroadcastOutputStream();
-          if (outStream && typeof window.replaceLiveBroadcastTracks === "function") {
-            window.replaceLiveBroadcastTracks(outStream);
-          }
         }
         var actualOri = (_compCanvas && _compCanvas.height > _compCanvas.width) ? "vertical" : (st.orientation || "horizontal");
         st.orientation = actualOri;
