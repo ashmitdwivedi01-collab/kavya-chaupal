@@ -3310,7 +3310,7 @@ function initFirebaseSync() {
     try {
       if (!docSnap.exists) return;
       var rd = docSnap.data() || {};
-      var isAct = !!(rd.active && rd.frameData && (Date.now() - Number(rd.updatedAt || 0) < 12000));
+      var isAct = !!(rd.active && rd.frameData);
       window.chaupalLiveRelayState = {
         active: isAct,
         frameData: isAct ? rd.frameData : "",
@@ -5705,11 +5705,14 @@ function openVideoPlayer(id) {
       "<button type=\"button\" class=\"daad-btn\" onclick=\"if(typeof sendStudioStageDaad==='function')sendStudioStageDaad('🪔', 'नमन')\">🪔 नमन</button>" +
     "</div>";
 
+  var extraMetaHtml = v.isLive ? "" : (
+    "<h3 class=\"font-royal\" style=\"margin:8px 0 6px; color:var(--primary);\">" + esc(v.title) + "</h3>" +
+    (v.description ? ("<p style=\"font-size:13.5px; color:var(--text-muted); margin:0 0 8px;\">" + esc(v.description) + "</p>") : "")
+  );
   bodyEl.innerHTML =
     ltHtml +
     playerHtml +
-    "<h3 class=\"font-royal\" style=\"margin:8px 0 6px; color:var(--primary);\">" + esc(v.title) + "</h3>" +
-    (v.description ? ("<p style=\"font-size:13.5px; color:var(--text-muted); margin:0 0 8px;\">" + esc(v.description) + "</p>") : "") +
+    extraMetaHtml +
     daadBarHtml;
 
   if (!vidId && !isFb && !isDirectMedia && st.isLiveOnApp && st.cameraStream) {
@@ -15887,11 +15890,23 @@ window.addEventListener("beforeunload", function() {
         clearInterval(window._kcLiveRelayTimer);
         window._kcLiveRelayTimer = null;
       }
+      if (window._kcRelayBgVid && window._kcRelayBgVid.srcObject) {
+        try { window._kcRelayBgVid.srcObject = null; } catch (e) {}
+      }
       if (!st || !st.isLiveOnApp || typeof db === "undefined" || !db || typeof ROOT_COL === "undefined") return;
       var relayDoc = db.collection(ROOT_COL).doc("live_relay");
-      var vTracks = (camStream && camStream.getVideoTracks) ? camStream.getVideoTracks() : [];
-      var hasVid = vTracks.length > 0 && typeof ImageCapture !== "undefined";
-      var ic = hasVid ? new ImageCapture(vTracks[0]) : null;
+      var bgVid = document.createElement("video");
+      bgVid.muted = true;
+      bgVid.playsInline = true;
+      bgVid.autoplay = true;
+      if (camStream) {
+        try {
+          bgVid.srcObject = camStream;
+          bgVid.play().catch(function() {});
+        } catch (e) {}
+      }
+      window._kcRelayBgVid = bgVid;
+
       var cnv = document.createElement("canvas");
       cnv.width = 480;
       cnv.height = 270;
@@ -15900,35 +15915,31 @@ window.addEventListener("beforeunload", function() {
       var pushFrame = function() {
         if (!st.isLiveOnApp) return;
         try {
+          var srcVid = null;
           var prevVid = document.getElementById("studio-live-preview-video");
           if (prevVid && prevVid.readyState >= 2 && prevVid.videoWidth > 0) {
-            ctx.drawImage(prevVid, 0, 0, cnv.width, cnv.height);
-            var dataUrl = cnv.toDataURL("image/jpeg", 0.55);
-            relayDoc.set({
-              active: true,
-              frameData: dataUrl,
-              title: st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण",
-              poet: st.lowerThirdPoet || "काव्य चौपाल",
-              city: st.lowerThirdCity || "",
-              poem: st.lowerThirdPoem || "",
-              guest: st.guestPoetName || "",
-              updatedAt: Date.now()
-            }, { merge: true }).catch(function() {});
-          } else {
-            relayDoc.set({
-              active: true,
-              title: st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण",
-              poet: st.lowerThirdPoet || "काव्य चौपाल",
-              city: st.lowerThirdCity || "",
-              poem: st.lowerThirdPoem || "",
-              guest: st.guestPoetName || "",
-              updatedAt: Date.now()
-            }, { merge: true }).catch(function() {});
+            srcVid = prevVid;
+          } else if (bgVid && bgVid.readyState >= 2 && bgVid.videoWidth > 0) {
+            srcVid = bgVid;
           }
+          var payload = {
+            active: true,
+            title: st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण",
+            poet: st.lowerThirdPoet || "काव्य चौपाल",
+            city: st.lowerThirdCity || "",
+            poem: st.lowerThirdPoem || "",
+            guest: st.guestPoetName || "",
+            updatedAt: Date.now()
+          };
+          if (srcVid) {
+            ctx.drawImage(srcVid, 0, 0, cnv.width, cnv.height);
+            payload.frameData = cnv.toDataURL("image/jpeg", 0.55);
+          }
+          relayDoc.set(payload, { merge: true }).catch(function() {});
         } catch (e) {}
       };
 
-      setTimeout(pushFrame, 300);
+      setTimeout(pushFrame, 250);
       window._kcLiveRelayTimer = setInterval(pushFrame, 1200);
     } catch (e) {}
   }
