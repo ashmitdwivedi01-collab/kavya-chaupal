@@ -18945,7 +18945,7 @@ function renderStudioPane() {
 
       var proOverlay = document.createElement("div");
       proOverlay.id = "studio-pro-stage-overlay";
-      proOverlay.style.cssText = "position:relative; z-index:10085; display:flex; flex-direction:column; gap:6px; margin:2px 0;";
+      proOverlay.style.cssText = "position:relative; z-index:10085; display:flex; flex-direction:column; gap:5px; margin:2px 0; max-width:100%;";
 
       var filterDrawerHtml = stNow.showFilterBar
         ? ("<div style=\"display:flex; gap:5px; overflow-x:auto; padding:6px 8px; border-radius:10px; background:rgba(15,6,9,0.92); border:1px solid rgba(247,220,139,0.55);\">" +
@@ -19004,7 +19004,7 @@ function renderStudioPane() {
         : "";
 
       proOverlay.innerHTML =
-        "<div style=\"display:flex; gap:5px; flex-wrap:wrap; justify-content:flex-end; padding:0 2px;\">" +
+        "<div style=\"display:flex; gap:4px; flex-wrap:nowrap; overflow-x:auto; justify-content:flex-start; padding:2px 2px; scrollbar-width:none; -webkit-overflow-scrolling:touch;\">" +
           recBtnHtml +
           "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:" + (stNow.showFilterBar || stNow.activeFilter !== "none" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showFilterBar=!window.chaupalStudioState.showFilterBar; window.chaupalStudioState.showMusicBar=false; refreshStudioProOverlay();\">🎨 फ़िल्टर" + (stNow.activeFilter !== "none" ? " ✓" : "") + "</button>" +
           "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:" + (stNow.showMusicBar || stNow.activeMusic !== "off" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showMusicBar=!window.chaupalStudioState.showMusicBar; window.chaupalStudioState.showFilterBar=false; refreshStudioProOverlay();\">🎵 म्यूजिक" + (stNow.activeMusic !== "off" ? " ✓" : "") + "</button>" +
@@ -19047,6 +19047,55 @@ function renderStudioPane() {
     }
 
     // 5. Append Guest Panel & vMix/OBS External Streaming Panel below the Studio form
+    if (!document.getElementById("studio-pro-panels")) {
+      var panels = document.createElement("div");
+      panels.id = "studio-pro-panels";
+      panels.style.marginTop = "14px";
+      panels.innerHTML =
+        "<div class=\"form-box\" style=\"border:1.5px solid var(--gold); margin-bottom:14px;\">" +
+          "<h3 class=\"section-title\" style=\"margin:0 0 8px;\">🤝 लाइव गेस्ट / सह-कवि जोड़ें (Co-Host)</h3>" +
+          "<div style=\"font-size:12px; color:var(--muted); margin-bottom:10px;\">किसी भी कवि या अतिथि को लाइव मंच पर स्प्लिट-स्क्रीन या PiP मोड में जोड़ें। रूम कोड: <strong style=\"color:var(--primary);\">" + st.guestRoomCode + "</strong></div>" +
+          "<div style=\"display:flex; gap:7px; flex-wrap:wrap;\">" +
+            "<button type=\"button\" class=\"action-btn primary\" style=\"padding:7px 12px; font-size:12px;\" onclick=\"toggleStudioGuestOnStage();\">" + (st.guestActive ? "✕ गेस्ट मंच से हटाएँ" : "➕ गेस्ट को मंच पर जोड़ें") + "</button>" +
+            "<button type=\"button\" class=\"sm-btn\" style=\"padding:7px 11px; font-size:12px;\" onclick=\"copyGuestInviteLink();\">📋 आमंत्रण लिंक कॉपी करें</button>" +
+            "<button type=\"button\" class=\"sm-btn\" style=\"padding:7px 11px; font-size:12px;\" onclick=\"shareGuestInviteWhatsApp();\">💬 WhatsApp पर आमंत्रित करें</button>" +
+          "</div>" +
+        "</div>" +
+        "<div class=\"form-box\" style=\"border:1.5px solid var(--gold);\">" +
+          "<div style=\"display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;\">" +
+            "<h3 class=\"section-title\" style=\"margin:0;\">🎛️ vMix / OBS स्टूडियो कनेक्ट (External Encoder)</h3>" +
+            "<button type=\"button\" class=\"sm-btn\" onclick=\"refreshStudioMediaDevices(false);\">🔄 vMix / कैमरा डिवाइस खोजें</button>" +
+          "</div>" +
+          "<div style=\"font-size:12px; color:var(--muted); margin-bottom:10px;\">आप vMix या OBS से सीधे दो तरीकों से उच्च गुणवत्ता (HD) लाइव कर सकते हैं: <strong>(1) vMix Virtual Camera</strong> चुनकर, या <strong>(2) YouTube/Facebook/HLS लाइव लिंक</strong> ऊपर पेस्ट करके।</div>" +
+          "<div class=\"two-fields\">" +
+            "<div class=\"field\"><label>वीडियो इनपुट (vMix Video / OBS / कैमरा)</label>" +
+              "<select onchange=\"window.chaupalStudioState.selectedVideoDeviceId=this.value; startCameraPreview();\">" +
+                "<option value=\"\">डिफ़ॉल्ट डिवाइस कैमरा</option>" +
+                (st.availableVideoDevices || []).map(function(d, i) {
+                  return "<option value=\"" + d.deviceId + "\" " + (st.selectedVideoDeviceId === d.deviceId ? "selected" : "") + ">" + String(d.label || ("कैमरा " + (i + 1))).replace(/</g,"&lt;") + "</option>";
+                }).join("") +
+              "</select>" +
+            "</div>" +
+            "<div class=\"field\"><label>ऑडियो इनपुट (vMix Audio / माइक)</label>" +
+              "<select onchange=\"window.chaupalStudioState.selectedAudioDeviceId=this.value; startCameraPreview();\">" +
+                "<option value=\"\">डिफ़ॉल्ट माइक्रोफ़ोन</option>" +
+                (st.availableAudioDevices || []).map(function(d, i) {
+                  return "<option value=\"" + d.deviceId + "\" " + (st.selectedAudioDeviceId === d.deviceId ? "selected" : "") + ">" + String(d.label || ("माइक " + (i + 1))).replace(/</g,"&lt;") + "</option>";
+                }).join("") +
+              "</select>" +
+            "</div>" +
+          "</div>" +
+          "<div style=\"padding:9px 11px; border-radius:10px; background:var(--bg); border:1px solid var(--border); font-size:11.5px; line-height:1.6;\">" +
+            "<strong>⚡ vMix से सीधे लाइव करने के 3 आसान चरण:</strong><br/>" +
+            "1. vMix में <em>Settings → Outputs/NDI/SRT</em> में जाकर <strong>External Output (vMix Video)</strong> चालू करें।<br/>" +
+            "2. ऊपर <strong>‘🔄 vMix / कैमरा डिवाइस खोजें’</strong> दबाकर वीडियो में <em>vMix Video</em> और ऑडियो में <em>vMix Audio</em> चुनें।<br/>" +
+            "3. अब <strong>‘🔴 लाइव शुरू करें’</strong> दबाएँ — vMix का पूरा HD आउटपुट (लोअर-थर्ड व ग्राफ़िक्स सहित) सीधे काव्य चौपाल ऐप पर लाइव होगा!" +
+          "</div>" +
+        "</div>";
+      studioBox.appendChild(panels);
+    }
+  }
+
   // ---------------- 12. 8K CINEMATIC COUNTDOWN + TELEPROMPTER + STUDIO RECORDER + GALLERY ASPECT ----------------
   var _tpInterval = null;
   var _standaloneRecTimer = null;
