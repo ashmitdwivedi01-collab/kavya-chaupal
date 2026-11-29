@@ -15693,9 +15693,7 @@ window.addEventListener("beforeunload", function() {
     if (!sdp || typeof sdp !== "string") return sdp;
     var kbps = maxKbps || 6500;
     try {
-      return sdp.replace(/(m=video[^
-]*
-)/g, function(match) {
+      return sdp.replace(/(m=video[^\r\n]*\r?\n)/g, function(match) {
         return match + "b=AS:" + kbps + "\r\n";
       });
     } catch (e) {
@@ -16804,8 +16802,7 @@ function renderStudioPane() {
         if (chg.type === "added" || chg.type === "modified") {
           var vd = chg.doc.data() || {};
           if (vd.active !== false && vd.sessionId === sessId) {
-            var outStream = (window._kcCompositorStream && window._kcCompositorStream.active) ? window._kcCompositorStream : st.cameraStream;
-            createBroadcasterPeerForViewer(chg.doc.id, chg.doc.ref, outStream);
+            createBroadcasterPeerForViewer(chg.doc.id, chg.doc.ref, st.cameraStream);
           }
         }
       });
@@ -16885,48 +16882,40 @@ function renderStudioPane() {
     }
   };
 
-  function syncViewerStageAspect(ori) {
-    var stageCont = document.getElementById("viewer-live-stage-container");
-    if (!stageCont) return;
-    if (ori === "vertical") {
-      stageCont.style.aspectRatio = "9 / 16";
-      stageCont.style.maxWidth = "380px";
-      stageCont.style.minHeight = "440px";
-    } else {
-      stageCont.style.aspectRatio = "16 / 9";
-      stageCont.style.maxWidth = "100%";
-      stageCont.style.minHeight = "220px";
-    }
-  }
-  window.syncViewerStageAspect = syncViewerStageAspect;
-
   function connectViewerToLiveStream() {
     cleanupViewerWebRTC();
     var st = ensureStudioState();
     var vidEl = document.getElementById("viewer-live-rtc-video");
-    var relayImgEl = document.getElementById("viewer-live-relay-img");
     var phEl = document.getElementById("viewer-live-rtc-placeholder");
     var qEl = document.getElementById("viewer-live-stream-quality");
-    var unmuteBtn = document.getElementById("viewer-unmute-btn");
 
-    syncViewerStageAspect(st.orientation || "horizontal");
-    if (qEl) qEl.textContent = "⚡ स्ट्रीम जुड़ रहा है…";
+    if (qEl) qEl.textContent = "⚡ जुड़ रहा है (2–5 सेकंड)…";
 
-    // Same-device host preview
+    var applyViewerStageAspect = function(oriVal) {
+      var sc = document.getElementById("viewer-live-stage-container");
+      if (!sc) return;
+      if (oriVal === "vertical") {
+        sc.style.aspectRatio = "9 / 16";
+        sc.style.maxWidth = "380px";
+      } else {
+        sc.style.aspectRatio = "16 / 9";
+        sc.style.maxWidth = "100%";
+      }
+    };
+    applyViewerStageAspect(st.orientation || "horizontal");
+
     if (st.isLiveOnApp && st.cameraStream) {
       if (vidEl) {
-        vidEl.srcObject = st.cameraStream;
-        vidEl.muted = false;
+        var localPlayStream = (window._kcCompStreamRef && window._kcCompStreamRef.getVideoTracks && window._kcCompStreamRef.getVideoTracks().length)
+          ? window._kcCompStreamRef
+          : st.cameraStream;
+        vidEl.srcObject = localPlayStream;
+        vidEl.muted = true;
         vidEl.playsInline = true;
         vidEl.style.objectFit = "cover";
         vidEl.style.display = "block";
-        vidEl.play().catch(function() {
-          vidEl.muted = true;
-          if (unmuteBtn) unmuteBtn.style.display = "inline-flex";
-          vidEl.play().catch(function() {});
-        });
+        if (vidEl.play) vidEl.play().catch(function() {});
       }
-      if (relayImgEl) relayImgEl.style.display = "none";
       if (phEl) phEl.style.display = "none";
       if (qEl) qEl.textContent = "🟢 LIVE Audio + Video (सीधा स्टेज)";
       return;
@@ -16934,43 +16923,22 @@ function renderStudioPane() {
 
     if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined") {
       var roomRef = db.collection(ROOT_COL).doc("live_webrtc_room");
-      var rtcConnected = false;
 
-      // 1. Real-time Firestore Live Relay listener (instant fallback + orientation sync!)
-      _viewerRelayUnsub = db.collection(ROOT_COL).doc("live_relay").onSnapshot(function(docSnap) {
-        if (!docSnap.exists) return;
-        var rd = docSnap.data() || {};
-        if (rd.orientation) syncViewerStageAspect(rd.orientation);
-        if (rd.active && rd.frameData && !rtcConnected) {
-          if (relayImgEl) {
-            relayImgEl.src = rd.frameData;
-            relayImgEl.style.objectFit = "cover";
-            relayImgEl.style.display = "block";
-          }
-          if (phEl) phEl.style.display = "none";
-          if (qEl && qEl.textContent.indexOf("🟢 HD") === -1) {
-            qEl.textContent = "🔴 LIVE फ़ीड सक्रिय";
-          }
-        }
-      });
-
-      // 2. Listen to live_webrtc_room dynamically (not just once!) so viewer connects even if room updates 1s later
-      var viewerId = "viewer_" + Date.now() + "_" + Math.floor(Math.random() * 9999);
-      var vRef = roomRef.collection("viewers").doc(viewerId);
-      var joinedSess = "";
-
-      var roomSub = roomRef.onSnapshot(function(roomSnap) {
+      roomRef.get().then(function(roomSnap) {
         var rData = roomSnap.exists ? (roomSnap.data() || {}) : {};
-        if (rData.orientation) syncViewerStageAspect(rData.orientation);
         var activeSess = rData.sessionId || "";
         if (!rData.active || !activeSess) {
-          if (!rtcConnected && (!relayImgEl || relayImgEl.style.display === "none")) {
-            if (qEl) qEl.textContent = "📡 होस्ट लाइव प्रतीक्षा में";
+          if (qEl) qEl.textContent = "📡 होस्ट लाइव प्रतीक्षा में";
+          if (phEl) {
+            phEl.innerHTML =
+              "<div style=\"font-weight:800; color:#F7DC8B; margin-bottom:6px;\">📡 अभी होस्ट का लाइव स्ट्रीम सक्रिय नहीं है</div>" +
+              "<button type=\"button\" class=\"action-btn gold\" style=\"margin-top:8px; padding:6px 12px; font-size:12px;\" onclick=\"connectViewerToLiveStream()\">🔄 फिर से जांचें</button>";
           }
           return;
         }
-        if (joinedSess === activeSess) return;
-        joinedSess = activeSess;
+
+        var viewerId = "viewer_" + Date.now() + "_" + Math.floor(Math.random() * 9999);
+        var vRef = roomRef.collection("viewers").doc(viewerId);
 
         vRef.set({
           active: true,
@@ -16980,7 +16948,6 @@ function renderStudioPane() {
         }).catch(function() {});
 
         if (typeof RTCPeerConnection !== "undefined") {
-          if (_viewerPc) { try { _viewerPc.close(); } catch (e) {} }
           var pc = new RTCPeerConnection(getLiveRtcConfig());
           _viewerPc = pc;
           var remoteStream = new MediaStream();
@@ -16990,8 +16957,12 @@ function renderStudioPane() {
           if (vidEl) {
             vidEl.srcObject = remoteStream;
             vidEl.playsInline = true;
-            vidEl.style.objectFit = "cover";
           }
+
+          applyViewerStageAspect(rData.orientation || "horizontal");
+          if (vidEl) vidEl.style.objectFit = "cover";
+          var unmuteBtn = document.getElementById("viewer-unmute-btn");
+          var relayImgEl = document.getElementById("viewer-live-relay-img");
 
           pc.ontrack = function(ev) {
             var streamToPlay = (ev && ev.streams && ev.streams[0]) ? ev.streams[0] : null;
@@ -17000,11 +16971,9 @@ function renderStudioPane() {
               streamToPlay = remoteStream;
             }
             if (streamToPlay && vidEl) {
-              rtcConnected = true;
               if (vidEl.srcObject !== streamToPlay) vidEl.srcObject = streamToPlay;
               vidEl.muted = false;
               vidEl.playsInline = true;
-              vidEl.style.objectFit = "cover";
               vidEl.style.display = "block";
               if (relayImgEl) relayImgEl.style.display = "none";
               vidEl.play().then(function() {
@@ -17031,15 +17000,12 @@ function renderStudioPane() {
           pc.onconnectionstatechange = function() {
             if (!qEl) return;
             if (pc.connectionState === "connected") {
-              rtcConnected = true;
-              qEl.textContent = "🟢 HD LIVE Audio + Video जुड़ा";
+              qEl.textContent = "🟢 LIVE Audio + Video जुड़ा";
             } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-              rtcConnected = false;
               qEl.textContent = "⚠️ नेटवर्क धीमा — री-कनेक्ट करें";
             }
           };
 
-          if (_viewerUnsub) { try { _viewerUnsub(); } catch (e) {} }
           _viewerUnsub = vRef.onSnapshot(function(snap) {
             if (!snap.exists) return;
             var d = snap.data() || {};
@@ -17078,33 +17044,43 @@ function renderStudioPane() {
             });
           });
         }
-      });
+      }).catch(function() {});
 
-      var prevCleanup = cleanupViewerWebRTC;
-      cleanupViewerWebRTC = function() {
-        try { roomSub(); } catch (e) {}
-        prevCleanup();
-      };
+      _viewerRelayUnsub = db.collection(ROOT_COL).doc("live_relay").onSnapshot(function(docSnap) {
+        if (!docSnap.exists) return;
+        var rd = docSnap.data() || {};
+        if (rd.active && rd.frameData && (!vidEl || vidEl.style.display === "none")) {
+          applyViewerStageAspect(rd.orientation || "horizontal");
+          var relayImg = document.getElementById("viewer-live-relay-img");
+          if (relayImg) {
+            relayImg.src = rd.frameData;
+            relayImg.style.objectFit = "cover";
+            relayImg.style.display = "block";
+          }
+          if (phEl) phEl.style.display = "none";
+          if (qEl && qEl.textContent.indexOf("🟢") === -1) {
+            qEl.textContent = "🔴 LIVE फ़ीड सक्रिय";
+          }
+        }
+      });
     }
 
     setTimeout(function() {
       var qNow = document.getElementById("viewer-live-stream-quality");
       var phNow = document.getElementById("viewer-live-rtc-placeholder");
-      var imgNow = document.getElementById("viewer-live-relay-img");
-      var vidNow = document.getElementById("viewer-live-rtc-video");
-      var hasAnyMedia = (vidNow && vidNow.style.display !== "none") || (imgNow && imgNow.style.display !== "none");
-      if (!hasAnyMedia) {
-        if (qNow) qNow.textContent = "🔴 LIVE री-कनेक्ट उपलब्ध";
-        if (phNow && phNow.style.display !== "none") {
-          phNow.innerHTML =
-            "<div style="font-weight:800; color:#F7DC8B; margin-bottom:6px;">🔴 लाइव स्ट्रीम जुड़ने में समय लग रहा है</div>" +
-            "<div style="font-size:12px; color:#FFFDF7; margin-bottom:8px;">मोबाइल नेटवर्क पर तुरंत जुड़ने के लिए नीचे ‘तुरंत री-कनेक्ट करें’ दबाएँ।</div>" +
-            "<button type="button" class="action-btn gold" style="padding:6px 13px; font-size:12px;" onclick="connectViewerToLiveStream()">🔄 तुरंत री-कनेक्ट करें</button>";
-        }
+      if (qNow && qNow.textContent.indexOf("🟢") === -1) {
+        qNow.textContent = "🔴 LIVE रिले / री-कनेक्ट उपलब्ध";
       }
-    }, 6500);
+      if (phNow && phNow.style.display !== "none") {
+        phNow.innerHTML =
+          "<div style=\"font-weight:800; color:#F7DC8B; margin-bottom:6px;\">🔴 लाइव स्ट्रीम जुड़ने में देरी हो रही है</div>" +
+          "<div style=\"font-size:12px; color:#FFFDF7; margin-bottom:8px;\">मोबाइल नेटवर्क (4G/5G) पर तुरंत जुड़ने के लिए नीचे ‘री-कनेक्ट’ दबाएँ या YouTube/Facebook लिंक खोलें।</div>" +
+          "<button type=\"button\" class=\"action-btn gold\" style=\"padding:6px 13px; font-size:12px;\" onclick=\"connectViewerToLiveStream()\">🔄 तुरंत री-कनेक्ट करें</button>";
+      }
+    }, 7000);
   }
   window.connectViewerToLiveStream = connectViewerToLiveStream;
+  window.joinViewerWebRtcBroadcast = connectViewerToLiveStream;
 
   function startCameraPreview(customFacing, silentToast) {
     var st = ensureStudioState();
@@ -17191,65 +17167,42 @@ function renderStudioPane() {
     if (typeof db === "undefined" || !db || typeof ROOT_COL === "undefined") return;
     var tmpCanvas = document.createElement("canvas");
     var tctx = tmpCanvas.getContext("2d");
-    var sendFrame = function() {
+    _relayCanvasTimer = setInterval(function() {
       if (!st.isLiveOnApp) {
         clearInterval(_relayCanvasTimer);
         return;
       }
       try {
-        var compEl = window._kcCompositorCanvas;
-        var pv = document.getElementById("studio-live-preview-video");
-        var src = (compEl && compEl.width > 0 && compEl.height > 0) ? compEl : pv;
-        if (!src) return;
-        var sw = src.videoWidth || src.width || 0;
-        var sh = src.videoHeight || src.height || 0;
-        if (src === pv && pv.readyState < 2) return;
-        if (sw <= 0 || sh <= 0) return;
-
-        var isVert = (st.orientation === "vertical");
-        var cw = isVert ? 360 : 640;
-        var ch = isVert ? 640 : 360;
-        if (tmpCanvas.width !== cw || tmpCanvas.height !== ch) {
-          tmpCanvas.width = cw;
-          tmpCanvas.height = ch;
-        }
-        tctx.fillStyle = "#090507";
-        tctx.fillRect(0, 0, cw, ch);
-
-        if (src === compEl) {
-          tctx.drawImage(compEl, 0, 0, cw, ch);
-        } else {
-          // Full-frame center crop (zero black bars!)
-          var scale = Math.max(cw / sw, ch / sh);
-          var dw = sw * scale, dh = sh * scale;
-          var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
-          var isMirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
-          tctx.save();
-          if (isMirror) {
-            tctx.translate(cw, 0);
-            tctx.scale(-1, 1);
-            tctx.drawImage(pv, cw - dx - dw, dy, dw, dh);
-          } else {
-            tctx.drawImage(pv, dx, dy, dw, dh);
+        var compEl = window._kcCompCanvasRef;
+        var pv = (compEl && compEl.width > 0 && compEl.height > 0) ? compEl : document.getElementById("studio-live-preview-video");
+        var vw = pv ? (pv.videoWidth || pv.width || 0) : 0;
+        var vh = pv ? (pv.videoHeight || pv.height || 0) : 0;
+        if (pv && vw > 0 && vh > 0) {
+          var maxDim = 540;
+          var scale = Math.min(maxDim / Math.max(vw, vh), 1);
+          var cw = Math.max(160, Math.round(vw * scale));
+          var ch = Math.max(160, Math.round(vh * scale));
+          if (tmpCanvas.width !== cw || tmpCanvas.height !== ch) {
+            tmpCanvas.width = cw;
+            tmpCanvas.height = ch;
           }
-          tctx.restore();
+          tctx.clearRect(0, 0, cw, ch);
+          tctx.drawImage(pv, 0, 0, cw, ch);
+          var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.68);
+          db.collection(ROOT_COL).doc("live_relay").set({
+            active: true,
+            orientation: st.orientation || (vh > vw ? "vertical" : "horizontal"),
+            frameData: dataUrl,
+            title: st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण",
+            poet: st.lowerThirdPoet || "काव्य चौपाल",
+            city: st.lowerThirdCity || "",
+            poem: st.lowerThirdPoem || "",
+            guest: st.guestPoetName || "",
+            updatedAt: Date.now()
+          }, { merge: true }).catch(function() {});
         }
-        var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.65);
-        db.collection(ROOT_COL).doc("live_relay").set({
-          active: true,
-          orientation: st.orientation || "horizontal",
-          frameData: dataUrl,
-          title: st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण",
-          poet: st.lowerThirdPoet || "काव्य चौपाल",
-          city: st.lowerThirdCity || "",
-          poem: st.lowerThirdPoem || "",
-          guest: st.guestPoetName || "",
-          updatedAt: Date.now()
-        }, { merge: true }).catch(function() {});
       } catch (e) {}
-    };
-    setTimeout(sendFrame, 350);
-    _relayCanvasTimer = setInterval(sendFrame, 1200);
+    }, 2500);
   }
 
   function syncLiveRecordInApp(st, isGoingLive) {
@@ -17520,8 +17473,8 @@ function renderStudioPane() {
         "<div style=\"display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:9px 11px; border-radius:12px; background:var(--bg); border:1px solid var(--border);\">" +
           "<div style=\"display:flex; gap:6px; flex-wrap:wrap; align-items:center;\">" +
             "<span style=\"font-size:12px; font-weight:700; color:var(--primary);\">📐 फ़्रेम:</span>" +
-            "<button type=\"button\" class=\"social-subbtn " + (ori === "horizontal" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"window.chaupalStudioState.orientation='horizontal'; openChaupalStudioNow();\">🖥️ होरिजेंटल (16:9)</button>" +
-            "<button type=\"button\" class=\"social-subbtn " + (ori === "vertical" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"window.chaupalStudioState.orientation='vertical'; openChaupalStudioNow();\">📱 वर्टिकल (9:16)</button>" +
+            "<button type=\"button\" class=\"social-subbtn " + (ori === "horizontal" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"setStudioOrientation('horizontal');\">🖥️ होरिजेंटल (16:9)</button>" +
+            "<button type=\"button\" class=\"social-subbtn " + (ori === "vertical" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"setStudioOrientation('vertical');\">📱 वर्टिकल (9:16)</button>" +
           "</div>" +
           "<div style=\"display:flex; gap:6px; flex-wrap:wrap;\">" +
             "<button type=\"button\" class=\"sm-btn\" onclick=\"startCameraPreview();\">📷 कैमरा पूर्वावलोकन</button>" +
@@ -18033,8 +17986,11 @@ function renderStudioPane() {
 
     if (pv && pv.readyState >= 2 && pv.videoWidth > 0 && pv.videoHeight > 0) {
       var vw = pv.videoWidth, vh = pv.videoHeight;
-      // Always fill the chosen 16:9 or 9:16 broadcast frame cleanly (zero black half-screen bars!)
-      var scale = Math.max(cw / vw, ch / vh);
+      // Full-frame broadcast crop/fit: fills 100% of chosen 9:16 (vertical) or 16:9 (horizontal) canvas
+      // with zero black bars or half-screen cropping, unless user explicitly turns off Full-Cover!
+      var scale = (stNow.fullCover !== false)
+        ? Math.max(cw / vw, ch / vh)
+        : Math.min(cw / vw, ch / vh);
       var dw = vw * scale, dh = vh * scale;
       var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
 
@@ -18132,6 +18088,7 @@ function renderStudioPane() {
       _compCtx = _compCanvas.getContext("2d", { alpha: false });
       _vigCacheCanvas = null;
     }
+    window._kcCompCanvasRef = _compCanvas;
     var isVert = (st.orientation === "vertical");
     var targetW = isVert ? 540 : 960;
     var targetH = isVert ? 960 : 540;
@@ -18195,9 +18152,8 @@ function renderStudioPane() {
         }
       }
       _compStream = new MediaStream(tracks);
+      window._kcCompStreamRef = _compStream;
     }
-    window._kcCompositorCanvas = _compCanvas;
-    window._kcCompositorStream = _compStream;
     return _compStream;
   }
 
@@ -18208,8 +18164,6 @@ function renderStudioPane() {
       try { _compStream.getTracks().forEach(function(t) { t.stop(); }); } catch (e) {}
       _compStream = null;
     }
-    window._kcCompositorCanvas = null;
-    window._kcCompositorStream = null;
   }
 
   function captureStudioVideoThumb() {
@@ -18620,7 +18574,7 @@ function renderStudioPane() {
         var micLabel = st.isMicMuted ? "माइक म्यूट" : "स्टूडियो ऑडियो चालू";
         st.mediaStatusText = (isVert ? "📱 वर्टिकल" : "🖥️ होरिजेंटल") + " (" + resLabel + ") • " + camLabel + " • " + micLabel + (st.isLiveOnApp ? " • 🔴 LIVE जारी" : "");
 
-        // Match broadcast canvas full-frame crop so preview and saved/live video are 100% identical
+        // Always match chosen Full-Cover (100% fill) or Fit mode cleanly
         var smartFit = (st.fullCover !== false) ? "cover" : "contain";
         var isMirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
 
@@ -18640,8 +18594,10 @@ function renderStudioPane() {
         if (statusEl2) statusEl2.textContent = st.mediaStatusText;
 
         if (st.isLiveOnApp) {
+          connectMicToMasterMixer(stream);
+          var broadcastStream = ensureCinemaCompositor(st, true) || stream;
           if (typeof window.replaceLiveBroadcastTracks === "function") {
-            window.replaceLiveBroadcastTracks(stream);
+            window.replaceLiveBroadcastTracks(broadcastStream);
           }
           startLiveRecording(stream);
         }
