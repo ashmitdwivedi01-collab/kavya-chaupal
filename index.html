@@ -2006,7 +2006,7 @@
       animation: kcCountPop 0.96s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
     body.kc-studio-fs #toast {
-      top: 56px !important;
+      top: 96px !important;
       bottom: auto !important;
       font-size: 12px !important;
       padding: 7px 14px !important;
@@ -16633,11 +16633,6 @@ function renderStudioPane() {
       }
     }
     var fitMode = (st.fullCover !== false) ? "cover" : "contain";
-    if (stagePortrait && vw > vh && (vw / Math.max(vh, 1)) > 1.15) {
-      fitMode = "contain";
-    } else if (!stagePortrait && vh > vw && (vh / Math.max(vw, 1)) > 1.15) {
-      fitMode = "contain";
-    }
     pv.style.objectFit = fitMode;
   }
   window.applySmartStudioVideoFit = applySmartStudioVideoFit;
@@ -17012,16 +17007,27 @@ function renderStudioPane() {
             }
           };
 
+          var _autoRetryCount = 0;
           pc.onconnectionstatechange = function() {
             if (pc.connectionState === "connected") {
+              _autoRetryCount = 0;
               if (qEl) qEl.textContent = "🟢 LIVE Audio + Video जुड़ा";
             } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-              // Fall back cleanly to live_relay image if WebRTC video stalled
               if (vidEl && (!vidEl.videoWidth || vidEl.readyState < 2)) {
                 vidEl.style.display = "none";
                 if (relayImgEl && relayImgEl.src) relayImgEl.style.display = "block";
               }
-              if (qEl) qEl.textContent = "🔴 LIVE रिले मोड (री-कनेक्ट उपलब्ध)";
+              if (qEl) qEl.textContent = "🔄 नेटवर्क पुनर्संपर्क हो रहा है…";
+              if (_autoRetryCount < 3) {
+                _autoRetryCount++;
+                setTimeout(function() {
+                  if (_viewerPc === pc && (pc.connectionState === "failed" || pc.connectionState === "disconnected")) {
+                    connectViewerToLiveStream();
+                  }
+                }, 3200);
+              } else if (qEl) {
+                qEl.textContent = "🔴 LIVE रिले मोड (री-कनेक्ट उपलब्ध)";
+              }
             }
           };
 
@@ -17309,7 +17315,9 @@ function renderStudioPane() {
     st.liveDurationSec = 0;
     syncLiveRecordInApp(st, true);
     startLiveTimer(st);
-    window.startCameraPreview(st.facingMode, true).then(function() {
+    var hasActiveCam = !!(st.cameraStream && st.cameraStream.getVideoTracks && st.cameraStream.getVideoTracks().some(function(t) { return t.readyState === "live"; }));
+    var camReadyPromise = hasActiveCam ? Promise.resolve(true) : window.startCameraPreview(st.facingMode, true);
+    camReadyPromise.then(function() {
       startBroadcasterWebRTC(st);
       startRelayFrames(st);
       if (typeof showToast === "function") {
@@ -18591,9 +18599,22 @@ function renderStudioPane() {
       return Promise.resolve(false);
     }
 
-    var videoConstraints = isVert
-      ? { aspectRatio: { ideal: 9 / 16 }, width: { ideal: 540, max: 720 }, height: { ideal: 960, max: 1280 }, frameRate: { ideal: 24, max: 30 } }
-      : { aspectRatio: { ideal: 16 / 9 }, width: { ideal: 960, max: 1280 }, height: { ideal: 540, max: 720 }, frameRate: { ideal: 24, max: 30 } };
+    // Android/iOS mobile cameras in portrait mode have native landscape sensors rotated 90 deg by the OS!
+    // Requesting width:960, height:540 (native sensor) on portrait mobile yields TRUE portrait (540x960)!
+    var isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+    var isPortraitViewport = (window.innerHeight > window.innerWidth);
+    var isMobilePortrait = (isMobileUa && isPortraitViewport);
+
+    var videoConstraints;
+    if (isMobilePortrait) {
+      videoConstraints = isVert
+        ? { width: { ideal: 960, max: 1280 }, height: { ideal: 540, max: 720 }, frameRate: { ideal: 24, max: 30 } }
+        : { aspectRatio: { ideal: 16 / 9 }, width: { ideal: 540, max: 720 }, height: { ideal: 960, max: 1280 }, frameRate: { ideal: 24, max: 30 } };
+    } else {
+      videoConstraints = isVert
+        ? { aspectRatio: { ideal: 9 / 16 }, width: { ideal: 540, max: 720 }, height: { ideal: 960, max: 1280 }, frameRate: { ideal: 24, max: 30 } }
+        : { aspectRatio: { ideal: 16 / 9 }, width: { ideal: 960, max: 1280 }, height: { ideal: 540, max: 720 }, frameRate: { ideal: 24, max: 30 } };
+    }
 
     if (st.selectedVideoDeviceId) {
       videoConstraints.deviceId = { exact: st.selectedVideoDeviceId };
@@ -18625,33 +18646,57 @@ function renderStudioPane() {
         var vTrack = stream.getVideoTracks()[0];
         var settings = (vTrack && vTrack.getSettings) ? vTrack.getSettings() : {};
         var sw = settings.width || 0, sh = settings.height || 0;
-        if (sw > 0 && sh > 0) {
-          st.actualAspectW = sw;
-          st.actualAspectH = sh;
-        }
-        var resLabel = (sw && sh) ? (sw + "x" + sh) : (isVert ? "9:16" : "16:9");
         var camLabel = st.selectedVideoDeviceId ? "कस्टम/vMix कैमरा" : ((st.facingMode === "environment") ? "बैक कैमरा" : "फ़्रंट कैमरा");
         var micLabel = st.isMicMuted ? "माइक म्यूट" : "स्टूडियो ऑडियो चालू";
-        st.mediaStatusText = (isVert ? "📱 वर्टिकल" : "🖥️ होरिजेंटल") + " (" + resLabel + ") • " + camLabel + " • " + micLabel + (st.isLiveOnApp ? " • 🔴 LIVE जारी" : "");
+
+        var updateRealStatusLabel = function(rw, rh) {
+          if (rw > 0 && rh > 0) {
+            st.actualAspectW = rw;
+            st.actualAspectH = rh;
+          }
+          var rLabel = (rw && rh) ? (rw + "x" + rh) : (isVert ? "9:16" : "16:9");
+          st.mediaStatusText = (isVert ? "📱 वर्टिकल" : "🖥️ होरिजेंटल") + " (" + rLabel + ") • " + camLabel + " • " + micLabel + (st.isLiveOnApp ? " • 🔴 LIVE जारी" : "");
+          var sEl = document.getElementById("studio-live-media-status");
+          if (sEl) sEl.textContent = st.mediaStatusText;
+        };
+        updateRealStatusLabel(sw, sh);
 
         var isMirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
+        var swappedOnce = false;
         var vid = document.getElementById("studio-live-preview-video");
         if (vid) {
           vid.srcObject = stream;
           vid.muted = true;
           vid.style.display = "block";
-          vid.style.objectFit = "cover";
+          vid.style.objectFit = (st.fullCover !== false) ? "cover" : "contain";
           vid.style.transform = isMirror ? "scaleX(-1)" : "none";
           vid.style.filter = getFilterCss(st.activeFilter);
           vid.onloadedmetadata = function() {
-            if (vid.videoWidth > 0 && vid.videoHeight > 0) {
-              st.actualAspectW = vid.videoWidth;
-              st.actualAspectH = vid.videoHeight;
+            var rw = vid.videoWidth || 0, rh = vid.videoHeight || 0;
+            if (rw > 0 && rh > 0) {
+              updateRealStatusLabel(rw, rh);
+              var deliveredVert = (rh > rw);
+              // Self-correct once if hardware/driver delivered opposite orientation!
+              if (!swappedOnce && deliveredVert !== isVert && vTrack && vTrack.applyConstraints) {
+                swappedOnce = true;
+                var retryC = isVert
+                  ? { width: { ideal: 540, max: 720 }, height: { ideal: 960, max: 1280 }, aspectRatio: { ideal: 9 / 16 } }
+                  : { width: { ideal: 960, max: 1280 }, height: { ideal: 540, max: 720 }, aspectRatio: { ideal: 16 / 9 } };
+                if (isMobilePortrait && !isVert) {
+                  retryC = { width: { ideal: 960 }, height: { ideal: 540 }, aspectRatio: { exact: 16 / 9 } };
+                }
+                vTrack.applyConstraints(retryC).then(function() {
+                  setTimeout(function() {
+                    if (vid.videoWidth > 0 && vid.videoHeight > 0) updateRealStatusLabel(vid.videoWidth, vid.videoHeight);
+                  }, 250);
+                }).catch(function() {});
+              }
               var stageEl = document.getElementById("studio-live-stage-box");
               if (stageEl && !st.liveFullscreen) {
-                stageEl.style.aspectRatio = (st.orientation === "vertical") ? "9 / 16" : "16 / 9";
-                stageEl.style.maxWidth = (st.orientation === "vertical") ? "400px" : "100%";
+                stageEl.style.aspectRatio = isVert ? "9 / 16" : "16 / 9";
+                stageEl.style.maxWidth = isVert ? "400px" : "100%";
               }
+              vid.style.objectFit = (st.fullCover !== false) ? "cover" : "contain";
             }
           };
           vid.play().catch(function() {});
@@ -18693,7 +18738,10 @@ function renderStudioPane() {
       if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
     }
     if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined" && st.isLiveOnApp) {
-      db.collection(ROOT_COL).doc("live_relay").set({ orientation: st.orientation, updatedAt: Date.now() }, { merge: true }).catch(function() {});
+      var isVNow = (st.orientation === "vertical");
+      var syncMeta = { orientation: st.orientation, aspectW: isVNow ? 480 : 854, aspectH: isVNow ? 854 : 480, updatedAt: Date.now() };
+      db.collection(ROOT_COL).doc("live_relay").set(syncMeta, { merge: true }).catch(function() {});
+      db.collection(ROOT_COL).doc("live_webrtc_room").set(syncMeta, { merge: true }).catch(function() {});
     }
   };
 
