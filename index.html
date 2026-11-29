@@ -5316,6 +5316,35 @@ function togglePoetPoemExpand(poemId, poetName) {
   renderPoetDetail(poetName);
 }
 
+function renderMemberLiveArchive(container, person, isOwner) {
+  var slot = container.querySelector("#poet-live-archive"); if (!slot) return;
+  if (!db) { slot.innerHTML = '<div class="empty-box">लाइव संग्रह लोड करने के लिए इंटरनेट और Firebase कनेक्शन आवश्यक है।</div>'; return; }
+  var ownerEmail = String(person.ownerEmail || "").toLowerCase().trim();
+  var poetId = String(person.id || "");
+  var q = db.collection(ROOT_COL).doc("live_records");
+  var query = q.where("ownerEmail", "==", ownerEmail).where("published", "==", true).limit(50);
+  query.get().then(function(snap) {
+    if (!slot.isConnected) return;
+    var rows = [];
+    snap.forEach(function(doc) { var x = doc.data() || {}; x.id = doc.id; rows.push(x); });
+    rows.sort(function(a,b){return Number(b.createdAt||0)-Number(a.createdAt||0);});
+    if (!rows.length) { slot.innerHTML = '<div class="empty-box">इस सदस्य की अभी कोई सार्वजनिक लाइव रिकॉर्डिंग नहीं है।</div>'; return; }
+    slot.innerHTML = '<div class="cards-grid two-col">' + rows.map(function(x) {
+      var title = esc(x.title || "काव्य चौपाल लाइव रिकॉर्डिंग"), url = esc(x.videoUrl || ""), id = arg(x.id);
+      var ownerControls = isOwner ? '<div class="admin-item-btns"><button class="sm-btn del" onclick="deleteMemberLiveRecord(\'' + id + '\')">🗑️ प्रोफ़ाइल से हटाएँ</button></div>' : '';
+      return '<article class="poem-card" style="cursor:default;"><h3 class="poem-card-title">🎥 ' + title + '</h3>' +
+        (url ? '<video controls playsinline preload="metadata" style="width:100%;max-height:360px;border-radius:12px;background:#000" src="' + url + '"></video>' : '<div class="empty-box">वीडियो लिंक उपलब्ध नहीं है।</div>') +
+        '<div class="admin-item-sub" style="margin:8px 0">' + esc(new Date(Number(x.createdAt || Date.now())).toLocaleDateString("hi-IN")) + ' • ' + Number(x.durationSec || 0) + ' सेकंड</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="sm-btn" onclick="likeMemberLiveRecord(\'' + id + '\')">❤️ पसंद (' + Number(x.likes || 0) + ')</button><button class="sm-btn" onclick="commentMemberLiveRecord(\'' + id + '\')">💬 टिप्पणी</button><button class="sm-btn" onclick="viewMemberLiveComments(\'' + id + '\')">🗨️ टिप्पणियाँ देखें</button><button class="sm-btn" onclick="shareMemberLiveRecord(\'' + id + '\')">↗ साझा करें</button></div>' + ownerControls + '</article>';
+    }).join('') + '</div>';
+  }).catch(function() { if (slot.isConnected) slot.innerHTML = '<div class="empty-box">लाइव संग्रह अभी लोड नहीं हो सका। कृपया बाद में पुनः प्रयास करें।</div>'; });
+}
+window.likeMemberLiveRecord = function(id) { if (!db || !auth || !auth.currentUser) { showToast("लाइक करने के लिए लॉगिन करें"); return; } db.collection(ROOT_COL).doc("live_records").doc(decodeURIComponent(id)).set({likes: firebase.firestore.FieldValue.increment(1)}, {merge:true}).then(function(){showToast("❤️ पसंद दर्ज हुई");}).catch(function(){showToast("लाइक दर्ज नहीं हो सका");}); };
+window.commentMemberLiveRecord = function(id) { if (!db || !auth || !auth.currentUser) { showToast("टिप्पणी के लिए लॉगिन करें"); return; } var text = prompt("अपनी टिप्पणी लिखें:"); if (!text || !text.trim()) return; var uid = auth.currentUser.uid; db.collection(ROOT_COL).doc("live_records").doc(decodeURIComponent(id)).collection("comments").add({text:text.trim().slice(0,1000),uid:uid,name:(auth.currentUser.displayName || state.currentUser.displayName || "सदस्य"),createdAt:Date.now()}).then(function(){showToast("💬 टिप्पणी प्रकाशित हुई");}).catch(function(){showToast("टिप्पणी प्रकाशित नहीं हो सकी");}); };
+window.viewMemberLiveComments = function(id) { if(!db) return; db.collection(ROOT_COL).doc("live_records").doc(decodeURIComponent(id)).collection("comments").limit(30).get().then(function(s){var a=[];s.forEach(function(d){var x=d.data()||{};a.push((x.name||"सदस्य")+": "+(x.text||""));});alert(a.length?a.join("\n\n"):"अभी कोई टिप्पणी नहीं है।");}).catch(function(){showToast("टिप्पणियाँ लोड नहीं हुईं");}); };
+window.shareMemberLiveRecord = function(id) { var url = location.href.split("#")[0] + "#live=" + encodeURIComponent(id); if (navigator.share) navigator.share({title:"काव्य चौपाल लाइव",url:url}).catch(function(){}); else if (navigator.clipboard) navigator.clipboard.writeText(url).then(function(){showToast("लिंक कॉपी हुआ");}); };
+window.deleteMemberLiveRecord = function(id) { if (!auth || !auth.currentUser || !db) return; if (!confirm("क्या यह रिकॉर्डिंग आपकी प्रोफ़ाइल से हटानी है?")) return; var ref=db.collection(ROOT_COL).doc("live_records").doc(decodeURIComponent(id)); ref.get().then(function(d){if(!d.exists || String(d.data().ownerUid)!==String(auth.currentUser.uid)){showToast("केवल रिकॉर्डिंग का स्वामी इसे हटा सकता है");return;} ref.set({published:false,deletedAt:Date.now()},{merge:true}).then(function(){showToast("रिकॉर्डिंग प्रोफ़ाइल से हटाई गई");if(state.activePoetName)renderPoetDetail(state.activePoetName);});}); };
+
 function renderPoetDetail(poetName) {
   var container = document.getElementById("poet-detail-view"); if (!container) return;
   var pt = getAllPoetObjects().find(function(p) { return p.name === poetName; }) || { name: poetName, city: "", bio: "", photo: "" };
@@ -5346,6 +5375,8 @@ function renderPoetDetail(poetName) {
         var tAv = (tPt && tPt.photo) ? ("<img src=\"" + tPt.photo + "\">") : esc(initials(tName));
         return "<div class=\"person-card\" onclick=\"openPoetProfile(dec('" + arg(tName) + "'))\"><div class=\"avatar-md\">" + tAv + "</div><div class=\"person-info\"><div class=\"person-name\">" + esc(tName) + "</div><div class=\"person-meta\">" + esc((tPt && tPt.city) || "काव्य चौपाल रचनाकार") + "</div><div style=\"margin-top:6px;\">" + buildFollowActionBtnHTML(tName, tId, "padding:4px 10px; font-size:11.5px; border-radius:99px;") + "</div></div></div>";
       }).join("") + "</div>") : "<div class=\"empty-box\">अभी किसी को फ़ॉलो नहीं किया गया है।</div>");
+  } else if (poetDetailSubView === "live") {
+    bottomContentHtml = "<div id=\"poet-live-archive\"><div class=\"empty-box\">सार्वजनिक लाइव रिकॉर्डिंग लोड हो रही हैं…</div></div>";
   } else {
     bottomContentHtml =
       "<div class=\"section-head\"><h3 class=\"section-title\">✦ इनकी समस्त रचनाएँ — संक्षिप्त से विस्तार (" + allPoems.length + ")</h3><span class=\"section-hint\">विस्तार के लिए खोलें</span></div>" +
@@ -5399,10 +5430,12 @@ function renderPoetDetail(poetName) {
         "<button type=\"button\" class=\"pill-chip " + (poetDetailSubView === "poems" ? "active" : "") + "\" onclick=\"setPoetDetailSubView('poems', dec('" + arg(pt.name) + "'))\">📜 रचनाएँ (" + allPoems.length + ")</button>" +
         "<button type=\"button\" class=\"pill-chip " + (poetDetailSubView === "followers" ? "active" : "") + "\" onclick=\"setPoetDetailSubView('followers', dec('" + arg(pt.name) + "'))\">👥 फ़ॉलोअर्स (" + followersList.length + ")</button>" +
         "<button type=\"button\" class=\"pill-chip " + (poetDetailSubView === "following" ? "active" : "") + "\" onclick=\"setPoetDetailSubView('following', dec('" + arg(pt.name) + "'))\">✨ फ़ॉलोइंग (" + followingList.length + ")</button>" +
+        "<button type=\"button\" class=\"pill-chip " + (poetDetailSubView === "live" ? "active" : "") + "\" onclick=\"setPoetDetailSubView('live', dec('" + arg(pt.name) + "'))\">🎥 लाइव</button>" +
       "</div>" +
     "</div>" +
     renderStructuredBioCard(pt, esc(pt.name) + " — साहित्यिक परिचय", canSeePrivate) +
     bottomContentHtml;
+  if (poetDetailSubView === "live") { setTimeout(function(){ renderMemberLiveArchive(container, pt, isOwner); }, 0); }
 }
 
 /* ================= MEMBER PERSONAL CORNER (हर सदस्य का निजी कॉर्नर + एडमिन संदेश) ================= */
@@ -15984,32 +16017,25 @@ window.addEventListener("beforeunload", function() {
       stopLiveFrameRelay();
       }
       if (shouldSave) {
-        var blobUrl = "";
-        if (st.liveChunks && st.liveChunks.length) {
-          try {
-            var mime = (st.liveRecorder && st.liveRecorder.mimeType) || "video/webm";
-            var blob = new Blob(st.liveChunks, { type: mime });
-            blobUrl = URL.createObjectURL(blob);
-            var a = document.createElement("a");
-            a.href = blobUrl;
-            a.download = "Chaupal-Live-" + Date.now() + (mime.indexOf("mp4") !== -1 ? ".mp4" : ".webm");
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-          } catch (e) {}
-        }
-        var recItem = {
-          id: "live_" + Date.now() + "_" + Math.floor(Math.random() * 999),
-          title: st.liveTitle || "काव्य चौपाल — सजीव प्रसारण",
-          platform: st.platform || "काव्य चौपाल ऐप लाइव",
-          durationSec: elapsedSec,
-          createdAt: Date.now(),
-          blobUrl: blobUrl
-        };
-        st.savedLives.unshift(recItem);
-        saveStudioStorage();
-        if (typeof showToast === "function") {
-          showToast("💾 लाइव सत्र (" + elapsedSec + "s) सहेजा गया!");
+        var mime = (st.liveRecorder && st.liveRecorder.mimeType) || "video/webm";
+        var blob = new Blob(st.liveChunks || [], { type: mime });
+        var recId = "live_" + Date.now() + "_" + Math.floor(Math.random() * 999);
+        var member = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
+        var recItem = { id: recId, title: st.liveTitle || "काव्य चौपाल — सजीव प्रसारण", platform: st.platform || "काव्य चौपाल ऐप लाइव", durationSec: elapsedSec, createdAt: Date.now(), blobUrl: "", videoUrl: "", published: false };
+        st.savedLives.unshift(recItem); saveStudioStorage();
+        if (blob.size && storage && auth && auth.currentUser && db && member) {
+          var ext = mime.indexOf("mp4") !== -1 ? "mp4" : "webm";
+          var fileRef = storage.ref().child("live-recordings/" + auth.currentUser.uid + "/" + recId + "." + ext);
+          fileRef.put(blob, {contentType:mime}).then(function(task){ return task.ref.getDownloadURL(); }).then(function(videoUrl){
+            recItem.videoUrl = videoUrl; recItem.published = true; recItem.ownerUid = auth.currentUser.uid; recItem.ownerEmail = member.email; recItem.ownerName = member.name; recItem.ownerPoetId = member.poetId || ""; recItem.isAdminLive = !!state.adminUnlocked;
+            return db.collection(ROOT_COL).doc("live_records").doc(recId).set({id:recId,title:recItem.title,platform:recItem.platform,durationSec:elapsedSec,createdAt:recItem.createdAt,videoUrl:videoUrl,published:true,ownerUid:recItem.ownerUid,ownerEmail:recItem.ownerEmail,ownerName:recItem.ownerName,ownerPoetId:recItem.ownerPoetId,isAdminLive:recItem.isAdminLive,likes:0,commentsCount:0},{merge:true});
+          }).then(function(){
+            if (state && Array.isArray(state.videos)) { var v={id:recId,title:recItem.title,category:"काव्य चौपाल लाइव",description:"सदस्य की सार्वजनिक लाइव रिकॉर्डिंग",url:recItem.videoUrl,createdAt:recItem.createdAt,isAdminLive:recItem.isAdminLive}; state.videos.unshift(v); if(typeof cloudSaveDoc==="function") cloudSaveDoc("videos",recId,v); }
+            saveStudioStorage(); window.renderStudioPane(); if(typeof showToast==="function") showToast("☁️ लाइव रिकॉर्डिंग प्रोफ़ाइल और वीडियो संग्रह में प्रकाशित हुई");
+          }).catch(function(){ if(typeof showToast==="function") showToast("क्लाउड सेव विफल। Firebase Storage/Firestore नियम जाँचें; रिकॉर्डिंग इस डिवाइस पर उपलब्ध है।"); });
+        } else {
+          try { recItem.blobUrl = URL.createObjectURL(blob); } catch(e) {}
+          saveStudioStorage(); if(typeof showToast==="function") showToast("रिकॉर्डिंग केवल इस डिवाइस पर सुरक्षित हुई। सार्वजनिक प्रोफ़ाइल सेव के लिए लॉगिन और Firebase Storage आवश्यक है।");
         }
       } else if (typeof showToast === "function") {
         showToast("⏹️ लाइव प्रसारण बंद किया गया");
