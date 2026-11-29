@@ -9781,7 +9781,23 @@ function saveVideoForm() {
   var id = "vid_" + Date.now(); var item = { id: id, title: title, url: url, category: "वीडियो", createdAt: Date.now() };
   state.videos.unshift(item); cloudSaveDoc("videos", id, item).then(function() { renderAll(); renderAdminStudio(); showToast("वीडियो जुड़ गया 🎬"); });
 }
-function deleteVideo(id) { state.videos = state.videos.filter(function(x) { return x.id !== id; }); cloudDeleteDoc("videos", id).then(function() { renderAll(); renderAdminStudio(); }); }
+function deleteVideo(id) {
+  state.videos = (state.videos || []).filter(function(x) { return x && x.id !== id; });
+  if (window.chaupalStudioState && Array.isArray(window.chaupalStudioState.savedLives)) {
+    window.chaupalStudioState.savedLives = window.chaupalStudioState.savedLives.filter(function(r) { return r && r.id !== id; });
+  }
+  if (id === "live_broadcast_current" && window.chaupalStudioState) {
+    window.chaupalStudioState.isLiveOnApp = false;
+    window.chaupalStudioState.pendingEndChoice = false;
+  }
+  cloudDeleteDoc("videos", id).then(function() {
+    if (typeof renderActiveLiveBroadcastBanner === "function") renderActiveLiveBroadcastBanner();
+    renderAll();
+    if (typeof renderAdminStudio === "function") renderAdminStudio();
+    if (typeof renderManchHub === "function") renderManchHub();
+    if (typeof showToast === "function") showToast("🗑️ वीडियो हटाया गया");
+  });
+}
 
 function saveCompetitionForm() {
   state.competition = Object.assign({}, state.competition, {
@@ -16203,11 +16219,21 @@ window.startChaupalStudioLive = function(includeConfCall) {
   window.stopAndSaveChaupalStudioLive = window.stopChaupalStudioLive;
 
   window.deleteSavedLiveRecord = function(liveId) {
-    var st = window.chaupalStudioState;
-    st.savedLives = (st.savedLives || []).filter(function(x) { return x.id !== liveId; });
+    if (typeof window.deleteSavedLiveRecording === "function") {
+      return window.deleteSavedLiveRecording(liveId);
+    }
+    var st = ensureStudioState();
+    st.savedLives = (st.savedLives || []).filter(function(x) { return x && x.id !== liveId; });
+    if (typeof state !== "undefined" && Array.isArray(state.videos)) {
+      state.videos = state.videos.filter(function(v) { return v && v.id !== liveId; });
+    }
+    if (typeof cloudDeleteDoc === "function") cloudDeleteDoc("videos", liveId);
     saveStudioStorage();
-    window.renderStudioPane();
-    if (typeof showToast === "function") showToast("रिकॉर्डिंग हटाई गई");
+    if (typeof saveLocalCache === "function") saveLocalCache();
+    if (typeof renderActiveLiveBroadcastBanner === "function") renderActiveLiveBroadcastBanner();
+    if (typeof renderManchHub === "function") renderManchHub();
+    if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    if (typeof showToast === "function") showToast("रिकॉर्डिंग डिलीट की गई");
   };
 
   window.publishStudioVideo = function() {
@@ -16985,6 +17011,8 @@ function renderStudioPane() {
         if (phEl) phEl.style.display = "none";
         if (st.isLiveOnApp) {
           startBroadcasterWebRTC(st);
+          try { if (typeof startHostWebRtcBroadcast === "function") startHostWebRtcBroadcast(st.cameraStream, "live_broadcast_current"); } catch (e) {}
+          try { if (typeof startRelayFrames === "function") startRelayFrames(st); } catch (e) {}
         }
         if (!silentToast && typeof showToast === "function") {
           showToast(camLabel + " व " + micLabel + " चालू ✓");
@@ -17134,7 +17162,26 @@ function renderStudioPane() {
   window.cancelEndLiveChoice = function() {
     var st = ensureStudioState();
     st.pendingEndChoice = false;
+    st.isLiveOnApp = false;
+    try { if (typeof clearInterval === "function") { clearInterval(_liveTimerInterval); clearInterval(_relayCanvasTimer); clearInterval(window._kcStudioClockTimer); clearInterval(window._kcLiveRelayTimer); } } catch (e) {}
+    try { if (typeof cleanupBroadcasterWebRTC === "function") cleanupBroadcasterWebRTC(); } catch (e) {}
+    try { if (typeof cleanupViewerWebRTC === "function") cleanupViewerWebRTC(); } catch (e) {}
+    try { if (typeof stopRealTimeBroadcastRtc === "function") stopRealTimeBroadcastRtc(); } catch (e) {}
+    try { if (typeof stopCameraTracks === "function") stopCameraTracks(st); } catch (e) {}
+    if (typeof state !== "undefined" && Array.isArray(state.videos)) {
+      state.videos = state.videos.filter(function(v) { return v && v.id !== "live_broadcast_current" && v.isLive !== true; });
+    }
+    if (typeof cloudDeleteDoc === "function") cloudDeleteDoc("videos", "live_broadcast_current");
+    if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined") {
+      db.collection(ROOT_COL).doc("live_relay").set({ active: false, frameData: "", updatedAt: Date.now() }, { merge: true }).catch(function() {});
+      db.collection(ROOT_COL).doc("live_webrtc_room").set({ active: false, updatedAt: Date.now() }, { merge: true }).catch(function() {});
+      db.collection(ROOT_COL).doc("live_rtc_room").set({ active: false, updatedAt: Date.now() }, { merge: true }).catch(function() {});
+    }
+    if (typeof saveLocalCache === "function") saveLocalCache();
+    if (typeof renderActiveLiveBroadcastBanner === "function") renderActiveLiveBroadcastBanner();
+    if (typeof renderAll === "function") renderAll();
     if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+    if (typeof showToast === "function") showToast("⏹️ लाइव रद्द कर दिया गया और प्रसारण बंद");
   };
 
   window.finalizeEndLiveAction = function(actionMode) {
@@ -17161,12 +17208,15 @@ function renderStudioPane() {
       savedAt: Date.now()
     };
 
+    try { if (typeof stopRealTimeBroadcastRtc === "function") stopRealTimeBroadcastRtc(); } catch (e) {}
     if (typeof state !== "undefined" && Array.isArray(state.videos)) {
-      state.videos = state.videos.filter(function(v) { return v && v.id !== "live_broadcast_current"; });
+      state.videos = state.videos.filter(function(v) { return v && v.id !== "live_broadcast_current" && v.isLive !== true; });
     }
     if (typeof cloudDeleteDoc === "function") cloudDeleteDoc("videos", "live_broadcast_current");
     if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined") {
       db.collection(ROOT_COL).doc("live_relay").set({ active: false, frameData: "", updatedAt: Date.now() }, { merge: true }).catch(function() {});
+      db.collection(ROOT_COL).doc("live_webrtc_room").set({ active: false, updatedAt: Date.now() }, { merge: true }).catch(function() {});
+      db.collection(ROOT_COL).doc("live_rtc_room").set({ active: false, updatedAt: Date.now() }, { merge: true }).catch(function() {});
     }
 
     if (actionMode === "publish_app") {
