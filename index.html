@@ -17603,12 +17603,12 @@ function renderStudioPane() {
   // ---------------- 3. LIVE FILTERS ----------------
   var STUDIO_FILTERS = [
     { id: "none", label: "सामान्य", css: "none" },
-    { id: "warm", label: "शाही वार्म", css: "sepia(0.22) saturate(1.25) contrast(1.06) brightness(1.04)" },
-    { id: "golden", label: "सुनहरी आभा", css: "sepia(0.32) hue-rotate(-8deg) saturate(1.35) brightness(1.06)" },
-    { id: "vintage", label: "क्लासिक सेपिया", css: "sepia(0.58) contrast(1.08) brightness(0.96)" },
-    { id: "soft", label: "कोमल पोर्ट्रेट", css: "brightness(1.08) contrast(0.95) saturate(1.1)" },
-    { id: "bw", label: "ब्लैक & व्हाइट", css: "grayscale(1) contrast(1.15)" },
-    { id: "vivid", label: "हाई कॉन्ट्रास्ट", css: "contrast(1.22) saturate(1.35) brightness(1.03)" }
+    { id: "cinema8k", label: "🎬 8K सिनेमैटिक", css: "contrast(1.14) saturate(1.22) brightness(1.03) sepia(0.08)" },
+    { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.20) saturate(1.25) contrast(1.08) brightness(1.04)" },
+    { id: "golden", label: "🪔 सुनहरी आभा", css: "sepia(0.28) hue-rotate(-6deg) saturate(1.32) brightness(1.05)" },
+    { id: "soft", label: "🌸 कोमल पोर्ट्रेट", css: "brightness(1.07) contrast(0.96) saturate(1.12)" },
+    { id: "vintage", label: "🕯️ महफ़िल विंटेज", css: "sepia(0.45) contrast(1.10) brightness(0.97)" },
+    { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(1) contrast(1.22) brightness(1.02)" }
   ];
 
   function getFilterCss(id) {
@@ -17624,11 +17624,54 @@ function renderStudioPane() {
     if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
   };
 
-  // ---------------- 4. LIVE BACKGROUND MUSIC ENGINE ----------------
+  // ---------------- 4. LIVE BACKGROUND MUSIC + MASTER AUDIO MIXER ----------------
   var _audioCtx = null;
   var _musicNodes = [];
   var _musicGain = null;
+  var _masterAudioDest = null;
+  var _micSourceNode = null;
   var _customAudioEl = null;
+  var _customAudioSource = null;
+
+  function ensureAudioMixer() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!_audioCtx) {
+      _audioCtx = new AC();
+    }
+    if (_audioCtx.state === "suspended") {
+      _audioCtx.resume().catch(function() {});
+    }
+    if (!_masterAudioDest) {
+      _masterAudioDest = _audioCtx.createMediaStreamDestination();
+    }
+    if (!_musicGain) {
+      _musicGain = _audioCtx.createGain();
+      var st = getProState();
+      _musicGain.gain.value = Math.max(0.05, Math.min(1, Number(st.musicVolume || 0.35))) * 0.65;
+      _musicGain.connect(_audioCtx.destination);
+      _musicGain.connect(_masterAudioDest);
+    }
+    return _audioCtx;
+  }
+
+  function connectMicToMasterMixer(camStream) {
+    try {
+      var ctx = ensureAudioMixer();
+      if (!ctx || !camStream) return;
+      if (_micSourceNode) {
+        try { _micSourceNode.disconnect(); } catch (e) {}
+        _micSourceNode = null;
+      }
+      var aTracks = camStream.getAudioTracks ? camStream.getAudioTracks() : [];
+      if (aTracks.length > 0) {
+        var micOnlyStream = new MediaStream([aTracks[0]]);
+        _micSourceNode = ctx.createMediaStreamSource(micOnlyStream);
+        // Mic goes ONLY to _masterAudioDest (stream + recording), NOT speakers (prevents echo!)
+        _micSourceNode.connect(_masterAudioDest);
+      }
+    } catch (e) {}
+  }
 
   function stopBackgroundMusic() {
     try {
@@ -17645,27 +17688,41 @@ function renderStudioPane() {
     stopBackgroundMusic();
     if (mode === "off") return;
     try {
-      var AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!_audioCtx) _audioCtx = new AC();
-      if (_audioCtx.state === "suspended") _audioCtx.resume();
-      _musicGain = _audioCtx.createGain();
-      _musicGain.gain.value = Math.max(0, Math.min(1, Number(volume || 0.28))) * 0.25;
-      _musicGain.connect(_audioCtx.destination);
+      var ctx = ensureAudioMixer();
+      if (!ctx) return;
+      if (ctx.state === "suspended") ctx.resume().catch(function() {});
+      var vol = Math.max(0.05, Math.min(1, Number(volume || 0.35)));
+      _musicGain.gain.setValueAtTime(vol * 0.65, ctx.currentTime);
 
-      var freqs = mode === "tanpura" ? [130.81, 196.0, 261.63]
+      // Warm lowpass filter for rich cinematic acoustic warmth
+      var lpf = ctx.createBiquadFilter();
+      lpf.type = "lowpass";
+      lpf.frequency.value = mode === "tanpura" ? 950 : (mode === "flute" ? 1400 : 1100);
+      lpf.connect(_musicGain);
+
+      // Gentle breathing LFO so music feels alive & soulful
+      var lfo = ctx.createOscillator();
+      var lfoGain = ctx.createGain();
+      lfo.frequency.value = mode === "tanpura" ? 0.35 : 0.25;
+      lfoGain.gain.value = 0.08;
+      lfo.connect(lfoGain);
+      lfo.start();
+      _musicNodes.push(lfo);
+
+      var freqs = mode === "tanpura" ? [130.81, 196.0, 261.63, 130.81 * 2]
                 : mode === "flute" ? [261.63, 329.63, 392.0, 523.25]
                 : [174.61, 220.0, 261.63, 329.63]; // mehfil pad
-      var waveType = mode === "tanpura" ? "triangle" : "sine";
+      var waveType = mode === "tanpura" ? "sawtooth" : "sine";
 
       freqs.forEach(function(hz, idx) {
-        var osc = _audioCtx.createOscillator();
-        var subGain = _audioCtx.createGain();
-        osc.type = waveType;
+        var osc = ctx.createOscillator();
+        var subGain = ctx.createGain();
+        osc.type = (mode === "tanpura" && idx > 1) ? "triangle" : waveType;
         osc.frequency.value = hz;
-        subGain.gain.value = idx === 0 ? 0.45 : 0.22;
+        subGain.gain.value = idx === 0 ? 0.38 : 0.22;
+        lfoGain.connect(subGain.gain);
         osc.connect(subGain);
-        subGain.connect(_musicGain);
+        subGain.connect(lpf);
         osc.start();
         _musicNodes.push(osc);
       });
@@ -17677,11 +17734,23 @@ function renderStudioPane() {
     st.activeMusic = mode || "off";
     if (mode === "custom" && _customAudioEl && _customAudioEl.src) {
       stopBackgroundMusic();
-      _customAudioEl.volume = Math.max(0, Math.min(1, Number(st.musicVolume || 0.28)));
+      var ctx = ensureAudioMixer();
+      if (ctx && !_customAudioSource) {
+        try {
+          _customAudioSource = ctx.createMediaElementSource(_customAudioEl);
+          _customAudioSource.connect(_musicGain);
+        } catch (e) {}
+      }
+      _customAudioEl.volume = 1.0;
+      if (_musicGain) _musicGain.gain.value = Math.max(0.05, Math.min(1, Number(st.musicVolume || 0.35))) * 0.85;
       _customAudioEl.loop = true;
       _customAudioEl.play().catch(function() {});
     } else {
       startSynthMusic(st.activeMusic, st.musicVolume);
+    }
+    if (typeof showToast === "function") {
+      var labels = { off: "🔇 बैकग्राउंड म्यूजिक बंद", tanpura: "🪕 तानपुरा चालू (लाइव व रिकॉर्डिंग में मिक्स)", flute: "🪈 बाँसुरी चालू (लाइव व रिकॉर्डिंग में मिक्स)", mehfil: "🎶 महफ़िल संगीत चालू (लाइव व रिकॉर्डिंग में मिक्स)", custom: "🎵 कस्टम MP3 चालू" };
+      showToast(labels[st.activeMusic] || "🎵 म्यूजिक अपडेट");
     }
     if (typeof window.refreshStudioProOverlay === "function") window.refreshStudioProOverlay();
   };
@@ -17689,61 +17758,157 @@ function renderStudioPane() {
   window.setStudioMusicVolume = function(val) {
     var st = getProState();
     st.musicVolume = Math.max(0, Math.min(1, Number(val)));
-    if (_musicGain) _musicGain.gain.value = st.musicVolume * 0.25;
-    if (_customAudioEl) _customAudioEl.volume = st.musicVolume;
+    if (_musicGain) _musicGain.gain.value = st.musicVolume * 0.65;
   };
 
   window.handleStudioCustomMusicFile = function(input) {
     var file = input && input.files && input.files[0];
     if (!file) return;
     var st = getProState();
-    if (!_customAudioEl) _customAudioEl = new Audio();
+    if (!_customAudioEl) {
+      _customAudioEl = new Audio();
+      _customAudioEl.crossOrigin = "anonymous";
+    }
     _customAudioEl.src = URL.createObjectURL(file);
     _customAudioEl.loop = true;
-    _customAudioEl.volume = Math.max(0, Math.min(1, Number(st.musicVolume || 0.28)));
     st.customMusicName = file.name;
     window.setStudioMusic("custom");
     if (typeof showToast === "function") showToast("🎵 संगीत लोड हुआ: " + file.name);
   };
 
-  // ---------------- 5. MEDIARECORDER FOR LIVE RECORDING ----------------
+  // ---------------- 5. 8K CINEMATIC COMPOSITOR + CONTINUOUS SYNCED MEDIARECORDER ----------------
   var _mediaRecorder = null;
   var _recordedChunks = [];
   var _lastRecordedBlob = null;
-
-  var _recordingStreamRef = null;
   var _recordedMimeType = "video/webm";
+  var _compCanvas = null;
+  var _compCtx = null;
+  var _compTimer = null;
+  var _compStream = null;
+
+  function ensureCinemaCompositor(st) {
+    if (!_compCanvas) {
+      _compCanvas = document.createElement("canvas");
+      _compCtx = _compCanvas.getContext("2d", { alpha: false });
+    }
+    var isVert = (st.orientation === "vertical");
+    var targetW = isVert ? 720 : 1280;
+    var targetH = isVert ? 1280 : 720;
+    if (_compCanvas.width !== targetW || _compCanvas.height !== targetH) {
+      _compCanvas.width = targetW;
+      _compCanvas.height = targetH;
+    }
+
+    if (!_compTimer) {
+      _compTimer = setInterval(function() {
+        var stNow = getProState();
+        if (!stNow.isLiveOnApp) return;
+        var pv = document.getElementById("studio-live-preview-video");
+        var cw = _compCanvas.width, ch = _compCanvas.height;
+        _compCtx.save();
+        _compCtx.fillStyle = "#0A0507";
+        _compCtx.fillRect(0, 0, cw, ch);
+
+        if (pv && pv.readyState >= 2 && pv.videoWidth > 0 && pv.videoHeight > 0) {
+          var vw = pv.videoWidth, vh = pv.videoHeight;
+          var scale = Math.max(cw / vw, ch / vh);
+          var dw = vw * scale, dh = vh * scale;
+          var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
+
+          var fCss = getFilterCss(stNow.activeFilter);
+          _compCtx.filter = (fCss && fCss !== "none") ? fCss : "none";
+
+          var isMirror = (!stNow.selectedVideoDeviceId && (stNow.facingMode || "user") === "user");
+          if (isMirror) {
+            _compCtx.translate(cw, 0);
+            _compCtx.scale(-1, 1);
+          }
+          _compCtx.drawImage(pv, dx, dy, dw, dh);
+        }
+        _compCtx.restore();
+
+        // 8K Cinematic Vignette & Royal Gold Polish
+        if (stNow.cinemaBars || stNow.activeFilter === "cinema8k") {
+          var vig = _compCtx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.36, cw / 2, ch / 2, Math.max(cw, ch) * 0.72);
+          vig.addColorStop(0, "rgba(0,0,0,0)");
+          vig.addColorStop(1, "rgba(10,3,5,0.42)");
+          _compCtx.fillStyle = vig;
+          _compCtx.fillRect(0, 0, cw, ch);
+        }
+        if (stNow.cinemaBars) {
+          var barH = Math.round(ch * 0.085);
+          _compCtx.fillStyle = "#060304";
+          _compCtx.fillRect(0, 0, cw, barH);
+          _compCtx.fillRect(0, ch - barH, cw, barH);
+        }
+
+        // Subtle Royal Watermark (Top-Left)
+        _compCtx.save();
+        _compCtx.font = "700 " + Math.round(cw * 0.022) + "px 'Yatra One', serif";
+        _compCtx.fillStyle = "rgba(247, 220, 139, 0.85)";
+        _compCtx.fillText("काव्य चौपाल • LIVE", 24, stNow.cinemaBars ? Math.round(ch * 0.085) + 34 : 38);
+        _compCtx.restore();
+      }, 33); // Smooth 30 FPS steady clock (eliminates A/V sync drift!)
+    }
+
+    if (!_compStream && _compCanvas.captureStream) {
+      var videoStream = _compCanvas.captureStream(30);
+      var tracks = [].concat(videoStream.getVideoTracks());
+      ensureAudioMixer();
+      if (_masterAudioDest && _masterAudioDest.stream) {
+        tracks = tracks.concat(_masterAudioDest.stream.getAudioTracks());
+      }
+      _compStream = new MediaStream(tracks);
+    }
+    return _compStream;
+  }
+
+  function stopCinemaCompositor() {
+    if (_compTimer) { clearInterval(_compTimer); _compTimer = null; }
+    if (_compStream) {
+      try { _compStream.getTracks().forEach(function(t) { t.stop(); }); } catch (e) {}
+      _compStream = null;
+    }
+  }
 
   function captureStudioVideoThumb() {
     try {
-      var pv = document.getElementById("studio-live-preview-video");
-      if (!pv || pv.readyState < 2 || !pv.videoWidth || !pv.videoHeight) return "";
+      var srcEl = (_compCanvas && _compCanvas.width > 0) ? _compCanvas : document.getElementById("studio-live-preview-video");
+      if (!srcEl) return "";
+      var sw = srcEl.videoWidth || srcEl.width || 0;
+      var sh = srcEl.videoHeight || srcEl.height || 0;
+      if (!sw || !sh) return "";
       var c = document.createElement("canvas");
-      var scale = Math.min(360 / Math.max(pv.videoWidth, pv.videoHeight), 1);
-      c.width = Math.max(120, Math.round(pv.videoWidth * scale));
-      c.height = Math.max(120, Math.round(pv.videoHeight * scale));
-      c.getContext("2d").drawImage(pv, 0, 0, c.width, c.height);
-      return c.toDataURL("image/jpeg", 0.65);
+      var scale = Math.min(360 / Math.max(sw, sh), 1);
+      c.width = Math.max(120, Math.round(sw * scale));
+      c.height = Math.max(120, Math.round(sh * scale));
+      c.getContext("2d").drawImage(srcEl, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.68);
     } catch (e) { return ""; }
   }
 
-  function startLiveRecording(stream) {
-    if (!stream || typeof MediaRecorder === "undefined") return;
-    // Prevent double-start from resetting _recordedChunks!
-    if (_mediaRecorder && _mediaRecorder.state === "recording" && _recordingStreamRef === stream) {
+  function startLiveRecording(camStream) {
+    if (typeof MediaRecorder === "undefined") return;
+    var st = getProState();
+    connectMicToMasterMixer(camStream);
+
+    // If ALREADY recording this live session, DO NOT stop or wipe _recordedChunks!
+    // The compositor canvas automatically picks up the new camera/orientation seamlessly!
+    if (_mediaRecorder && _mediaRecorder.state === "recording") {
       return;
     }
-    if (_mediaRecorder && _mediaRecorder.state === "recording") {
-      try { _mediaRecorder.stop(); } catch (e) {}
-    }
+
     _recordedChunks = [];
     _lastRecordedBlob = null;
-    _recordingStreamRef = stream;
+
+    var recStream = ensureCinemaCompositor(st) || camStream;
+    if (!recStream) return;
+
     try {
       var candidates = [
-        "video/mp4",
         "video/webm;codecs=vp8,opus",
         "video/webm;codecs=vp9,opus",
+        "video/mp4",
         "video/webm"
       ];
       var mime = "";
@@ -17755,15 +17920,15 @@ function renderStudioPane() {
       }
       _recordedMimeType = mime ? mime.split(";")[0] : "video/webm";
       _mediaRecorder = mime
-        ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1200000 })
-        : new MediaRecorder(stream);
+        ? new MediaRecorder(recStream, { mimeType: mime, videoBitsPerSecond: 2500000, audioBitsPerSecond: 128000 })
+        : new MediaRecorder(recStream);
       _mediaRecorder.ondataavailable = function(e) {
         if (e.data && e.data.size > 0) _recordedChunks.push(e.data);
       };
       _mediaRecorder.start(1000);
     } catch (e) {
       try {
-        _mediaRecorder = new MediaRecorder(stream);
+        _mediaRecorder = new MediaRecorder(camStream);
         _mediaRecorder.ondataavailable = function(ev) {
           if (ev.data && ev.data.size > 0) _recordedChunks.push(ev.data);
         };
@@ -17776,9 +17941,9 @@ function renderStudioPane() {
 
   function stopLiveRecording() {
     return new Promise(function(resolve) {
-      _recordingStreamRef = null;
       var blobType = _recordedMimeType || "video/webm";
       if (!_mediaRecorder || _mediaRecorder.state === "inactive") {
+        stopCinemaCompositor();
         if (_recordedChunks.length) {
           _lastRecordedBlob = new Blob(_recordedChunks, { type: blobType });
         }
@@ -17788,11 +17953,12 @@ function renderStudioPane() {
       var finish = function() {
         if (settled) return;
         settled = true;
+        stopCinemaCompositor();
         _lastRecordedBlob = _recordedChunks.length ? new Blob(_recordedChunks, { type: blobType }) : null;
         resolve(_lastRecordedBlob);
       };
       _mediaRecorder.onstop = finish;
-      setTimeout(finish, 1800);
+      setTimeout(finish, 2000);
       try { _mediaRecorder.stop(); } catch (e) { finish(); }
     });
   }
@@ -18344,6 +18510,15 @@ function renderStudioPane() {
         stageBox.appendChild(guestTile);
       }
 
+      var oldCin = document.getElementById("studio-cinema-frame");
+      if (oldCin) oldCin.remove();
+      if (stNow.cinemaBars || stNow.activeFilter === "cinema8k") {
+        var cin = document.createElement("div");
+        cin.id = "studio-cinema-frame";
+        cin.style.cssText = "position:absolute; inset:0; pointer-events:none; z-index:10060; box-shadow:inset 0 0 80px rgba(0,0,0,0.52);" + (stNow.cinemaBars ? " border-top:26px solid #050203; border-bottom:26px solid #050203;" : "");
+        stageBox.appendChild(cin);
+      }
+
       var proOverlay = document.createElement("div");
       proOverlay.id = "studio-pro-stage-overlay";
       proOverlay.style.cssText = "position:relative; z-index:10085; display:flex; flex-direction:column; gap:6px; margin:2px 0;";
@@ -18377,6 +18552,7 @@ function renderStudioPane() {
         "<div style=\"display:flex; gap:5px; flex-wrap:wrap; justify-content:flex-end; padding:0 2px;\">" +
           "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(20,10,13,0.88); color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showFilterBar=!window.chaupalStudioState.showFilterBar; window.chaupalStudioState.showMusicBar=false; refreshStudioProOverlay();\">🎨 फ़िल्टर" + (stNow.activeFilter !== "none" ? " ✓" : "") + "</button>" +
           "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(20,10,13,0.88); color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showMusicBar=!window.chaupalStudioState.showMusicBar; window.chaupalStudioState.showFilterBar=false; refreshStudioProOverlay();\">🎵 म्यूजिक" + (stNow.activeMusic !== "off" ? " ✓" : "") + "</button>" +
+          "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:" + (stNow.cinemaBars ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.cinemaBars=!window.chaupalStudioState.cinemaBars; refreshStudioProOverlay();\">🎬 8K सिनेमा" + (stNow.cinemaBars ? " ✓" : "") + "</button>" +
           "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(20,10,13,0.88); color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"toggleStudioGuestOnStage();\">🤝 " + (stNow.guestActive ? "गेस्ट हटाएँ" : "गेस्ट जोड़ें") + "</button>" +
         "</div>" +
         filterDrawerHtml +
