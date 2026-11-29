@@ -5683,13 +5683,16 @@ function openVideoPlayer(id) {
         "<div style=\"font-size:12.5px; color:rgba(255,249,236,0.88); margin-bottom:12px; line-height:1.5;\">" + esc(v.description || "काव्य चौपाल मंच पर सजीव सत्र जारी है।") + "</div>" +
         "<div style=\"display:flex; gap:8px; justify-content:center; flex-wrap:wrap;\">" +
           "<button type=\"button\" id=\"viewer-unmute-btn\" class=\"action-btn gold\" onclick=\"var v1=document.getElementById('viewer-live-rtc-video'); if(v1){v1.muted=false; v1.volume=1.0; v1.play().catch(function(){});} this.textContent='🔊 आवाज़ चालू है ✓';\">🔊 आवाज़ चालू करें</button>" +
-          "<button type=\"button\" class=\"action-btn primary\" onclick=\"if(typeof joinViewerWebRtcBroadcast==='function')joinViewerWebRtcBroadcast(); if(typeof connectViewerToLiveStream==='function')connectViewerToLiveStream();\">🔄 स्ट्रीम पुनः जोड़ें</button>" +
+          "<button type=\"button\" class=\"action-btn primary\" onclick=\"if(typeof connectViewerToLiveStream==='function'){connectViewerToLiveStream();}else if(typeof joinViewerWebRtcBroadcast==='function'){joinViewerWebRtcBroadcast();}\">🔄 स्ट्रीम पुनः जोड़ें</button>" +
           "<button type=\"button\" class=\"action-btn primary\" onclick=\"closeVideoModal(); if(typeof chaupalSocialState!=='undefined'){chaupalSocialState.subTab='call';} if(typeof switchTab==='function')switchTab('social');\">🎙️ लाइव कॉन्फ्रेंस कक्ष</button>" +
         "</div>" +
       "</div>";
     setTimeout(function() {
-      if (typeof joinViewerWebRtcBroadcast === "function") joinViewerWebRtcBroadcast();
-      if (typeof connectViewerToLiveStream === "function") connectViewerToLiveStream();
+      if (typeof connectViewerToLiveStream === "function") {
+        connectViewerToLiveStream();
+      } else if (typeof joinViewerWebRtcBroadcast === "function") {
+        joinViewerWebRtcBroadcast();
+      }
     }, 80);
   } else {
     playerHtml =
@@ -16921,7 +16924,32 @@ function renderStudioPane() {
 
   function startCameraPreview(customFacing, silentToast) {
     var st = ensureStudioState();
-    if (customFacing) st.facingMode = customFacing;
+    var targetFacing = customFacing || st.facingMode || "user";
+    var isFacingSwitch = !!(customFacing && customFacing !== st.facingMode);
+    st.facingMode = targetFacing;
+
+    // REUSE existing live camera+mic stream if not switching camera! Prevents Android "Device Busy" (NotReadableError).
+    if (!isFacingSwitch && st.cameraStream && st.cameraStream.active) {
+      var activeVidTracks = st.cameraStream.getVideoTracks ? st.cameraStream.getVideoTracks().filter(function(t) { return t.readyState === "live"; }) : [];
+      if (activeVidTracks.length > 0) {
+        var hasAud0 = st.cameraStream.getAudioTracks && st.cameraStream.getAudioTracks().some(function(t) { return t.readyState === "live"; });
+        var camLbl0 = (st.facingMode === "environment") ? "बैक कैमरा (Back)" : "फ़्रंट कैमरा (Front)";
+        var micLbl0 = st.isMicMuted ? "माइक म्यूट" : (hasAud0 ? "माइक चालू (Audio)" : "माइक उपलब्ध नहीं");
+        st.mediaStatusText = camLbl0 + " • " + micLbl0 + (st.isLiveOnApp ? " (🟢 LIVE ऑडियो+वीडियो जारी)" : " (पूर्वावलोकन चालू)");
+        attachVideoStream(st);
+        var sEl0 = document.getElementById("studio-live-media-status");
+        if (sEl0) sEl0.textContent = st.mediaStatusText;
+        var ph0 = document.getElementById("studio-stage-placeholder");
+        if (ph0) ph0.style.display = "none";
+        if (st.isLiveOnApp) {
+          startBroadcasterWebRTC(st);
+          try { if (typeof startRelayFrames === "function") startRelayFrames(st); } catch (e) {}
+        }
+        return Promise.resolve(true);
+      }
+    }
+
+    var hadOldStream = !!st.cameraStream;
     stopCameraTracks(st);
     st.mediaStatusText = (st.facingMode === "environment" ? "पीछे का कैमरा (Back)" : "आगे का कैमरा (Front)") + " व माइक शुरू हो रहा है...";
     var statusEl = document.getElementById("studio-live-media-status");
@@ -16934,14 +16962,29 @@ function renderStudioPane() {
     }
 
     var constraints = {
-      video: { facingMode: { ideal: st.facingMode || "user" } },
-      audio: !st.isMicMuted
+      video: {
+        facingMode: { ideal: st.facingMode || "user" },
+        width: { ideal: 1280, max: 1920 },
+        height: { ideal: 720, max: 1080 },
+        frameRate: { ideal: 30, max: 30 }
+      },
+      audio: st.isMicMuted ? false : {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      }
     };
 
-    return navigator.mediaDevices.getUserMedia(constraints)
-      .catch(function() {
-        return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      })
+    var waitMs = hadOldStream ? 260 : 0;
+    return new Promise(function(resolve) { setTimeout(resolve, waitMs); }).then(function() {
+      return navigator.mediaDevices.getUserMedia(constraints)
+        .catch(function() {
+          return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: st.facingMode || "user" } }, audio: !st.isMicMuted });
+        })
+        .catch(function() {
+          return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        });
+    })
       .then(function(stream) {
         st.cameraStream = stream;
         var hasAudio = stream.getAudioTracks && stream.getAudioTracks().length > 0;
@@ -17039,7 +17082,7 @@ function renderStudioPane() {
           }, { merge: true }).catch(function() {});
         }
       } catch (e) {}
-    }, 2200);
+    }, 750);
   }
 
   function syncLiveRecordInApp(st, isGoingLive) {
