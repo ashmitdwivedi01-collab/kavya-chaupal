@@ -16573,33 +16573,35 @@ function renderStudioPane() {
   overflow: hidden;
   background: #060204;
 }
-@media (orientation: portrait) {
-  #studio-live-stage-box.stage-fullscreen.ori-horizontal .kc-stage-canvas-frame {
-    position: fixed !important;
-    top: 50% !important;
-    left: 50% !important;
-    width: 100vh !important;
-    width: 100dvh !important;
-    height: 100vw !important;
-    transform: translate(-50%, -50%) rotate(90deg) !important;
-    transform-origin: center center !important;
-    border: none !important;
-  }
+#studio-live-stage-box.stage-normal.ori-horizontal {
+  width: 100%;
+  max-width: 720px;
+  aspect-ratio: 16 / 9;
+  min-height: 205px;
+  margin: 14px auto;
+  border-radius: 18px;
+  border: 2px solid var(--gold);
+  box-shadow: 0 14px 32px rgba(74, 11, 18, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-@media (orientation: landscape) {
-  #studio-live-stage-box.stage-fullscreen.ori-horizontal .kc-stage-canvas-frame {
-    width: 100vw !important;
-    height: 100vh !important;
-    height: 100dvh !important;
-    transform: none !important;
-    border: none !important;
-  }
-  #studio-live-stage-box.stage-fullscreen.ori-vertical .kc-stage-canvas-frame {
-    width: auto !important;
-    height: 100vh !important;
-    height: 100dvh !important;
-    aspect-ratio: 9 / 16;
-  }
+#studio-live-stage-box.stage-fullscreen.ori-horizontal .kc-stage-canvas-frame {
+  position: relative !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-width: 100vw !important;
+  max-height: 100dvh !important;
+  transform: none !important;
+  border: none !important;
+}
+#studio-live-stage-box.stage-fullscreen.ori-vertical .kc-stage-canvas-frame {
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  transform: none !important;
+  border: none !important;
 }
 
 /* Viewer Modal YouTube-Style Auto-Orientation */
@@ -17677,9 +17679,9 @@ function renderStudioPane() {
     var isVertStage = (st.orientation === "vertical");
     var isSensorLandscape = (vw && vh) ? (vw > vh) : true;
 
-    // Zero-zoom rule: when in Vertical mode and camera sensor is landscape (e.g. 1280x720),
-    // avoid zooming/cropping into the face unless user explicitly turns fullCover ON (`st.fullCover === true`).
-    var useNoZoomContain = (st.fullCover === false) || (isVertStage && isSensorLandscape && st.fullCover !== true);
+    // Zero-zoom rule: Horizontal mode always defaults to no-zoom `contain` so wide-angle/normal framing
+    // is never cropped or zoomed in; Vertical mode only uses `cover` when explicitly enabled (`st.fullCover === true`).
+    var useNoZoomContain = (!isVertStage && st.fullCover !== true) || (st.fullCover === false) || (isVertStage && isSensorLandscape && st.fullCover !== true);
     pv.style.objectFit = useNoZoomContain ? "contain" : "cover";
 
     var bgv = document.getElementById("studio-live-preview-bg");
@@ -18865,27 +18867,46 @@ function renderStudioPane() {
   }
 
 
-  // Auto-adjust orientation with physical phone rotation (unless user manually locked)
+  // Auto-adjust orientation & fullscreen when physical phone is tilted landscape vs upright portrait
   if (!window._kcAutoOriBound && typeof window.addEventListener === "function") {
     window._kcAutoOriBound = true;
     var _syncDeviceOrientation = function() {
       try {
         var stNow = ensureStudioState();
-        if (stNow._manualOriLock) return;
-        var stBox = document.getElementById("studio-live-stage-box");
-        if (!stBox) return;
+        var studioPane = document.getElementById("manch-studio");
+        var isStudioVisible = !!(studioPane && studioPane.style.display !== "none");
         var phoneIsLandscape = window.innerWidth > window.innerHeight;
-        var desiredOri = phoneIsLandscape ? "horizontal" : "vertical";
-        if (stNow.orientation !== desiredOri) {
-          stNow.orientation = desiredOri;
-          if (typeof window.openChaupalStudioNow === "function" && document.getElementById("manch-studio") && document.getElementById("manch-studio").style.display !== "none") {
-            window.openChaupalStudioNow();
+        var changed = false;
+
+        if (!stNow._manualOriLock) {
+          var desiredOri = phoneIsLandscape ? "horizontal" : "vertical";
+          if (stNow.orientation !== desiredOri) {
+            stNow.orientation = desiredOri;
+            changed = true;
           }
+        }
+        // In horizontal mode, tilting phone to landscape auto-expands to full-screen,
+        // and returning to upright portrait returns to normal centered view.
+        if (stNow.orientation === "horizontal" && isStudioVisible) {
+          if (phoneIsLandscape && !stNow.liveFullscreen) {
+            stNow.liveFullscreen = true;
+            var bnavOn = document.querySelector(".bottom-nav");
+            if (bnavOn) bnavOn.style.display = "none";
+            changed = true;
+          } else if (!phoneIsLandscape && stNow.liveFullscreen && !stNow._manualFsLock) {
+            stNow.liveFullscreen = false;
+            var bnavOff = document.querySelector(".bottom-nav");
+            if (bnavOff) bnavOff.style.display = "";
+            changed = true;
+          }
+        }
+        if (changed && typeof window.openChaupalStudioNow === "function" && isStudioVisible) {
+          window.openChaupalStudioNow();
         }
       } catch (e) {}
     };
-    window.addEventListener("orientationchange", function() { setTimeout(_syncDeviceOrientation, 180); });
-    window.addEventListener("resize", function() { setTimeout(_syncDeviceOrientation, 180); });
+    window.addEventListener("orientationchange", function() { setTimeout(_syncDeviceOrientation, 200); });
+    window.addEventListener("resize", function() { setTimeout(_syncDeviceOrientation, 200); });
   }
 
   window.openChaupalStudioNow = function() {
