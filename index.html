@@ -17025,10 +17025,12 @@ function renderStudioPane() {
   }
 
   var _musicSeqTimer = null;
+  var _musicPulseTimer = null;
 
   function stopBackgroundMusic() {
     try {
       if (_musicSeqTimer) { clearInterval(_musicSeqTimer); _musicSeqTimer = null; }
+      if (_musicPulseTimer) { clearInterval(_musicPulseTimer); _musicPulseTimer = null; }
       _musicNodes.forEach(function(n) { try { n.stop(); } catch (e) {} try { n.disconnect(); } catch (e) {} });
       _musicNodes = [];
       if (_customAudioEl) {
@@ -17038,26 +17040,97 @@ function renderStudioPane() {
     } catch (e) {}
   }
 
-  function triggerPluckOrNote(ctx, bus, freq, durSec, peakGain, waveType, slideToFreq) {
-    if (!ctx || !bus || !freq) return;
+  // Rich expressive WebAudio instrument engine:
+  // Combines warm harmonic overtones, gentle vibrato/glide, soft breath/pluck envelope,
+  // and lyrical Indian classical / poetic phrases (no flat buzz or monotonous drone).
+  function playExpressiveVoice(ctx, bus, opts) {
+    if (!ctx || !bus || !opts || !opts.freq) return;
     var now = ctx.currentTime;
-    var osc = ctx.createOscillator();
-    var env = ctx.createGain();
-    osc.type = waveType || "sine";
-    osc.frequency.setValueAtTime(freq, now);
-    if (slideToFreq && slideToFreq !== freq) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideToFreq), now + Math.min(durSec * 0.45, 0.25));
+    var dur = Math.max(0.25, opts.dur || 0.9);
+    var freq = opts.freq;
+    var peak = Math.max(0.01, opts.gain || 0.22);
+
+    var masterNoteGain = ctx.createGain();
+    var attack = Math.min(opts.attack || 0.14, dur * 0.35);
+    var release = Math.max(0.12, opts.release || dur * 0.45);
+    masterNoteGain.gain.setValueAtTime(0.0004, now);
+    masterNoteGain.gain.linearRampToValueAtTime(peak, now + attack);
+    masterNoteGain.gain.setValueAtTime(peak * 0.85, Math.max(now + attack + 0.02, now + dur - release));
+    masterNoteGain.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+
+    // Subtle tone filter per instrument
+    var nFilter = ctx.createBiquadFilter();
+    nFilter.type = opts.filterType || "lowpass";
+    nFilter.frequency.setValueAtTime(opts.cutoff || 1400, now);
+    if (opts.cutoffEnd) {
+      nFilter.frequency.exponentialRampToValueAtTime(Math.max(180, opts.cutoffEnd), now + dur);
     }
-    env.gain.setValueAtTime(0.0008, now);
-    env.gain.linearRampToValueAtTime(peakGain, now + Math.min(0.08, durSec * 0.2));
-    env.gain.exponentialRampToValueAtTime(0.0008, now + durSec);
-    osc.connect(env);
-    env.connect(bus);
-    osc.start(now);
-    osc.stop(now + durSec + 0.04);
+    nFilter.Q.value = opts.q || 1.2;
+
+    nFilter.connect(masterNoteGain);
+    masterNoteGain.connect(bus);
+
+    // Primary fundamental oscillator
+    var osc1 = ctx.createOscillator();
+    osc1.type = opts.wave1 || "sine";
+    if (opts.slideFrom && opts.slideFrom !== freq) {
+      osc1.frequency.setValueAtTime(opts.slideFrom, now);
+      osc1.frequency.exponentialRampToValueAtTime(freq, now + Math.min(0.28, dur * 0.4));
+    } else {
+      osc1.frequency.setValueAtTime(freq, now);
+    }
+    if (opts.bendTo && opts.bendTo !== freq) {
+      osc1.frequency.setValueAtTime(freq, now + dur * 0.45);
+      osc1.frequency.exponentialRampToValueAtTime(opts.bendTo, now + dur * 0.92);
+    }
+
+    // Gentle expressive vibrato LFO for Bansuri / Santoor / Violin strings
+    var vibLfo = null;
+    var vibGain = null;
+    if (opts.vibratoDepth && opts.vibratoDepth > 0) {
+      vibLfo = ctx.createOscillator();
+      vibGain = ctx.createGain();
+      vibLfo.type = "sine";
+      vibLfo.frequency.setValueAtTime(opts.vibratoRate || 4.8, now);
+      vibGain.gain.setValueAtTime(opts.vibratoDepth, now);
+      vibLfo.connect(vibGain);
+      vibGain.connect(osc1.frequency);
+      vibLfo.start(now);
+      vibLfo.stop(now + dur + 0.05);
+    }
+
+    osc1.connect(nFilter);
+    osc1.start(now);
+    osc1.stop(now + dur + 0.05);
+
+    // Soft harmonic / octave layer for richness
+    var osc2 = null;
+    var g2 = null;
+    if (opts.harmonicRatio && opts.harmonicGain) {
+      osc2 = ctx.createOscillator();
+      g2 = ctx.createGain();
+      osc2.type = opts.wave2 || "sine";
+      osc2.frequency.setValueAtTime(freq * opts.harmonicRatio, now);
+      if (opts.slideFrom && opts.slideFrom !== freq) {
+        osc2.frequency.setValueAtTime(opts.slideFrom * opts.harmonicRatio, now);
+        osc2.frequency.exponentialRampToValueAtTime(freq * opts.harmonicRatio, now + Math.min(0.28, dur * 0.4));
+      }
+      g2.gain.setValueAtTime(opts.harmonicGain, now);
+      osc2.connect(g2);
+      g2.connect(nFilter);
+      osc2.start(now);
+      osc2.stop(now + dur + 0.05);
+    }
+
     setTimeout(function() {
-      try { osc.disconnect(); env.disconnect(); } catch (e) {}
-    }, Math.ceil((durSec + 0.12) * 1000));
+      try {
+        osc1.disconnect();
+        if (osc2) { osc2.disconnect(); g2.disconnect(); }
+        if (vibLfo) { vibLfo.disconnect(); vibGain.disconnect(); }
+        nFilter.disconnect();
+        masterNoteGain.disconnect();
+      } catch (e) {}
+    }, Math.ceil((dur + 0.16) * 1000));
   }
 
   function startSynthMusic(mode, volume) {
@@ -17067,49 +17140,133 @@ function renderStudioPane() {
       var ctx = ensureAudioMixer();
       if (!ctx) return;
       if (ctx.state === "suspended") ctx.resume().catch(function() {});
-      var vol = Math.max(0.05, Math.min(1, Number(volume || 0.30)));
-      _musicGain.gain.setTargetAtTime(vol * 0.36, ctx.currentTime, 0.15);
+      var vol = Math.max(0.05, Math.min(1, Number(volume || 0.35)));
+      _musicGain.gain.setTargetAtTime(vol * 0.45, ctx.currentTime, 0.18);
 
-      var warmFilter = ctx.createBiquadFilter();
-      warmFilter.type = "lowpass";
-      warmFilter.frequency.value = mode === "flute" ? 1350 : (mode === "sitar" ? 1550 : 1050);
-      warmFilter.Q.value = 0.8;
-      warmFilter.connect(_musicGain);
+      // Warm room delay/echo bus for grand poetic hall depth
+      var delayNode = ctx.createDelay(0.6);
+      delayNode.delayTime.value = 0.24;
+      var fbGain = ctx.createGain();
+      fbGain.gain.value = 0.22;
+      var wetGain = ctx.createGain();
+      wetGain.gain.value = 0.26;
+      delayNode.connect(fbGain);
+      fbGain.connect(delayNode);
+      delayNode.connect(wetGain);
+      wetGain.connect(_musicGain);
 
-      // Soft Sa-Pa drone foundation (very subtle so melody leads)
-      [130.81, 196.00].forEach(function(hz, i) {
-        var dOsc = ctx.createOscillator();
-        var dGain = ctx.createGain();
-        dOsc.type = "sine";
-        dOsc.frequency.setValueAtTime(hz, ctx.currentTime);
-        dGain.gain.setValueAtTime(i === 0 ? 0.08 : 0.05, ctx.currentTime);
-        dOsc.connect(dGain);
-        dGain.connect(warmFilter);
-        dOsc.start();
-        _musicNodes.push(dOsc);
-      });
+      var stageBus = ctx.createGain();
+      stageBus.gain.value = 1.0;
+      stageBus.connect(_musicGain);
+      stageBus.connect(delayNode);
 
-      // Expressive melodic note patterns (Bansuri / Sitar / Harmonium / Mehfil / Rain)
-      var melodies = {
-        flute:     { stepMs: 440, dur: 0.52, type: "sine",     gain: 0.24, notes: [261.63, 293.66, 329.63, 392.00, 440.00, 392.00, 329.63, 293.66, 261.63, 392.00, 523.25, 493.88, 440.00, 392.00, 329.63, 261.63] },
-        sitar:     { stepMs: 360, dur: 0.48, type: "triangle", gain: 0.25, notes: [146.83, 164.81, 196.00, 220.00, 293.66, 261.63, 220.00, 196.00, 220.00, 293.66, 329.63, 293.66, 220.00, 196.00, 164.81, 146.83] },
-        harmonium: { stepMs: 520, dur: 0.62, type: "triangle", gain: 0.22, notes: [196.00, 246.94, 293.66, 392.00, 329.63, 293.66, 246.94, 196.00, 220.00, 293.66, 369.99, 329.63, 293.66, 246.94, 220.00, 196.00] },
-        mehfil:    { stepMs: 480, dur: 0.58, type: "sine",     gain: 0.23, notes: [174.61, 220.00, 261.63, 349.23, 329.63, 261.63, 220.00, 174.61, 196.00, 246.94, 293.66, 392.00, 349.23, 293.66, 261.63, 220.00] },
-        tanpura:   { stepMs: 680, dur: 0.85, type: "sine",     gain: 0.20, notes: [130.81, 196.00, 261.63, 196.00, 130.81, 261.63, 329.63, 261.63] },
-        rain:      { stepMs: 560, dur: 0.72, type: "sine",     gain: 0.19, notes: [220.00, 261.63, 329.63, 392.00, 329.63, 261.63, 246.94, 196.00] }
+      // Poetic & emotional soundscapes tailored for Kavya Path, Shayari, Bhav & Motivation
+      // Frequencies in D / C# / A / G ragas & warm cinematic chords
+      var themes = {
+        // 1. राग यमन बाँसुरी (Bansuri - poetic, romantic, serene)
+        bansuri: {
+          stepMs: 620,
+          phrase: [
+            { n: 293.66, d: 1.15, g: 0.26, slide: 261.63, vib: 4.5, cut: 1650 },
+            { n: 329.63, d: 0.95, g: 0.24, slide: 293.66, vib: 4.8, cut: 1850 },
+            { n: 369.99, d: 1.25, g: 0.28, bend: 392.00, vib: 5.0, cut: 2100 },
+            { n: 440.00, d: 1.35, g: 0.27, slide: 392.00, vib: 5.2, cut: 2200 },
+            { n: 392.00, d: 0.95, g: 0.23, vib: 4.6, cut: 1900 },
+            { n: 329.63, d: 1.10, g: 0.25, slide: 369.99, vib: 4.8, cut: 1750 },
+            { n: 293.66, d: 1.40, g: 0.28, vib: 4.2, cut: 1600 },
+            { n: 220.00, d: 1.05, g: 0.22, slide: 246.94, vib: 4.0, cut: 1400 }
+          ],
+          wave1: "sine", wave2: "sine", harm: 2.0, hGain: 0.08, att: 0.18
+        },
+        // 2. संतूर व कोमल तार (Santoor & Strings - shayari, nostalgic, heartfelt)
+        santoor: {
+          stepMs: 540,
+          phrase: [
+            { n: 261.63, d: 1.10, g: 0.25, vib: 3.5, cut: 2400 },
+            { n: 329.63, d: 0.90, g: 0.23, vib: 3.5, cut: 2600 },
+            { n: 392.00, d: 1.15, g: 0.26, bend: 440.00, vib: 4.0, cut: 2800 },
+            { n: 493.88, d: 1.25, g: 0.24, vib: 4.2, cut: 2900 },
+            { n: 440.00, d: 0.95, g: 0.23, vib: 3.8, cut: 2500 },
+            { n: 392.00, d: 1.05, g: 0.24, vib: 3.6, cut: 2300 },
+            { n: 329.63, d: 1.20, g: 0.25, vib: 3.5, cut: 2100 },
+            { n: 261.63, d: 1.35, g: 0.26, vib: 3.2, cut: 1900 }
+          ],
+          wave1: "triangle", wave2: "sine", harm: 1.5, hGain: 0.11, att: 0.05
+        },
+        // 3. भावुक पियानो व पैड (Emotional Piano - karuna, prem, ghazal)
+        piano: {
+          stepMs: 680,
+          phrase: [
+            { n: 220.00, d: 1.45, g: 0.26, cut: 1800, cutEnd: 750 },
+            { n: 261.63, d: 1.25, g: 0.24, cut: 1950, cutEnd: 800 },
+            { n: 329.63, d: 1.50, g: 0.27, cut: 2100, cutEnd: 850 },
+            { n: 293.66, d: 1.30, g: 0.23, cut: 1850, cutEnd: 700 },
+            { n: 261.63, d: 1.35, g: 0.25, cut: 1900, cutEnd: 750 },
+            { n: 246.94, d: 1.20, g: 0.22, cut: 1750, cutEnd: 700 },
+            { n: 220.00, d: 1.65, g: 0.28, cut: 1800, cutEnd: 650 },
+            { n: 196.00, d: 1.40, g: 0.24, cut: 1650, cutEnd: 650 }
+          ],
+          wave1: "triangle", wave2: "sine", harm: 2.0, hGain: 0.12, att: 0.03
+        },
+        // 4. ओजस्वी शाही धुन (Ojasvi / Deshbhakti / Prerna - powerful, uplifting)
+        ojasvi: {
+          stepMs: 500,
+          phrase: [
+            { n: 196.00, d: 0.95, g: 0.28, slide: 146.83, cut: 2200 },
+            { n: 293.66, d: 0.85, g: 0.26, cut: 2400 },
+            { n: 392.00, d: 1.05, g: 0.30, bend: 440.00, cut: 2700 },
+            { n: 440.00, d: 0.95, g: 0.28, cut: 2800 },
+            { n: 392.00, d: 0.85, g: 0.26, cut: 2500 },
+            { n: 329.63, d: 0.95, g: 0.25, cut: 2300 },
+            { n: 293.66, d: 1.15, g: 0.28, cut: 2200 },
+            { n: 196.00, d: 1.35, g: 0.30, cut: 2000 }
+          ],
+          wave1: "sawtooth", wave2: "triangle", harm: 1.5, hGain: 0.14, q: 1.8, att: 0.06
+        },
+        // 5. शांत ध्यान व हारमोनियम (Shant Dhyan / Harmonium - spiritual, calm recitation)
+        dhyan: {
+          stepMs: 760,
+          phrase: [
+            { n: 174.61, d: 1.65, g: 0.24, vib: 2.8, cut: 1300 },
+            { n: 220.00, d: 1.50, g: 0.22, vib: 2.8, cut: 1400 },
+            { n: 261.63, d: 1.70, g: 0.25, vib: 3.0, cut: 1550 },
+            { n: 349.23, d: 1.60, g: 0.23, vib: 3.0, cut: 1650 },
+            { n: 261.63, d: 1.55, g: 0.22, vib: 2.8, cut: 1450 },
+            { n: 220.00, d: 1.60, g: 0.23, vib: 2.6, cut: 1350 },
+            { n: 174.61, d: 1.85, g: 0.25, vib: 2.5, cut: 1250 }
+          ],
+          wave1: "sine", wave2: "triangle", harm: 1.5, hGain: 0.10, att: 0.24
+        }
       };
-      var mSpec = melodies[mode] || melodies.mehfil;
-      var stepIdx = 0;
 
-      var playStep = function() {
-        var cur = mSpec.notes[stepIdx % mSpec.notes.length];
-        var nxt = mSpec.notes[(stepIdx + 1) % mSpec.notes.length];
-        var slideTarget = (mode === "flute" || mode === "sitar") ? (cur * 0.5 + nxt * 0.5) : 0;
-        triggerPluckOrNote(ctx, warmFilter, cur, mSpec.dur, mSpec.gain, mSpec.type, slideTarget);
-        stepIdx++;
+      var spec = themes[mode] || themes.bansuri;
+      var step = 0;
+
+      var runNote = function() {
+        var item = spec.phrase[step % spec.phrase.length];
+        playExpressiveVoice(ctx, stageBus, {
+          freq: item.n,
+          dur: item.d,
+          gain: item.g,
+          wave1: spec.wave1,
+          wave2: spec.wave2,
+          harmonicRatio: spec.harm,
+          harmonicGain: spec.hGain,
+          slideFrom: item.slide || 0,
+          bendTo: item.bend || 0,
+          vibratoRate: 4.6,
+          vibratoDepth: item.vib || 0,
+          filterType: "lowpass",
+          cutoff: item.cut || 1600,
+          cutoffEnd: item.cutEnd || 0,
+          q: spec.q || 1.1,
+          attack: spec.att || 0.14
+        });
+        step++;
       };
-      playStep();
-      _musicSeqTimer = setInterval(playStep, mSpec.stepMs);
+
+      runNote();
+      _musicSeqTimer = setInterval(runNote, spec.stepMs);
     } catch (e) {}
   }
 
@@ -17173,12 +17330,11 @@ function renderStudioPane() {
     if (typeof showToast === "function") {
       var labels = {
         off: "🔇 बैकग्राउंड म्यूज़िक बंद",
-        tanpura: "🪕 तानपुरा चालू",
-        flute: "🪈 बाँसुरी चालू",
-        mehfil: "🎶 महफ़िल संगीत चालू",
-        sitar: "🎸 सितार राग चालू",
-        harmonium: "🎹 हारमोनियम स्वर चालू",
-        rain: "🌧️ वर्षा-प्रकृति धुन चालू",
+        bansuri: "🪈 राग बाँसुरी चालू",
+        santoor: "🎼 संतूर तार चालू",
+        piano: "🎹 भावुक पियानो चालू",
+        ojasvi: "🔥 ओजस्वी धुन चालू",
+        dhyan: "🪔 शांत ध्यान चालू",
         custom: "🎵 कस्टम MP3 चालू"
       };
       showToast(labels[st.activeMusic] || "🎵 म्यूज़िक अपडेट");
@@ -18854,7 +19010,7 @@ function renderStudioPane() {
     // Music Drawer (Directly Built-in, Zero Video Re-mount)
         var musicDrawerHtml = "<div id=\"studio-music-drawer\" style=\"display:" + (st.showMusicBar ? "flex" : "none") + "; flex-direction:column; gap:5px; padding:6px 8px; border-radius:10px; background:rgba(15,6,9,0.95); border:1px solid rgba(247,220,139,0.6); color:#FFFDF7;\">" +
           "<div class=\"kc-pro-chip-scroll\">" +
-            [["off","🔇 बंद"],["tanpura","🪕 तानपुरा"],["flute","🪈 बाँसुरी"],["mehfil","🎶 महफ़िल"],["sitar","🎸 सितार"],["harmonium","🎹 हारमोनियम"],["rain","🌧️ वर्षा धुन"]].map(function(m) {
+            [["off","🔇 बंद"],["bansuri","🪈 राग बाँसुरी"],["santoor","🎼 संतूर तार"],["piano","🎹 भावुक पियानो"],["ojasvi","🔥 ओजस्वी धुन"],["dhyan","🪔 शांत ध्यान"]].map(function(m) {
               var act = st.activeMusic === m[0];
               return "<button type=\"button\" data-music-id=\"" + m[0] + "\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; font-weight:700; cursor:pointer;\" onclick=\"selectStudioMusicMode('" + m[0] + "')\">" + m[1] + "</button>";
             }).join("") +
