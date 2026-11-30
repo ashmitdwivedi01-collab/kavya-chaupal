@@ -16863,9 +16863,33 @@ function renderStudioPane() {
   window.setStudioFilter = function(filterId) {
     var st = ensureStudioState();
     st.activeFilter = filterId || "none";
+    var cssVal = getFilterCss(st.activeFilter);
     var vid = document.getElementById("studio-live-preview-video");
-    if (vid) vid.style.filter = getFilterCss(st.activeFilter);
-    window.openChaupalStudioNow();
+    var bgv = document.getElementById("studio-live-preview-bg");
+    if (vid) {
+      vid.style.filter = cssVal;
+      if (vid.paused && st.cameraStream && vid.play) vid.play().catch(function() {});
+    }
+    if (bgv && st.cameraStream) {
+      bgv.style.filter = "blur(20px) brightness(0.42)" + (cssVal && cssVal !== "none" ? (" " + cssVal) : "");
+    }
+    var drawer = document.getElementById("studio-filter-drawer");
+    if (drawer) {
+      drawer.querySelectorAll("[data-filter-id]").forEach(function(btn) {
+        var isAct = btn.getAttribute("data-filter-id") === st.activeFilter;
+        btn.style.borderColor = isAct ? "#F7DC8B" : "rgba(255,255,255,0.25)";
+        btn.style.background = isAct ? "#8E4B0A" : "rgba(255,255,255,0.08)";
+      });
+    }
+    var chipBtn = document.getElementById("studio-chip-filter-btn");
+    if (chipBtn) {
+      chipBtn.style.background = (st.showFilterBar || st.activeFilter !== "none") ? "#8E4B0A" : "rgba(20,10,13,0.88)";
+      chipBtn.innerHTML = "🎨 फ़िल्टर" + (st.activeFilter !== "none" ? " ✓" : "");
+    }
+    if (typeof showToast === "function") {
+      var fObj = STUDIO_FILTERS.find(function(x) { return x.id === st.activeFilter; });
+      showToast("🎨 फ़िल्टर: " + (fObj ? fObj.label : "सामान्य"));
+    }
   };
 
   // ---------------- 5. ROYAL BACKGROUND MUSIC + WEBAUDIO MASTER MIXER ----------------
@@ -16988,27 +17012,46 @@ function renderStudioPane() {
   window.setStudioMusic = function(mode) {
     var st = ensureStudioState();
     st.activeMusic = mode || "off";
-    if (mode === "custom" && _customAudioEl && _customAudioEl.src) {
-      stopBackgroundMusic();
-      var ctx = ensureAudioMixer();
-      if (ctx && !_customAudioSource) {
-        try {
-          _customAudioSource = ctx.createMediaElementSource(_customAudioEl);
-          _customAudioSource.connect(_musicGain);
-        } catch (e) {}
+    try {
+      if (mode === "custom" && _customAudioEl && _customAudioEl.src) {
+        stopBackgroundMusic();
+        var ctx = ensureAudioMixer();
+        if (ctx && !_customAudioSource) {
+          try {
+            _customAudioSource = ctx.createMediaElementSource(_customAudioEl);
+            _customAudioSource.connect(_musicGain);
+          } catch (e) {}
+        }
+        _customAudioEl.volume = 1.0;
+        if (_musicGain) _musicGain.gain.value = Math.max(0.05, Math.min(1, Number(st.musicVolume || 0.35))) * 0.85;
+        _customAudioEl.loop = true;
+        _customAudioEl.play().catch(function() {});
+      } else {
+        startSynthMusic(st.activeMusic, st.musicVolume);
       }
-      _customAudioEl.volume = 1.0;
-      if (_musicGain) _musicGain.gain.value = Math.max(0.05, Math.min(1, Number(st.musicVolume || 0.35))) * 0.85;
-      _customAudioEl.loop = true;
-      _customAudioEl.play().catch(function() {});
-    } else {
-      startSynthMusic(st.activeMusic, st.musicVolume);
+    } catch (em) {}
+    // Keep video playback uninterrupted when toggling music
+    var vid = document.getElementById("studio-live-preview-video");
+    if (vid && st.cameraStream && vid.paused && vid.play) {
+      vid.play().catch(function() {});
+    }
+    var drawer = document.getElementById("studio-music-drawer");
+    if (drawer) {
+      drawer.querySelectorAll("[data-music-id]").forEach(function(btn) {
+        var isAct = btn.getAttribute("data-music-id") === st.activeMusic;
+        btn.style.borderColor = isAct ? "#F7DC8B" : "rgba(255,255,255,0.25)";
+        btn.style.background = isAct ? "#8E4B0A" : "rgba(255,255,255,0.08)";
+      });
+    }
+    var chipBtn = document.getElementById("studio-chip-music-btn");
+    if (chipBtn) {
+      chipBtn.style.background = (st.showMusicBar || st.activeMusic !== "off") ? "#8E4B0A" : "rgba(20,10,13,0.88)";
+      chipBtn.innerHTML = "🎵 म्यूज़िक" + (st.activeMusic !== "off" ? " ✓" : "");
     }
     if (typeof showToast === "function") {
-      var labels = { off: "🔇 बैकग्राउंड म्यूज़िक बंद", tanpura: "🪕 तानपुरा चालू (लाइव व रिकॉर्डिंग में मिक्स)", flute: "🪈 बाँसुरी चालू (लाइव व रिकॉर्डिंग में मिक्स)", mehfil: "🎶 महफ़िल संगीत चालू (लाइव व रिकॉर्डिंग में मिक्स)", custom: "🎵 कस्टम MP3 चालू" };
+      var labels = { off: "🔇 बैकग्राउंड म्यूज़िक बंद", tanpura: "🪕 तानपुरा चालू", flute: "🪈 बाँसुरी चालू", mehfil: "🎶 महफ़िल संगीत चालू", custom: "🎵 कस्टम MP3 चालू" };
       showToast(labels[st.activeMusic] || "🎵 म्यूज़िक अपडेट");
     }
-    window.openChaupalStudioNow();
   };
 
   window.setStudioMusicVolume = function(val) {
@@ -17679,17 +17722,24 @@ function renderStudioPane() {
     if (!pv) return;
     st = ensureStudioState();
     var isMirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
-    pv.style.transform = isMirror ? "scaleX(-1)" : "none";
-    pv.style.filter = getFilterCss(st.activeFilter);
+    var fCss = getFilterCss(st.activeFilter);
+    pv.style.filter = fCss;
 
     var vw = pv.videoWidth || 0;
     var vh = pv.videoHeight || 0;
     var isVertStage = (st.orientation === "vertical");
-    var isSensorLandscape = (vw && vh) ? (vw > vh) : true;
+    var phoneIsPortrait = (window.innerHeight >= window.innerWidth);
+    var isSensorPortrait = (vw && vh) ? (vh > vw) : false;
 
-    // Zero-zoom rule: Horizontal mode always defaults to no-zoom `contain` so wide-angle/normal framing
-    // is never cropped or zoomed in; Vertical mode only uses `cover` when explicitly enabled (`st.fullCover === true`).
-    var useNoZoomContain = (!isVertStage && st.fullCover !== true) || (st.fullCover === false) || (isVertStage && isSensorLandscape && st.fullCover !== true);
+    // Rule 1: Phone upright in Horizontal mode -> keep stage centered in middle with zero zoom;
+    // if front camera gives portrait buffer on a horizontal 16:9 stage, orient cleanly into horizontal view.
+    var needsHorizCorrection = (!isVertStage && isSensorPortrait && phoneIsPortrait);
+    var mirrorPart = isMirror ? "scaleX(-1)" : "";
+    var rotPart = needsHorizCorrection ? (isMirror ? " rotate(90deg) scale(0.72)" : " rotate(-90deg) scale(0.72)") : "";
+    pv.style.transform = (mirrorPart + rotPart).trim() || "none";
+
+    // Rule 2: Zero-zoom by default so framing never crops/zooms unless user explicitly activates fullCover
+    var useNoZoomContain = (!isVertStage && st.fullCover !== true) || (st.fullCover === false) || (isVertStage && !isSensorPortrait && st.fullCover !== true);
     pv.style.objectFit = useNoZoomContain ? "contain" : "cover";
 
     var bgv = document.getElementById("studio-live-preview-bg");
@@ -18630,23 +18680,23 @@ function renderStudioPane() {
       ? ("<div style=\"position:absolute; inset:0; pointer-events:none; z-index:10055; box-shadow:inset 0 0 70px rgba(0,0,0,0.52);" + (st.cinemaBars ? " border-top:22px solid #050203; border-bottom:22px solid #050203;" : "") + "\"></div>")
       : "";
 
-    // Filter Drawer (Directly Built-in)
+    // Filter Drawer (Directly Built-in, Zero Video Re-mount)
     var filterDrawerHtml = st.showFilterBar
-      ? ("<div class=\"kc-pro-chip-scroll\" style=\"padding:5px 7px; border-radius:10px; background:rgba(15,6,9,0.94); border:1px solid rgba(247,220,139,0.6);\">" +
+      ? ("<div id=\"studio-filter-drawer\" class=\"kc-pro-chip-scroll\" style=\"padding:5px 7px; border-radius:10px; background:rgba(15,6,9,0.94); border:1px solid rgba(247,220,139,0.6);\">" +
           STUDIO_FILTERS.map(function(f) {
             var act = st.activeFilter === f.id;
-            return "<button type=\"button\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; cursor:pointer;\" onclick=\"setStudioFilter('" + f.id + "')\">" + f.label + "</button>";
+            return "<button type=\"button\" data-filter-id=\"" + f.id + "\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; cursor:pointer;\" onclick=\"setStudioFilter('" + f.id + "')\">" + f.label + "</button>";
           }).join("") +
         "</div>")
       : "";
 
-    // Music Drawer (Directly Built-in)
+    // Music Drawer (Directly Built-in, Zero Video Re-mount)
     var musicDrawerHtml = st.showMusicBar
-      ? ("<div style=\"display:flex; flex-direction:column; gap:5px; padding:6px 8px; border-radius:10px; background:rgba(15,6,9,0.95); border:1px solid rgba(247,220,139,0.6); color:#FFFDF7;\">" +
+      ? ("<div id=\"studio-music-drawer\" style=\"display:flex; flex-direction:column; gap:5px; padding:6px 8px; border-radius:10px; background:rgba(15,6,9,0.95); border:1px solid rgba(247,220,139,0.6); color:#FFFDF7;\">" +
           "<div class=\"kc-pro-chip-scroll\" style=\"align-items:center;\">" +
             [["off","🔇 बंद"],["tanpura","🪕 तानपुरा"],["flute","🪈 बाँसुरी"],["mehfil","🎶 महफ़िल"]].map(function(m) {
               var act = st.activeMusic === m[0];
-              return "<button type=\"button\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; cursor:pointer;\" onclick=\"setStudioMusic('" + m[0] + "')\">" + m[1] + "</button>";
+              return "<button type=\"button\" data-music-id=\"" + m[0] + "\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; cursor:pointer;\" onclick=\"setStudioMusic('" + m[0] + "')\">" + m[1] + "</button>";
             }).join("") +
             "<label style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid #F7DC8B; background:rgba(142,75,10,0.45); color:#FCE49C; cursor:pointer;\">📂 MP3 चुनें<input type=\"file\" accept=\"audio/*\" style=\"display:none;\" onchange=\"handleStudioCustomMusicFile(this)\" /></label>" +
           "</div>" +
@@ -18769,8 +18819,8 @@ function renderStudioPane() {
                 (!st.isLiveOnApp
                   ? ("<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.isStudioRecording ? "#DC2626" : "rgba(91,17,24,0.92)") + "; color:#FFFDF7; border:1px solid #F7DC8B; font-weight:800;\" onclick=\"toggleStandaloneStudioRecord()\">" + (st.isStudioRecording ? "⏹️ रिकॉर्ड रोकें" : "🎥 वीडियो रिकॉर्ड") + "</button>")
                   : "") +
-                "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showFilterBar || st.activeFilter !== "none" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showFilterBar=!window.chaupalStudioState.showFilterBar; window.chaupalStudioState.showMusicBar=false; openChaupalStudioNow();\">🎨 फ़िल्टर" + (st.activeFilter !== "none" ? " ✓" : "") + "</button>" +
-                "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showMusicBar || st.activeMusic !== "off" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showMusicBar=!window.chaupalStudioState.showMusicBar; window.chaupalStudioState.showFilterBar=false; openChaupalStudioNow();\">🎵 म्यूज़िक" + (st.activeMusic !== "off" ? " ✓" : "") + "</button>" +
+                "<button type=\"button\" id=\"studio-chip-filter-btn\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showFilterBar || st.activeFilter !== "none" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showFilterBar=!window.chaupalStudioState.showFilterBar; window.chaupalStudioState.showMusicBar=false; openChaupalStudioNow();\">🎨 फ़िल्टर" + (st.activeFilter !== "none" ? " ✓" : "") + "</button>" +
+                "<button type=\"button\" id=\"studio-chip-music-btn\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showMusicBar || st.activeMusic !== "off" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showMusicBar=!window.chaupalStudioState.showMusicBar; window.chaupalStudioState.showFilterBar=false; openChaupalStudioNow();\">🎵 म्यूज़िक" + (st.activeMusic !== "off" ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showTeleprompter ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showTeleprompter=!window.chaupalStudioState.showTeleprompter; openChaupalStudioNow();\">📜 प्रॉम्प्टर" + (st.showTeleprompter ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.cinemaBars ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.cinemaBars=!window.chaupalStudioState.cinemaBars; openChaupalStudioNow();\">🎬 सिनेमा बार" + (st.cinemaBars ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showRoyalBadge !== false ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showRoyalBadge=(window.chaupalStudioState.showRoyalBadge===false); openChaupalStudioNow();\">👑 शाही बैज" + (st.showRoyalBadge !== false ? " ✓" : "") + "</button>" +
