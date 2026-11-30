@@ -16881,13 +16881,16 @@ function renderStudioPane() {
 
   // ---------------- 4. 8K CINEMATIC FILTERS ----------------
   var STUDIO_FILTERS = [
-    { id: "cinema8k", label: "🎬 8K सिनेमा", css: "contrast(1.13) saturate(1.22) brightness(1.04) sepia(0.06)" },
+    { id: "cinema8k", label: "🎬 8K सिनेमा", css: "contrast(1.14) saturate(1.24) brightness(1.04) sepia(0.06)" },
     { id: "none", label: "सामान्य", css: "none" },
     { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.20) saturate(1.25) contrast(1.08) brightness(1.04)" },
     { id: "golden", label: "🪔 सुनहरी आभा", css: "sepia(0.28) hue-rotate(-6deg) saturate(1.32) brightness(1.05)" },
     { id: "soft", label: "🌸 कोमल पोर्ट्रेट", css: "brightness(1.08) contrast(0.96) saturate(1.14)" },
     { id: "vintage", label: "🕯️ महफ़िल विंटेज", css: "sepia(0.45) contrast(1.10) brightness(0.97)" },
-    { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(1) contrast(1.22) brightness(1.02)" }
+    { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(1) contrast(1.22) brightness(1.02)" },
+    { id: "emerald", label: "🌿 शाही पन्ना", css: "hue-rotate(18deg) saturate(1.24) contrast(1.07)" },
+    { id: "crimson", label: "🌹 केसरिया-रुद्राक्ष", css: "sepia(0.32) saturate(1.38) contrast(1.10) brightness(1.02)" },
+    { id: "twilight", label: "🌙 संध्या गोधूलि", css: "hue-rotate(-18deg) saturate(1.18) contrast(1.09) brightness(0.99)" }
   ];
 
   function getFilterCss(id) {
@@ -17044,15 +17047,21 @@ function renderStudioPane() {
       lfo.start();
       _musicNodes.push(lfo);
 
-      var freqs = mode === "tanpura" ? [130.81, 196.0, 261.63, 261.63]
-                : mode === "flute" ? [261.63, 329.63, 392.0, 523.25]
-                : [174.61, 220.0, 261.63, 329.63];
-      var waveType = mode === "tanpura" ? "sawtooth" : "sine";
+      var chordMap = {
+        tanpura: [130.81, 196.0, 261.63, 261.63],
+        flute: [261.63, 329.63, 392.0, 523.25],
+        mehfil: [174.61, 220.0, 261.63, 329.63],
+        sitar: [146.83, 220.0, 293.66, 440.0],
+        harmonium: [196.0, 246.94, 293.66, 392.0],
+        rain: [164.81, 246.94, 329.63, 493.88]
+      };
+      var freqs = chordMap[mode] || [174.61, 220.0, 261.63, 329.63];
+      var waveType = (mode === "tanpura" || mode === "sitar") ? "sawtooth" : "sine";
 
       freqs.forEach(function(hz, idx) {
         var osc = ctx.createOscillator();
         var subGain = ctx.createGain();
-        osc.type = (mode === "tanpura" && idx > 1) ? "triangle" : waveType;
+        osc.type = (idx > 1) ? "triangle" : waveType;
         osc.frequency.value = hz;
         subGain.gain.value = idx === 0 ? 0.38 : 0.22;
         lfoGain.connect(subGain.gain);
@@ -17087,7 +17096,7 @@ function renderStudioPane() {
     var st = ensureStudioState();
     st.activeMusic = mode || "off";
     try {
-      if (mode === "custom" && _customAudioEl && _customAudioEl.src) {
+      if (st.activeMusic === "custom" && _customAudioEl && _customAudioEl.src) {
         stopBackgroundMusic();
         var ctx = ensureAudioMixer();
         if (ctx && !_customAudioSource) {
@@ -17104,7 +17113,6 @@ function renderStudioPane() {
         startSynthMusic(st.activeMusic, st.musicVolume);
       }
     } catch (em) {}
-    // Keep video playback uninterrupted when toggling music
     var vid = document.getElementById("studio-live-preview-video");
     if (vid && st.cameraStream && vid.paused && vid.play) {
       vid.play().catch(function() {});
@@ -17123,9 +17131,23 @@ function renderStudioPane() {
       chipBtn.innerHTML = "🎵 म्यूज़िक" + (st.activeMusic !== "off" ? " ✓" : "");
     }
     if (typeof showToast === "function") {
-      var labels = { off: "🔇 बैकग्राउंड म्यूज़िक बंद", tanpura: "🪕 तानपुरा चालू", flute: "🪈 बाँसुरी चालू", mehfil: "🎶 महफ़िल संगीत चालू", custom: "🎵 कस्टम MP3 चालू" };
+      var labels = {
+        off: "🔇 बैकग्राउंड म्यूज़िक बंद",
+        tanpura: "🪕 तानपुरा चालू",
+        flute: "🪈 बाँसुरी चालू",
+        mehfil: "🎶 महफ़िल संगीत चालू",
+        sitar: "🎸 सितार राग चालू",
+        harmonium: "🎹 हारमोनियम स्वर चालू",
+        rain: "🌧️ वर्षा-प्रकृति धुन चालू",
+        custom: "🎵 कस्टम MP3 चालू"
+      };
       showToast(labels[st.activeMusic] || "🎵 म्यूज़िक अपडेट");
     }
+  };
+
+  // Alias so music drawer buttons work reliably even if called as selectStudioMusicMode
+  window.selectStudioMusicMode = function(mode) {
+    return window.setStudioMusic(mode);
   };
 
   window.setStudioMusicVolume = function(val) {
@@ -18772,7 +18794,7 @@ function renderStudioPane() {
     // Music Drawer (Directly Built-in, Zero Video Re-mount)
         var musicDrawerHtml = "<div id=\"studio-music-drawer\" style=\"display:" + (st.showMusicBar ? "flex" : "none") + "; flex-direction:column; gap:5px; padding:6px 8px; border-radius:10px; background:rgba(15,6,9,0.95); border:1px solid rgba(247,220,139,0.6); color:#FFFDF7;\">" +
           "<div class=\"kc-pro-chip-scroll\">" +
-            [["off","🔇 बंद"],["tanpura","🪕 तानपुरा"],["flute","🪈 बाँसुरी"],["mehfil","🎶 महफ़िल"]].map(function(m) {
+            [["off","🔇 बंद"],["tanpura","🪕 तानपुरा"],["flute","🪈 बाँसुरी"],["mehfil","🎶 महफ़िल"],["sitar","🎸 सितार"],["harmonium","🎹 हारमोनियम"],["rain","🌧️ वर्षा धुन"]].map(function(m) {
               var act = st.activeMusic === m[0];
               return "<button type=\"button\" data-music-id=\"" + m[0] + "\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; font-weight:700; cursor:pointer;\" onclick=\"selectStudioMusicMode('" + m[0] + "')\">" + m[1] + "</button>";
             }).join("") +
