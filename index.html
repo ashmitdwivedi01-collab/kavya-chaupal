@@ -16513,7 +16513,7 @@ function renderStudioPane() {
   align-items: center;
   justify-content: center;
 }
-#studio-live-stage-box.stage-fullscreen .kc-stage-canvas-frame {
+#studio-live-stage-box .kc-stage-canvas-frame {
   position: relative;
   width: 100%;
   height: 100%;
@@ -17848,16 +17848,20 @@ function renderStudioPane() {
       return Promise.resolve(false);
     }
 
-    // YouTube-style Native Aspect Ratio Request (prevents Android Chrome from returning 1280x720 in 9:16 mode!)
-    var videoConstraints = isVert
-      ? { aspectRatio: { ideal: 9 / 16 }, width: { ideal: 720, max: 1080 }, height: { ideal: 1280, max: 1920 }, frameRate: { ideal: 24, max: 30 } }
-      : { aspectRatio: { ideal: 16 / 9 }, width: { ideal: 1280, max: 1920 }, height: { ideal: 720, max: 1080 }, frameRate: { ideal: 24, max: 30 } };
+    // True Native Portrait (9:16) / Landscape (16:9) Cascade — NO `max` constraint so Android Chrome never throws OverconstrainedError!
+    var baseSrc = st.selectedVideoDeviceId
+      ? { deviceId: { exact: st.selectedVideoDeviceId } }
+      : { facingMode: { ideal: st.facingMode || "user" } };
 
-    if (st.selectedVideoDeviceId) {
-      videoConstraints.deviceId = { exact: st.selectedVideoDeviceId };
-    } else {
-      videoConstraints.facingMode = { ideal: st.facingMode || "user" };
-    }
+    var tier1Video = Object.assign({}, baseSrc, isVert
+      ? { aspectRatio: { ideal: 9 / 16 }, width: { ideal: 720 }, height: { ideal: 1280 }, resizeMode: "crop-and-scale", frameRate: { ideal: 30 } }
+      : { aspectRatio: { ideal: 16 / 9 }, width: { ideal: 1280 }, height: { ideal: 720 }, resizeMode: "crop-and-scale", frameRate: { ideal: 30 } });
+
+    var tier2Video = Object.assign({}, baseSrc, isVert
+      ? { aspectRatio: { ideal: 9 / 16 }, width: { ideal: 720 }, height: { ideal: 1280 } }
+      : { aspectRatio: { ideal: 16 / 9 }, width: { ideal: 1280 }, height: { ideal: 720 } });
+
+    var tier3Video = Object.assign({}, baseSrc, { aspectRatio: { ideal: isVert ? (9 / 16) : (16 / 9) } });
 
     var audioConstraints = {
       echoCancellation: true,
@@ -17868,9 +17872,15 @@ function renderStudioPane() {
       audioConstraints.deviceId = { exact: st.selectedAudioDeviceId };
     }
 
-    return navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: audioConstraints })
+    return navigator.mediaDevices.getUserMedia({ video: tier1Video, audio: audioConstraints })
       .catch(function() {
-        return navigator.mediaDevices.getUserMedia({ video: true, audio: !st.isMicMuted });
+        return navigator.mediaDevices.getUserMedia({ video: tier2Video, audio: audioConstraints });
+      })
+      .catch(function() {
+        return navigator.mediaDevices.getUserMedia({ video: tier3Video, audio: !st.isMicMuted });
+      })
+      .catch(function() {
+        return navigator.mediaDevices.getUserMedia({ video: baseSrc, audio: !st.isMicMuted });
       })
       .then(function(stream) {
         st.cameraStream = stream;
@@ -17878,26 +17888,43 @@ function renderStudioPane() {
           stream.getAudioTracks().forEach(function(tr) { tr.enabled = false; });
         }
         var vTr = stream.getVideoTracks && stream.getVideoTracks()[0];
-        var gs = (vTr && vTr.getSettings) ? vTr.getSettings() : {};
-        var rw = gs.width || 0, rh = gs.height || 0;
-        // If Android Chrome still returned landscape while user requested 9:16, nudge track constraints to true 9:16
-        if (vTr && vTr.applyConstraints && isVert && rw > rh) {
-          vTr.applyConstraints({ aspectRatio: { ideal: 9 / 16 }, width: { ideal: 720 }, height: { ideal: 1280 } }).then(function() {
-            var pvNow = document.getElementById("studio-live-preview-video");
-            if (pvNow) applySmartStudioVideoFit(pvNow, st);
-          }).catch(function() {});
-        }
-        var resTag = (rw && rh) ? (" (" + rw + "×" + rh + ")") : "";
         var hasAudio = stream.getAudioTracks && stream.getAudioTracks().length > 0;
         var camLabel = st.selectedVideoDeviceId ? "vMix/कस्टम कैमरा" : ((st.facingMode === "environment") ? "बैक कैमरा" : "फ़्रंट कैमरा");
         var micLabel = st.isMicMuted ? "माइक म्यूट" : (hasAudio ? "माइक चालू" : "माइक उपलब्ध नहीं");
-        var isPhonePortrait = window.innerHeight > window.innerWidth;
-        var tiltTip = (!isVert && isPhonePortrait) ? " • 💡 फ़ोन टेढ़ा करें" : "";
-        st.mediaStatusText = (isVert ? "📱 वर्टिकल 9:16" : "🖥️ होरिजेंटल 16:9") + resTag + " • " + camLabel + " • " + micLabel + tiltTip + (st.isLiveOnApp ? " • 🔴 LIVE जारी" : "");
+
+        var updateRealResLabel = function(w, h) {
+          var resTag = (w && h) ? (" (" + w + "×" + h + ")") : "";
+          var isPhonePortrait = window.innerHeight > window.innerWidth;
+          var tiltTip = (!isVert && isPhonePortrait) ? " • 💡 फ़ोन टेढ़ा करें" : "";
+          st.mediaStatusText = (isVert ? "📱 वर्टिकल 9:16" : "🖥️ होरिजेंटल 16:9") + resTag + " • " + camLabel + " • " + micLabel + tiltTip + (st.isLiveOnApp ? " • 🔴 LIVE जारी" : "");
+          var sEl = document.getElementById("studio-live-media-status");
+          if (sEl) sEl.textContent = st.mediaStatusText;
+        };
+
+        var gs = (vTr && vTr.getSettings) ? vTr.getSettings() : {};
+        updateRealResLabel(gs.width || 0, gs.height || 0);
 
         attachVideoStream(st);
-        var statusEl2 = document.getElementById("studio-live-media-status");
-        if (statusEl2) statusEl2.textContent = st.mediaStatusText;
+        var pvEl = document.getElementById("studio-live-preview-video");
+        if (pvEl) {
+          pvEl.onloadedmetadata = function() {
+            var vw = pvEl.videoWidth || 0;
+            var vh = pvEl.videoHeight || 0;
+            if (vw && vh) updateRealResLabel(vw, vh);
+            applySmartStudioVideoFit(pvEl, st);
+            // If sensor STILL gave landscape in vertical mode, try one explicit crop-and-scale nudge
+            if (isVert && vw > vh && vTr && vTr.applyConstraints) {
+              vTr.applyConstraints({ aspectRatio: { exact: 9 / 16 }, resizeMode: "crop-and-scale" })
+                .catch(function() { return vTr.applyConstraints({ aspectRatio: 9 / 16 }); })
+                .then(function() {
+                  setTimeout(function() {
+                    if (pvEl.videoWidth && pvEl.videoHeight) updateRealResLabel(pvEl.videoWidth, pvEl.videoHeight);
+                    applySmartStudioVideoFit(pvEl, st);
+                  }, 180);
+                }).catch(function() {});
+            }
+          };
+        }
         var phEl = document.getElementById("studio-stage-placeholder");
         if (phEl) phEl.style.display = "none";
 
