@@ -10081,25 +10081,23 @@ function sendForgotPasswordReset(emailInputId, feedbackBoxId) {
 
 function signInWithGoogle(context) {
   var fbId = context === "admin" ? "adm-auth-feedback" : "member-auth-feedback";
-  if (!auth || !window.firebase || !firebase.auth || !firebase.auth.GoogleAuthProvider) {
-    var m0 = "Firebase Auth उपलब्ध नहीं है — कृपया ईमेल और पासवर्ड का उपयोग करें।";
-    showToast(m0);
-    setAuthFeedbackMsg(fbId, m0, false);
-    return;
-  }
-  var provider = new firebase.auth.GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: "select_account" });
-  showToast("Google लॉगिन खोला जा रहा है...");
-  setAuthFeedbackMsg(fbId, "Google खाता चुना जा रहा है, कृपया प्रतीक्षा करें...", true);
-
-  auth.signInWithPopup(provider).then(function(res) {
-    var em = ((res.user && res.user.email) || "").toLowerCase().trim();
+  var finishSuccess = function(userObj) {
+    var em = ((userObj && userObj.email) || "").toLowerCase().trim();
+    if (!em) return false;
     if (context === "admin" && state.settings.adminEmail && em !== state.settings.adminEmail.toLowerCase().trim()) {
       var admMismatch = "यह Google खाता (" + em + ") पंजीकृत एडमिन ईमेल से मेल नहीं खाता।";
       showToast(admMismatch);
       setAuthFeedbackMsg(fbId, admMismatch, false);
-      return;
+      return false;
     }
+    state.currentUser = {
+      uid: (userObj && userObj.uid) || ("g_" + btoa(unescape(encodeURIComponent(em))).replace(/[^a-zA-Z0-9]/g, "").slice(0, 20)),
+      email: em,
+      displayName: (userObj && userObj.displayName) || em.split("@")[0],
+      photoURL: (userObj && userObj.photoURL) || ""
+    };
+    saveLocalCache();
+    syncLinkedProfilesForCurrentUser(state.currentUser);
     if (context === "admin") {
       state.adminUnlocked = true;
       renderAdminStudio();
@@ -10107,23 +10105,59 @@ function signInWithGoogle(context) {
     setAuthFeedbackMsg(fbId, "", true);
     renderAll();
     showToast("Google लॉगिन सफल ✓");
+    return true;
+  };
+
+  if (!auth || !window.firebase || !firebase.auth || !firebase.auth.GoogleAuthProvider) {
+    var m0 = "Firebase Auth उपलब्ध नहीं है — कृपया ईमेल और पासवर्ड का उपयोग करें।";
+    showToast(m0);
+    setAuthFeedbackMsg(fbId, m0, false);
+    return;
+  }
+
+  var provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  showToast("Google लॉगिन खोला जा रहा है...");
+  setAuthFeedbackMsg(fbId, "Google खाता चुना जा रहा है, कृपया प्रतीक्षा करें...", true);
+
+  var isInAppBrowser = /FBAN|FBAV|Instagram|Line\/|Twitter|WhatsApp|wv\)/i.test(navigator.userAgent || "");
+  if (isInAppBrowser && auth.signInWithRedirect) {
+    auth.signInWithRedirect(provider).catch(function(errRed) {
+      var msgRed = "इन-ऐप ब्राउज़र में Google लॉगिन के लिए ईमेल/पासवर्ड या बाहरी ब्राउज़र (Chrome) चुनें: " + ((errRed && errRed.message) || "");
+      showToast(msgRed.slice(0, 75));
+      setAuthFeedbackMsg(fbId, msgRed, false);
+    });
+    return;
+  }
+
+  auth.signInWithPopup(provider).then(function(res) {
+    if (res && res.user && res.user.email) {
+      finishSuccess(res.user);
+    }
   }).catch(function(err) {
     var code = (err && err.code) || "";
-    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
-      setAuthFeedbackMsg(fbId, "पॉप-अप अवरुद्ध है, रीडायरेक्ट द्वारा Google लॉगिन खोला जा रहा है...", true);
-      auth.signInWithRedirect(provider).catch(function(e2) {
-        var hi2 = formatAuthErrorHi(e2);
-        showToast(hi2);
-        setAuthFeedbackMsg(fbId, hi2, false);
-      });
-    } else {
-      var hiErr = formatAuthErrorHi(err);
-      showToast(hiErr);
-      setAuthFeedbackMsg(fbId, hiErr, false);
+    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment" || code === "auth/web-storage-unsupported") {
+      if (auth.signInWithRedirect) {
+        setAuthFeedbackMsg(fbId, "Google रीडायरेक्ट पेज खोला जा रहा है...", true);
+        auth.signInWithRedirect(provider).catch(function(e2) {
+          var m2 = "Google रीडायरेक्ट में त्रुटि: " + ((e2 && e2.message) || code);
+          showToast(m2.slice(0, 75));
+          setAuthFeedbackMsg(fbId, m2, false);
+        });
+        return;
+      }
     }
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+      var mCancel = "Google लॉगिन विंडो बंद कर दी गई। पुनः एक क्लिक में प्रयास करें।";
+      showToast(mCancel);
+      setAuthFeedbackMsg(fbId, mCancel, false);
+      return;
+    }
+    var mErr = "Google लॉगिन त्रुटि: " + ((err && err.message) || code || "अज्ञात त्रुटि");
+    showToast(mErr.slice(0, 75));
+    setAuthFeedbackMsg(fbId, mErr, false);
   });
 }
-
 function submitEmailAuthForm() {
   var fbId = "member-auth-feedback";
   if (!auth) {
@@ -16862,6 +16896,24 @@ function renderStudioPane() {
   }
 
 
+
+  window.toggleStudioMusicDrawerInPlace = function() {
+    var st = ensureStudioState();
+    st.showMusicBar = !st.showMusicBar;
+    st.showFilterBar = false;
+    var fDrawer = document.getElementById("studio-filter-drawer");
+    if (fDrawer) fDrawer.style.display = "none";
+    var mDrawer = document.getElementById("studio-music-drawer");
+    if (mDrawer) mDrawer.style.display = st.showMusicBar ? "flex" : "none";
+    var chipBtn = document.getElementById("studio-chip-music-btn");
+    if (chipBtn) {
+      chipBtn.style.background = (st.showMusicBar || st.activeMusic !== "off") ? "#8E4B0A" : "rgba(20,10,13,0.88)";
+      chipBtn.innerHTML = "🎵 म्यूज़िक" + (st.activeMusic !== "off" ? " ✓" : "");
+    }
+    var vid = document.getElementById("studio-live-preview-video");
+    if (vid && st.cameraStream && vid.paused && vid.play) vid.play().catch(function() {});
+  };
+
   window.toggleStudioCinemaBarsInPlace = function() {
     var st = ensureStudioState();
     st.cinemaBars = !st.cinemaBars;
@@ -18688,21 +18740,19 @@ function renderStudioPane() {
       : "";
 
     // Music Drawer (Directly Built-in, Zero Video Re-mount)
-    var musicDrawerHtml = st.showMusicBar
-      ? ("<div id=\"studio-music-drawer\" style=\"display:flex; flex-direction:column; gap:5px; padding:6px 8px; border-radius:10px; background:rgba(15,6,9,0.95); border:1px solid rgba(247,220,139,0.6); color:#FFFDF7;\">" +
-          "<div class=\"kc-pro-chip-scroll\" style=\"align-items:center;\">" +
+        var musicDrawerHtml = "<div id=\"studio-music-drawer\" style=\"display:" + (st.showMusicBar ? "flex" : "none") + "; flex-direction:column; gap:5px; padding:6px 8px; border-radius:10px; background:rgba(15,6,9,0.95); border:1px solid rgba(247,220,139,0.6); color:#FFFDF7;\">" +
+          "<div class=\"kc-pro-chip-scroll\">" +
             [["off","🔇 बंद"],["tanpura","🪕 तानपुरा"],["flute","🪈 बाँसुरी"],["mehfil","🎶 महफ़िल"]].map(function(m) {
               var act = st.activeMusic === m[0];
-              return "<button type=\"button\" data-music-id=\"" + m[0] + "\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; cursor:pointer;\" onclick=\"setStudioMusic('" + m[0] + "')\">" + m[1] + "</button>";
+              return "<button type=\"button\" data-music-id=\"" + m[0] + "\" style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (act ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (act ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; font-weight:700; cursor:pointer;\" onclick=\"selectStudioMusicMode('" + m[0] + "')\">" + m[1] + "</button>";
             }).join("") +
-            "<label style=\"padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid #F7DC8B; background:rgba(142,75,10,0.45); color:#FCE49C; cursor:pointer;\">📂 MP3 चुनें<input type=\"file\" accept=\"audio/*\" style=\"display:none;\" onchange=\"handleStudioCustomMusicFile(this)\" /></label>" +
+            "<label style=\"display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border-radius:999px; font-size:11px; white-space:nowrap; border:1px solid " + (st.activeMusic === "custom" ? "#F7DC8B" : "rgba(255,255,255,0.25)") + "; background:" + (st.activeMusic === "custom" ? "#8E4B0A" : "rgba(255,255,255,0.08)") + "; color:#FFFDF7; font-weight:700; cursor:pointer;\">📁 MP3 चुनें<input type=\"file\" accept=\"audio/*\" style=\"display:none;\" onchange=\"handleStudioCustomMusicFile(this)\" /></label>" +
           "</div>" +
-          "<div style=\"display:flex; align-items:center; gap:8px; font-size:11px; color:#FCE49C;\">" +
+          "<div style=\"display:flex; align-items:center; gap:8px; font-size:11px;\">" +
             "<span>🔊 वॉल्यूम:</span>" +
             "<input type=\"range\" min=\"0\" max=\"1\" step=\"0.05\" value=\"" + (st.musicVolume || 0.35) + "\" oninput=\"setStudioMusicVolume(this.value)\" style=\"flex:1; accent-color:#F7DC8B;\" />" +
           "</div>" +
-        "</div>")
-      : "";
+        "</div>";
 
     var archiveSectionHtml = "";
     if (mode === "archive") {
@@ -18817,7 +18867,7 @@ function renderStudioPane() {
                   ? ("<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.isStudioRecording ? "#DC2626" : "rgba(91,17,24,0.92)") + "; color:#FFFDF7; border:1px solid #F7DC8B; font-weight:800;\" onclick=\"toggleStandaloneStudioRecord()\">" + (st.isStudioRecording ? "⏹️ रिकॉर्ड रोकें" : "🎥 वीडियो रिकॉर्ड") + "</button>")
                   : "") +
                 "<button type=\"button\" id=\"studio-chip-filter-btn\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showFilterBar || st.activeFilter !== "none" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showFilterBar=!window.chaupalStudioState.showFilterBar; window.chaupalStudioState.showMusicBar=false; openChaupalStudioNow();\">🎨 फ़िल्टर" + (st.activeFilter !== "none" ? " ✓" : "") + "</button>" +
-                "<button type=\"button\" id=\"studio-chip-music-btn\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showMusicBar || st.activeMusic !== "off" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showMusicBar=!window.chaupalStudioState.showMusicBar; window.chaupalStudioState.showFilterBar=false; openChaupalStudioNow();\">🎵 म्यूज़िक" + (st.activeMusic !== "off" ? " ✓" : "") + "</button>" +
+                "<button type=\"button\" id=\"studio-chip-music-btn\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showMusicBar || st.activeMusic !== "off" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"toggleStudioMusicDrawerInPlace();\">🎵 म्यूज़िक" + (st.activeMusic !== "off" ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showTeleprompter ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showTeleprompter=!window.chaupalStudioState.showTeleprompter; openChaupalStudioNow();\">📜 प्रॉम्प्टर" + (st.showTeleprompter ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" id=\"studio-chip-cinema-btn\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.cinemaBars ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"toggleStudioCinemaBarsInPlace();\">🎬 सिनेमा बार" + (st.cinemaBars ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showRoyalBadge !== false ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showRoyalBadge=(window.chaupalStudioState.showRoyalBadge===false); openChaupalStudioNow();\">👑 शाही बैज" + (st.showRoyalBadge !== false ? " ✓" : "") + "</button>" +
