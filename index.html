@@ -17512,32 +17512,17 @@ function renderStudioPane() {
       var isMirror = (!stNow.selectedVideoDeviceId && (stNow.facingMode || "user") === "user");
       var fCss = getFilterCss(stNow.activeFilter);
 
-      var useFullBleed = (stNow.fullCover !== false);
-      if (!useFullBleed && ratioDiff > 1.08) {
-        var fgScale = Math.min(cw / vw, ch / vh);
-        var fgW = vw * fgScale, fgH = vh * fgScale;
-        var fgX = (cw - fgW) / 2, fgY = (ch - fgH) / 2;
-        _compCtx.save();
-        if (isMirror) {
-          _compCtx.translate(fgX + fgW, fgY);
-          _compCtx.scale(-1, 1);
-          _compCtx.drawImage(pv, 0, 0, fgW, fgH);
-        } else {
-          _compCtx.drawImage(pv, fgX, fgY, fgW, fgH);
-        }
-        _compCtx.restore();
-      } else {
-        var rotDeg = Number(stNow.manualRotDeg || 0) % 360;
-        var useFitContain = (stNow.orientation === "horizontal" && stNow.fullCover !== true);
-        var scale = useFitContain ? Math.min(cw / vw, ch / vh) : Math.max(cw / vw, ch / vh);
-        var dw = vw * scale, dh = vh * scale;
-        _compCtx.save();
-        _compCtx.translate(cw / 2, ch / 2);
-        if (rotDeg) _compCtx.rotate((rotDeg * Math.PI) / 180);
-        if (isMirror) _compCtx.scale(-1, 1);
-        _compCtx.drawImage(pv, -dw / 2, -dh / 2, dw, dh);
-        _compCtx.restore();
-      }
+      var rotDeg = Number(stNow.manualRotDeg || 0) % 360;
+      var isHorizMode = (stNow.orientation !== "vertical");
+      var useFitContain = isHorizMode ? (stNow.fullCover === false) : (stNow.fullCover === false && ratioDiff > 1.08);
+      var scale = useFitContain ? Math.min(cw / vw, ch / vh) : Math.max(cw / vw, ch / vh);
+      var dw = vw * scale, dh = vh * scale;
+      _compCtx.save();
+      _compCtx.translate(cw / 2, ch / 2);
+      if (rotDeg) _compCtx.rotate((rotDeg * Math.PI) / 180);
+      if (isMirror) _compCtx.scale(-1, 1);
+      _compCtx.drawImage(pv, -dw / 2, -dh / 2, dw, dh);
+      _compCtx.restore();
     }
     _compCtx.restore();
 
@@ -18035,9 +18020,8 @@ function renderStudioPane() {
     }
     pv.style.transform = parts.length ? parts.join(" ") : "none";
 
-    // Horizontal mode defaults to wide uncropped view (`contain` unless `fullCover === true`),
-    // while vertical mode defaults to `cover` unless `fullCover === false`.
-    var useCover = isVertStage ? (st.fullCover !== false) : (st.fullCover === true);
+    // Both horizontal and vertical modes fill the frame cleanly by default unless fullCover === false
+    var useCover = (st.fullCover !== false);
     pv.style.objectFit = useCover ? "cover" : "contain";
 
     if (st.cameraStream && pv.paused && typeof pv.play === "function") {
@@ -19257,25 +19241,41 @@ function renderStudioPane() {
         applySmartStudioVideoFit(pv, stNow);
       }
     };
+    var _lastDetectedOri = null;
     var _syncDeviceOrientation = function() {
       try {
         var stNow = ensureStudioState();
         var studioPane = document.getElementById("manch-studio");
         var isStudioVisible = !!(studioPane && studioPane.style.display !== "none");
         var ang = getDeviceAngleDeg();
-        var phoneIsLandscape = (window.innerWidth > window.innerHeight) || (ang === 90 || ang === 270);
+        var isLandscapeByAngle = (ang === 90 || ang === 270);
+        var isLandscapeByViewport = window.innerWidth > window.innerHeight;
+        var phoneIsLandscape = isLandscapeByAngle || isLandscapeByViewport;
+        var detectedOri = phoneIsLandscape ? "horizontal" : "vertical";
         var modeChanged = false;
 
-        // If user is in horizontal mode and tilts phone landscape, keep horizontal wide framing
-        // and expand to full-screen smoothly; if they had not manually locked vertical, switch to horizontal on tilt.
-        if (phoneIsLandscape && stNow.orientation !== "horizontal" && !stNow._manualOriLock) {
-          stNow.orientation = "horizontal";
-          modeChanged = true;
+        // Auto-switch between horizontal (phone held sideways) and vertical (phone held upright)
+        // whenever physical device orientation changes, while still allowing manual override.
+        if (_lastDetectedOri !== null && _lastDetectedOri !== detectedOri) {
+          stNow._manualOriLock = false;
+          stNow._manualFsLock = false;
         }
+        _lastDetectedOri = detectedOri;
+
+        if (!stNow._manualOriLock && stNow.orientation !== detectedOri) {
+          stNow.orientation = detectedOri;
+          stNow.fullCover = true;
+          modeChanged = true;
+          if (isStudioVisible && stNow.cameraStream && typeof window.startCameraPreview === "function") {
+            window.startCameraPreview(stNow.facingMode, true).then(function() {
+              if (typeof window.openChaupalStudioNow === "function") window.openChaupalStudioNow();
+            });
+          }
+        }
+
         if (stNow.orientation === "horizontal" && isStudioVisible) {
-          if (phoneIsLandscape && !stNow.liveFullscreen) {
+          if (phoneIsLandscape && !stNow.liveFullscreen && !stNow._manualFsLock) {
             stNow.liveFullscreen = true;
-            if (stNow.fullCover === undefined) stNow.fullCover = false;
             modeChanged = true;
           } else if (!phoneIsLandscape && stNow.liveFullscreen && !stNow._manualFsLock) {
             stNow.liveFullscreen = false;
@@ -19284,8 +19284,8 @@ function renderStudioPane() {
         }
         var pvNow = document.getElementById("studio-live-preview-video");
         if (pvNow) applySmartStudioVideoFit(pvNow, stNow);
-        if (modeChanged && isStudioVisible) {
-          _applySmoothStageMode(stNow);
+        if (modeChanged && isStudioVisible && typeof window.openChaupalStudioNow === "function") {
+          window.openChaupalStudioNow();
         }
       } catch (e) {}
     };
