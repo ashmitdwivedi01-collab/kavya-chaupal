@@ -14956,119 +14956,130 @@ window.addEventListener("beforeunload", function() {
 
   // Build unified HD mixed stream (all call video tiles + mixed audio tracks) for RTMP relay or HD recording
   window.createMixedBroadcastStream = function() {
+    var st = window.chaupalStudioState || {};
+    var vertical = st.orientation === "vertical";
+    var W = vertical ? 720 : 1280, H = vertical ? 1280 : 720;
     var canvas = document.getElementById("kc-broadcast-mix-canvas");
     if (!canvas) {
       canvas = document.createElement("canvas");
       canvas.id = "kc-broadcast-mix-canvas";
-      canvas.width = 1280;
-      canvas.height = 720;
-      canvas.style.display = "none";
+      canvas.style.cssText = "position:fixed;left:-10000px;top:-10000px;width:1px;height:1px;pointer-events:none;";
       document.body.appendChild(canvas);
     }
-    var ctx = canvas.getContext("2d");
+    canvas.width = W; canvas.height = H;
+    var ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
 
-    if (window._kcMixDrawTimer) clearInterval(window._kcMixDrawTimer);
-    window._kcMixDrawTimer = setInterval(function() {
-      var W = canvas.width, H = canvas.height;
-      // Royal Kavya Chaupal backdrop
-      var grad = ctx.createLinearGradient(0, 0, W, H);
-      grad.addColorStop(0, "#3D0A10");
-      grad.addColorStop(1, "#180907");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
-
-      // Header bar
-      ctx.fillStyle = "rgba(0,0,0,0.45)";
-      ctx.fillRect(0, 0, W, 62);
-      ctx.strokeStyle = "#F7DC8B";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(8, 8, W - 16, H - 16);
-
-      ctx.fillStyle = "#F7DC8B";
-      ctx.font = "bold 26px sans-serif";
-      ctx.textAlign = "left";
-      var bTitle = (typeof chaupalSocialState !== "undefined" && chaupalSocialState.liveBroadcastTitle) || "काव्य चौपाल — सजीव प्रसारण";
-      ctx.fillText("🪔 " + bTitle, 28, 40);
-
-      ctx.fillStyle = "#EF4444";
-      ctx.fillRect(W - 150, 16, 122, 32);
-      ctx.fillStyle = "#FFFFFF";
-      ctx.font = "bold 16px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("● LIVE HD", W - 89, 37);
-
-      // Collect all active <video> elements on stage
-      var vids = [];
-      var locVid = document.getElementById("soc-local-video");
-      if (locVid && locVid.readyState >= 2) vids.push({ el: locVid, label: "आप (Host)" });
-      document.querySelectorAll("video[id^='soc-rem-vid-']").forEach(function(v) {
-        if (v && v.readyState >= 2) {
-          vids.push({ el: v, label: v.getAttribute("data-peer-name") || "अतिथि रचनाकार" });
-        }
-      });
-
-      var areaY = 74, areaH = H - 94, areaX = 22, areaW = W - 44;
-      if (!vids.length) {
-        ctx.fillStyle = "#FCE49C";
-        ctx.font = "bold 30px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("काव्य चौपाल सजीव मंच — कैमरा/सदस्य जुड़ रहे हैं...", W / 2, H / 2);
+    if (window._kcMixDrawTimer) {
+      cancelAnimationFrame(window._kcMixDrawTimer);
+      window._kcMixDrawTimer = null;
+    }
+    var running = true;
+    function coverDraw(video, x, y, w, h) {
+      if (!video || video.readyState < 2) return;
+      var sw = video.videoWidth || w, sh = video.videoHeight || h;
+      if (!sw || !sh) return;
+      var sourceRatio = sw / sh, targetRatio = w / h;
+      var sx=0, sy=0, cw=sw, ch=sh;
+      if (sourceRatio > targetRatio) {
+        cw = sh * targetRatio; sx = (sw - cw) / 2;
       } else {
-        var cols = vids.length === 1 ? 1 : (vids.length <= 4 ? 2 : 3);
-        var rows = Math.ceil(vids.length / cols);
-        var gap = 12;
-        var cellW = Math.floor((areaW - gap * (cols - 1)) / cols);
-        var cellH = Math.floor((areaH - gap * (rows - 1)) / rows);
-
-        vids.forEach(function(item, idx) {
-          var r = Math.floor(idx / cols);
-          var c = idx % cols;
-          var x = areaX + c * (cellW + gap);
-          var y = areaY + r * (cellH + gap);
-
-          ctx.fillStyle = "#0F0708";
-          ctx.fillRect(x, y, cellW, cellH);
-          try {
-            ctx.drawImage(item.el, x, y, cellW, cellH);
-          } catch (e) {}
-          ctx.strokeStyle = "#F7DC8B";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(x, y, cellW, cellH);
-
-          // Lower-third nameplate
-          ctx.fillStyle = "rgba(45, 7, 13, 0.82)";
-          ctx.fillRect(x + 8, y + cellH - 36, Math.min(260, cellW - 16), 28);
-          ctx.fillStyle = "#FFF8EA";
-          ctx.font = "bold 15px sans-serif";
-          ctx.textAlign = "left";
-          ctx.fillText(item.label, x + 16, y + cellH - 17);
-        });
+        ch = sw / targetRatio; sy = (sh - ch) / 2;
       }
-    }, 33);
-
-    var mixedStream = canvas.captureStream(30);
-    // Mix all local & remote audio tracks via Web Audio API
+      ctx.drawImage(video, sx, sy, cw, ch, x, y, w, h);
+    }
+    function drawFrame() {
+      if (!running) return;
+      var cur = window.chaupalStudioState || {};
+      var wantV = cur.orientation === "vertical";
+      var nw = wantV ? 720 : 1280, nh = wantV ? 1280 : 720;
+      if (canvas.width !== nw || canvas.height !== nh) {
+        canvas.width = nw; canvas.height = nh; W=nw; H=nh;
+      } else { W=nw; H=nh; }
+      ctx.fillStyle="#100609"; ctx.fillRect(0,0,W,H);
+      var headerH = wantV ? 104 : 76;
+      var footerH = wantV ? 104 : 78;
+      var margin = wantV ? 22 : 30;
+      var areaX=margin, areaY=headerH, areaW=W-margin*2, areaH=H-headerH-footerH;
+      var videos=[];
+      var local=document.getElementById("soc-local-video");
+      if(local && local.readyState>=2 && local.videoWidth) videos.push({el:local,label:"आप (संचालक)"});
+      document.querySelectorAll("video[id^='soc-rem-vid-']").forEach(function(v){
+        if(v && v.readyState>=2 && v.videoWidth) videos.push({el:v,label:v.getAttribute("data-peer-name")||"अतिथि रचनाकार"});
+      });
+      if(!videos.length) {
+        var pv=document.getElementById("studio-live-preview-video");
+        if(pv && pv.readyState>=2 && pv.videoWidth) videos.push({el:pv,label:cur.lowerThirdPoet||"काव्य चौपाल"});
+      }
+      if(videos.length===1) {
+        coverDraw(videos[0].el,0,0,W,H);
+        // Light dark overlay keeps the broadcast identity legible without obscuring the speaker.
+        var shade=ctx.createLinearGradient(0,0,0,H);
+        shade.addColorStop(0,"rgba(20,4,8,.58)"); shade.addColorStop(.16,"rgba(20,4,8,0)");
+        shade.addColorStop(.78,"rgba(20,4,8,0)"); shade.addColorStop(1,"rgba(20,4,8,.68)");
+        ctx.fillStyle=shade;ctx.fillRect(0,0,W,H);
+      } else if(videos.length>1) {
+        var cols=wantV?(videos.length>2?2:1):(videos.length<=2?2:3);
+        var rows=Math.ceil(videos.length/cols), gap=wantV?12:14;
+        var cw=(areaW-gap*(cols-1))/cols, ch=(areaH-gap*(rows-1))/rows;
+        videos.forEach(function(item,i){
+          var x=areaX+(i%cols)*(cw+gap), y=areaY+Math.floor(i/cols)*(ch+gap);
+          ctx.fillStyle="#14070b";ctx.fillRect(x,y,cw,ch);
+          coverDraw(item.el,x,y,cw,ch);
+          ctx.strokeStyle="#d9b66a";ctx.lineWidth=wantV?3:2;ctx.strokeRect(x,y,cw,ch);
+          ctx.fillStyle="rgba(45,7,13,.84)";ctx.fillRect(x+6,y+ch-32,Math.max(0,cw-12),26);
+          ctx.fillStyle="#fff4dc";ctx.font=(wantV?"bold 18px":"bold 16px")+" sans-serif";
+          ctx.textAlign="left";ctx.fillText(String(item.label).slice(0,wantV?22:32),x+12,y+ch-14);
+        });
+      } else {
+        ctx.fillStyle="#f5dfaa";ctx.font=(wantV?"bold 28px":"bold 34px")+" sans-serif";
+        ctx.textAlign="center";ctx.fillText("काव्य चौपाल • सजीव साहित्यिक मंच",W/2,H/2);
+      }
+      // Consistent broadcast header/footer in both aspect ratios.
+      ctx.fillStyle="rgba(29,5,11,.78)";ctx.fillRect(0,0,W,headerH);
+      ctx.strokeStyle="#d9b66a";ctx.lineWidth=2;ctx.strokeRect(8,8,W-16,H-16);
+      ctx.fillStyle="#f7dfaa";ctx.textAlign="left";
+      ctx.font=(wantV?"bold 27px":"bold 30px")+" sans-serif";
+      var title=String(cur.liveTitle||"काव्य चौपाल — सजीव काव्य प्रसारण");
+      ctx.fillText(title.slice(0,wantV?25:48),wantV?22:30,wantV?42:45);
+      ctx.font=(wantV?"bold 20px":"bold 18px")+" sans-serif";
+      ctx.fillText(String(cur.lowerThirdPoet||"काव्य चौपाल").slice(0,wantV?22:40),wantV?22:30,wantV?78:68);
+      ctx.textAlign="right";ctx.fillStyle="#ff4656";
+      ctx.fillText("● LIVE",W-(wantV?22:30),wantV?42:45);
+      if(cur.lowerThirdPoem) {
+        ctx.textAlign="center";ctx.fillStyle="#fff1d0";
+        ctx.font=(wantV?"bold 21px":"bold 20px")+" sans-serif";
+        ctx.fillText(String(cur.lowerThirdPoem).slice(0,wantV?34:64),W/2,H-(wantV?48:36));
+      }
+      window._kcMixDrawTimer=requestAnimationFrame(drawFrame);
+    }
+    window._kcMixDrawTimer=requestAnimationFrame(drawFrame);
+    var mixedStream=canvas.captureStream(30);
+    // Mix microphone/guest audio once per source track; do not create a new AudioContext on each capture.
     try {
-      var AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        var actx = new AudioCtx();
-        var dest = actx.createMediaStreamDestination();
-        if (typeof chaupalSocialState !== "undefined" && chaupalSocialState.localStream && chaupalSocialState.localStream.getAudioTracks().length) {
-          actx.createMediaStreamSource(chaupalSocialState.localStream).connect(dest);
-        }
-        var remMap = (typeof chaupalSocialState !== "undefined" && chaupalSocialState.remoteStreamsMap) || {};
-        Object.keys(remMap).forEach(function(k) {
-          var st = remMap[k] && remMap[k].stream;
-          if (st && st.getAudioTracks && st.getAudioTracks().length) {
-            actx.createMediaStreamSource(st).connect(dest);
-          }
+      var AC=window.AudioContext||window.webkitAudioContext;
+      if(AC){
+        var audioCtx=window._kcMixAudioCtx;
+        if(!audioCtx||audioCtx.state==="closed"){audioCtx=new AC();window._kcMixAudioCtx=audioCtx;window._kcMixAudioDest=audioCtx.createMediaStreamDestination();window._kcMixAudioTrackIds={};}
+        if(audioCtx.state==="suspended")audioCtx.resume().catch(function(){});
+        var dest=window._kcMixAudioDest, known=window._kcMixAudioTrackIds||{};
+        var sources=[];
+        if(typeof chaupalSocialState!=="undefined"&&chaupalSocialState.localStream)sources.push(chaupalSocialState.localStream);
+        var rem=(typeof chaupalSocialState!=="undefined"&&chaupalSocialState.remoteStreamsMap)||{};
+        Object.keys(rem).forEach(function(k){if(rem[k]&&rem[k].stream)sources.push(rem[k].stream);});
+        sources.forEach(function(media){
+          (media.getAudioTracks?media.getAudioTracks():[]).forEach(function(track){
+            if(!track||known[track.id])return;
+            try{var one=new MediaStream([track]);audioCtx.createMediaStreamSource(one).connect(dest);known[track.id]=true;}catch(e){}
+          });
         });
-        dest.stream.getAudioTracks().forEach(function(at) {
-          mixedStream.addTrack(at);
-        });
+        window._kcMixAudioTrackIds=known;
+        dest.stream.getAudioTracks().forEach(function(t){mixedStream.addTrack(t);});
       }
-    } catch (e) {}
-
+    }catch(e){}
+    mixedStream.__kcCanvas=canvas;
+    mixedStream.__kcStopCompositor=function(){running=false;if(window._kcMixDrawTimer)cancelAnimationFrame(window._kcMixDrawTimer);window._kcMixDrawTimer=null;};
+    window._kcCurrentMixedStream=mixedStream;
     return mixedStream;
   };
 
@@ -15104,32 +15115,17 @@ window.addEventListener("beforeunload", function() {
 
   // Clean 16:9 Broadcast Stage Window (zero buttons/clutter — ready for Chrome/Edge Screen Share into Facebook Live / YouTube Live or vMix/OBS Window Capture)
   window.openCleanBroadcastStagePopup = function() {
-    var mixed = window.createMixedBroadcastStream();
-    var pop = window.open("", "KavyaChaupalLiveStage", "width=1280,height=720,menubar=no,toolbar=no,location=no,status=no");
-    if (!pop) {
-      if (typeof showToast === "function") showToast("कृपया पॉप-अप अनुमति (Allow Pop-ups) चालू करें");
-      return;
-    }
-    var titleTxt = (typeof chaupalSocialState !== "undefined" && chaupalSocialState.liveBroadcastTitle) || "काव्य चौपाल — सजीव प्रसारण";
+    var st=window.chaupalStudioState||{}, portrait=st.orientation==="vertical";
+    var mixed=window.createMixedBroadcastStream();
+    var winSize=portrait?"width=540,height=960":"width=1280,height=720";
+    var pop=window.open("","KavyaChaupalLiveStage",winSize+",menubar=no,toolbar=no,location=no,status=no");
+    if(!pop){if(typeof showToast==="function")showToast("कृपया पॉप-अप अनुमति चालू करें");return;}
+    var safeTitle=String(st.liveTitle||"काव्य चौपाल — सजीव प्रसारण").replace(/</g,"&lt;");
     pop.document.open();
-    pop.document.write(
-      "<!DOCTYPE html><html lang='hi'><head><meta charset='UTF-8'/><title>" + String(titleTxt).replace(/</g, "&lt;") + "</title>" +
-      "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#120608;overflow:hidden;display:flex;align-items:center;justify-content:center;}video{width:100%;height:100%;object-fit:contain;}</style>" +
-      "</head><body><video id='clean-stage-vid' autoplay playsinline muted></video></body></html>"
-    );
+    pop.document.write("<!DOCTYPE html><html lang='hi'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'><title>"+safeTitle+"</title><style>html,body{margin:0;width:100%;height:100%;background:#080306;overflow:hidden;display:grid;place-items:center}video{display:block;width:100%;height:100%;object-fit:contain;background:#080306}</style></head><body><video id='kc-clean-stage' autoplay playsinline muted></video></body></html>");
     pop.document.close();
-    setTimeout(function() {
-      try {
-        var v = pop.document.getElementById("clean-stage-vid");
-        if (v) {
-          v.srcObject = mixed;
-          v.play().catch(function() {});
-        }
-      } catch (e) {}
-    }, 120);
-    if (typeof showToast === "function") {
-      showToast("📺 क्लीन लाइव स्टेज विंडो खुल गई! अब Facebook/YouTube में इस विंडो को Share करें।");
-    }
+    setTimeout(function(){try{var v=pop.document.getElementById("kc-clean-stage");if(v){v.srcObject=mixed;v.play().catch(function(){});}}catch(e){}},100);
+    if(typeof showToast==="function")showToast(portrait?"📱 Portrait 9:16 क्लीन प्रसारण विंडो खुल गई":"🖥️ Landscape 16:9 क्लीन प्रसारण विंडो खुल गई");
   };
 
   // Built-in HD Stage Recording (all speakers + audio saved directly to device)
@@ -17206,23 +17202,14 @@ function renderStudioPane() {
       var isMirror = (!stNow.selectedVideoDeviceId && (stNow.facingMode || "user") === "user");
       var fCss = getFilterCss(stNow.activeFilter);
 
-      if (ratioDiff > 1.35) {
-        // Stubborn sensor orientation mismatch: draw soft blurred ambient backdrop + crisp uncropped foreground (ZERO 3x face zoom!)
-        _compCtx.save();
-        var bgScale = Math.max(cw / vw, ch / vh);
-        var bgW = vw * bgScale, bgH = vh * bgScale;
-        var bgX = (cw - bgW) / 2, bgY = (ch - bgH) / 2;
-        if (_compCtx.filter !== undefined) _compCtx.filter = "blur(18px) brightness(0.45)";
-        if (isMirror) { _compCtx.translate(cw, 0); _compCtx.scale(-1, 1); }
-        _compCtx.drawImage(pv, bgX, bgY, bgW, bgH);
-        _compCtx.restore();
-
-        var fgScale = Math.min(cw / vw, ch / vh);
-        var fgW = vw * fgScale, fgH = vh * fgScale;
-        var fgX = (cw - fgW) / 2, fgY = (ch - fgH) / 2;
+      if (ratioDiff > 1.35 && stNow.fullCover === false) {
+        // Fit mode: preserve the full camera image with deliberate, neutral letterboxing.
+        var fitScale = Math.min(cw / vw, ch / vh);
+        var fitW = vw * fitScale, fitH = vh * fitScale;
+        var fitX = (cw - fitW) / 2, fitY = (ch - fitH) / 2;
         if (_compCtx.filter !== undefined) _compCtx.filter = (fCss && fCss !== "none") ? fCss : "none";
         if (isMirror) { _compCtx.translate(cw, 0); _compCtx.scale(-1, 1); }
-        _compCtx.drawImage(pv, fgX, fgY, fgW, fgH);
+        _compCtx.drawImage(pv, fitX, fitY, fitW, fitH);
       } else {
         // Native aspect ratio match (true 9:16 in 9:16 or true 16:9 in 16:9) -> clean 1:1 cover, zero distortion!
         var scale = Math.max(cw / vw, ch / vh);
@@ -17291,9 +17278,10 @@ function renderStudioPane() {
       _compCtx = _compCanvas.getContext("2d", { alpha: false });
     }
     var isVert = (st.orientation === "vertical");
-    var targetW = isVert ? 480 : 854;
-    var targetH = isVert ? 854 : 480;
-    if ((!_mediaRecorder || _mediaRecorder.state !== "recording") && (_compCanvas.width !== targetW || _compCanvas.height !== targetH)) {
+    var targetW = isVert ? 720 : 1280;
+    var targetH = isVert ? 1280 : 720;
+    // Canvas capture track follows the selected frame ratio, including during live/recording.
+    if (_compCanvas.width !== targetW || _compCanvas.height !== targetH) {
       _compCanvas.width = targetW;
       _compCanvas.height = targetH;
       _vigCacheCanvas = buildVignetteCache(targetW, targetH);
@@ -17711,33 +17699,13 @@ function renderStudioPane() {
   function applySmartStudioVideoFit(pv, st) {
     if (!pv) return;
     st = ensureStudioState();
-    var isMirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
-    pv.style.transform = isMirror ? "scaleX(-1)" : "none";
+    var mirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
+    pv.style.transform = mirror ? "scaleX(-1)" : "none";
     pv.style.filter = getFilterCss(st.activeFilter);
-    var stage = document.getElementById("studio-live-stage-box");
-    var stagePortrait = stage ? (stage.clientHeight > stage.clientWidth) : (st.orientation === "vertical");
-    var vw = pv.videoWidth || 0;
-    var vh = pv.videoHeight || 0;
-    if ((!vw || !vh) && st.cameraStream && st.cameraStream.getVideoTracks) {
-      var vt = st.cameraStream.getVideoTracks()[0];
-      if (vt && vt.getSettings) {
-        var gs = vt.getSettings();
-        vw = gs.width || 0;
-        vh = gs.height || 0;
-      }
-    }
-    var stageW = (stage && stage.clientWidth) ? stage.clientWidth : (st.orientation === "vertical" ? 9 : 16);
-    var stageH = (stage && stage.clientHeight) ? stage.clientHeight : (st.orientation === "vertical" ? 16 : 9);
-    var stageRatio = stageW / Math.max(stageH, 1);
-    var vidRatio = (vw && vh) ? (vw / vh) : stageRatio;
-    var ratioDiff = Math.max(stageRatio / vidRatio, vidRatio / stageRatio);
-
-    // YouTube-style: never over-zoom (>1.35x crop) a mismatched sensor stream!
-    var fitMode = (st.fullCover !== false) ? "cover" : "contain";
-    if (ratioDiff > 1.35) {
-      fitMode = "contain";
-    }
-    pv.style.objectFit = fitMode;
+    pv.style.objectPosition = "center center";
+    // The stage is the authoritative aspect ratio. Camera sensors may remain 16:9;
+    // cover crops the sides for portrait output instead of placing a landscape tile inside it.
+    pv.style.objectFit = (st.fullCover === false) ? "contain" : "cover";
   }
   window.applySmartStudioVideoFit = applySmartStudioVideoFit;
 
@@ -17999,7 +17967,7 @@ function renderStudioPane() {
         var micLabel = st.isMicMuted ? "माइक म्यूट" : (hasAudio ? "माइक चालू" : "माइक उपलब्ध नहीं");
         var isPhonePortrait = window.innerHeight > window.innerWidth;
         var tiltTip = (!isVert && isPhonePortrait) ? " • 💡 फ़ोन टेढ़ा करें" : "";
-        st.mediaStatusText = (isVert ? "📱 वर्टिकल 9:16" : "🖥️ होरिजेंटल 16:9") + resTag + " • " + camLabel + " • " + micLabel + tiltTip + (st.isLiveOnApp ? " • 🔴 LIVE जारी" : "");
+        st.mediaStatusText = (isVert ? "📱 वर्टिकल 9:16 आउटपुट (720×1280)" : "🖥️ होरिजेंटल 16:9 आउटपुट (1280×720)") + " • कैमरा स्रोत" + resTag + " • " + camLabel + " • " + micLabel + (st.isLiveOnApp ? " • 🔴 LIVE जारी" : "");
 
         attachVideoStream(st);
         var statusEl2 = document.getElementById("studio-live-media-status");
@@ -19331,6 +19299,111 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",updateChaupalGreeting,{once:true});
   else updateChaupalGreeting();
   window.addEventListener("pageshow",updateChaupalGreeting);
+})();
+</script>
+
+<style id="kc-studio-layout-correction">
+/* Studio: consistent, actual portrait/landscape geometry and unclipped controls */
+#manch-studio{min-width:0!important;width:100%!important;overflow:visible!important;}
+#manch-studio .kc-pro-chip-scroll{flex-wrap:wrap!important;overflow-x:visible!important;white-space:normal!important;}
+#studio-live-stage-box{box-sizing:border-box!important;isolation:isolate!important;}
+#studio-live-stage-box.stage-normal.ori-vertical{
+ width:min(100%,430px)!important;max-width:430px!important;aspect-ratio:9/16!important;
+ height:auto!important;min-height:0!important;margin:12px auto 18px!important;
+}
+#studio-live-stage-box.stage-normal.ori-horizontal{
+ width:100%!important;max-width:100%!important;aspect-ratio:16/9!important;
+ height:auto!important;min-height:0!important;margin:12px auto 18px!important;
+}
+#studio-live-stage-box .kc-stage-canvas-frame{
+ position:relative!important;width:100%!important;height:100%!important;aspect-ratio:inherit!important;
+ min-height:0!important;overflow:hidden!important;box-sizing:border-box!important;
+}
+#studio-live-preview-video{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-position:center!important;background:#070305!important;}
+#studio-live-stage-box .kc-stage-canvas-frame>div,
+#studio-live-stage-box .kc-stage-canvas-frame>button{max-width:100%;box-sizing:border-box;}
+#studio-live-stage-box.stage-fullscreen{
+ position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;
+ max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;
+ display:flex!important;align-items:center!important;justify-content:center!important;
+ overflow:hidden!important;border:0!important;border-radius:0!important;z-index:2147483000!important;
+}
+#studio-live-stage-box.stage-fullscreen.ori-vertical .kc-stage-canvas-frame{
+ width:min(100vw,56.25dvh)!important;height:min(100dvh,177.78vw)!important;
+ aspect-ratio:9/16!important;max-width:100vw!important;max-height:100dvh!important;
+ flex:0 0 auto!important;border:0!important;box-shadow:0 0 45px #000!important;
+}
+#studio-live-stage-box.stage-fullscreen.ori-horizontal .kc-stage-canvas-frame{
+ width:min(100vw,177.78dvh)!important;height:min(100dvh,56.25vw)!important;
+ aspect-ratio:16/9!important;max-width:100vw!important;max-height:100dvh!important;
+ flex:0 0 auto!important;border:0!important;box-shadow:0 0 45px #000!important;
+}
+#studio-live-stage-box.stage-fullscreen .kc-stage-canvas-frame video{object-fit:cover!important;}
+#studio-live-stage-box.stage-fullscreen .kc-stage-canvas-frame .kc-pro-chip-scroll{
+ max-width:calc(100% - 16px)!important;flex-wrap:wrap!important;overflow:visible!important;
+}
+@media(max-width:600px){
+ #studio-live-stage-box.stage-normal.ori-vertical{width:min(100%,390px)!important;}
+ #studio-live-stage-box.stage-normal.ori-horizontal{min-height:0!important;}
+ #manch-studio .social-subbtn,#manch-studio .sm-btn{white-space:normal!important;max-width:100%!important;}
+}
+@media(prefers-reduced-motion:reduce){#studio-live-stage-box{transition:none!important;}}
+</style>
+<script id="kc-studio-orientation-runtime-fix">
+(function(){
+ "use strict";
+ var oldSetOrientation=window.setStudioOrientation;
+ window.setStudioOrientation=function(orientation){
+   var st=window.chaupalStudioState||{};
+   st.orientation=orientation==="vertical"?"vertical":"horizontal";
+   if(typeof oldSetOrientation==="function")oldSetOrientation.call(window,st.orientation);
+   // Reconfigure the canvas compositor after the existing studio render/camera callback.
+   function sync(){
+     var c=document.getElementById("kc-broadcast-mix-canvas");
+     if(c){c.width=st.orientation==="vertical"?720:1280;c.height=st.orientation==="vertical"?1280:720;}
+     var stage=document.getElementById("studio-live-stage-box");
+     if(stage){stage.classList.toggle("ori-vertical",st.orientation==="vertical");stage.classList.toggle("ori-horizontal",st.orientation!=="vertical");}
+     var v=document.getElementById("studio-live-preview-video");
+     if(v&&typeof window.applySmartStudioVideoFit==="function")window.applySmartStudioVideoFit(v,st);
+     if(typeof db!=="undefined"&&db&&typeof ROOT_COL!=="undefined"&&st.isLiveOnApp){
+       db.collection(ROOT_COL).doc("live_webrtc_room").set({orientation:st.orientation,updatedAt:Date.now()},{merge:true}).catch(function(){});
+     }
+   }
+   setTimeout(sync,80);setTimeout(sync,450);
+ };
+ var oldFullscreen=window.toggleStudioLiveFullscreen;
+ window.toggleStudioLiveFullscreen=function(){
+   if(typeof oldFullscreen==="function")oldFullscreen.call(window);
+   // Ask Android/browser to rotate into the selected broadcast orientation when native fullscreen allows it.
+   try{
+     var fsState=window.chaupalStudioState||{}, ori=fsState.orientation||"horizontal";
+     if(fsState.liveFullscreen){
+       setTimeout(function(){
+         try{if(document.fullscreenElement&&screen.orientation&&screen.orientation.lock)screen.orientation.lock(ori==="vertical"?"portrait":"landscape").catch(function(){});}catch(e){}
+       },220);
+     }else if(screen.orientation&&screen.orientation.unlock){screen.orientation.unlock();}
+   }catch(e){}
+   // Restore nav and app state reliably when user exits native fullscreen via Android Back.
+   var stage=document.getElementById("studio-live-stage-box");
+   if(stage&&!window.__kcStudioFsListenerBound){
+     window.__kcStudioFsListenerBound=true;
+     document.addEventListener("fullscreenchange",function(){
+       var fs=!!document.fullscreenElement;
+       var st=window.chaupalStudioState||{};
+       st.liveFullscreen=fs;
+       if(!fs){try{if(screen.orientation&&screen.orientation.unlock)screen.orientation.unlock();}catch(e){}}
+       var nav=document.querySelector(".bottom-nav");
+       if(nav)nav.style.display=fs?"none":"";
+       if(!fs&&typeof window.renderStudioPane==="function")window.renderStudioPane();
+     });
+   }
+ };
+ window.addEventListener("orientationchange",function(){
+   setTimeout(function(){
+     var st=window.chaupalStudioState||{},stage=document.getElementById("studio-live-stage-box");
+     if(stage&&st.liveFullscreen){stage.classList.toggle("ori-vertical",st.orientation==="vertical");stage.classList.toggle("ori-horizontal",st.orientation!=="vertical");}
+   },250);
+ });
 })();
 </script>
 </body>
