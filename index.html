@@ -16971,18 +16971,20 @@ function renderStudioPane() {
   function ensureAudioMixer() {
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    if (!_audioCtx) _audioCtx = new AC();
-    if (_audioCtx.state === "suspended") _audioCtx.resume().catch(function() {});
-    if (!_masterAudioDest) {
-      _masterAudioDest = _audioCtx.createMediaStreamDestination();
-    }
-    if (!_musicGain) {
-      _musicGain = _audioCtx.createGain();
-      var st = ensureStudioState();
-      _musicGain.gain.value = Math.max(0.05, Math.min(1, Number(st.musicVolume || 0.35))) * 0.65;
-      _musicGain.connect(_audioCtx.destination);
-      _musicGain.connect(_masterAudioDest);
-    }
+    try {
+      if (!_audioCtx) _audioCtx = new AC();
+      if (_audioCtx.state === "suspended") _audioCtx.resume().catch(function() {});
+      if (!_masterAudioDest) {
+        _masterAudioDest = _audioCtx.createMediaStreamDestination();
+      }
+      if (!_musicGain) {
+        _musicGain = _audioCtx.createGain();
+        var st = ensureStudioState();
+        _musicGain.gain.value = Math.max(0.15, Math.min(1, Number(st.musicVolume || 0.45))) * 0.85;
+      }
+      try { _musicGain.connect(_audioCtx.destination); } catch (e0) {}
+      try { _musicGain.connect(_masterAudioDest); } catch (e1) {}
+    } catch (e) {}
     return _audioCtx;
   }
 
@@ -17076,7 +17078,6 @@ function renderStudioPane() {
     } catch (e) {}
   }
 
-  window.selectStudioMusicMode = function(mode) { return window.setStudioMusic(mode); };
   window.setStudioMusic = function(mode) {
     var st = ensureStudioState();
     st.activeMusic = mode || "off";
@@ -18344,46 +18345,23 @@ function renderStudioPane() {
         return;
       }
       try {
-        var srcEl = (_compCanvas && _compCanvas.width > 0 && st.cameraStream) ? _compCanvas : document.getElementById("studio-live-preview-video");
-        if (!window._kcRelayCanvas) window._kcRelayCanvas = document.createElement("canvas");
-        var tmpCanvas = window._kcRelayCanvas;
-        var isVertR = (st.orientation === "vertical");
-        var tw = isVertR ? 360 : 640;
-        var th = isVertR ? 640 : 360;
-        if (tmpCanvas.width !== tw || tmpCanvas.height !== th) {
-          tmpCanvas.width = tw;
-          tmpCanvas.height = th;
-        }
-        var tctx = tmpCanvas.getContext("2d");
-        var hasLiveFrame = false;
+        var srcEl = (_compCanvas && _compCanvas.width > 0) ? _compCanvas : document.getElementById("studio-live-preview-video");
         if (srcEl) {
           var sw = srcEl.videoWidth || srcEl.width || 0;
           var sh = srcEl.videoHeight || srcEl.height || 0;
-          if (sw > 0 && sh > 0 && (srcEl.tagName !== "VIDEO" || srcEl.readyState >= 2)) {
-            tctx.fillStyle = "#080305";
-            tctx.fillRect(0, 0, tw, th);
-            var sc = Math.min(tw / sw, th / sh);
-            var dw = Math.round(sw * sc), dh = Math.round(sh * sc);
-            tctx.drawImage(srcEl, Math.round((tw - dw) / 2), Math.round((th - dh) / 2), dw, dh);
-            hasLiveFrame = true;
-          }
-        }
-        if (!hasLiveFrame) {
-          var g = tctx.createLinearGradient(0, 0, tw, th);
-          g.addColorStop(0, "#5B1118");
-          g.addColorStop(1, "#1C060A");
-          tctx.fillStyle = g;
-          tctx.fillRect(0, 0, tw, th);
-          tctx.fillStyle = "#F7DC8B";
-          tctx.font = "bold 24px sans-serif";
-          tctx.textAlign = "center";
-          tctx.fillText("🔴 " + (st.liveTitle || "काव्य चौपाल लाइव"), tw / 2, th / 2 - 14);
-          tctx.fillStyle = "#FFF9EC";
-          tctx.font = "16px sans-serif";
-          tctx.fillText((st.lowerThirdPoet || "काव्य चौपाल") + (st.lowerThirdCity ? (" (" + st.lowerThirdCity + ")") : ""), tw / 2, th / 2 + 22);
-        }
-        var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.68);
-        if (dataUrl) {
+          if (sw > 0 && sh > 0) {
+            if (!window._kcRelayCanvas) window._kcRelayCanvas = document.createElement("canvas");
+            var tmpCanvas = window._kcRelayCanvas;
+            var maxDim = 640;
+            var scale = Math.min(maxDim / Math.max(sw, sh), 1);
+            var tw = Math.max(160, Math.round(sw * scale));
+            var th = Math.max(160, Math.round(sh * scale));
+            if (tmpCanvas.width !== tw || tmpCanvas.height !== th) {
+              tmpCanvas.width = tw;
+              tmpCanvas.height = th;
+            }
+            tmpCanvas.getContext("2d").drawImage(srcEl, 0, 0, tw, th);
+            var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.65);
             db.collection(ROOT_COL).doc("live_relay").set({
               active: true,
               orientation: st.orientation || "vertical",
@@ -18469,30 +18447,15 @@ function renderStudioPane() {
     st.liveDurationSec = 0;
     syncLiveRecordInApp(st, true);
     startLiveTimer(st);
-    window.openChaupalStudioNow();
     var readyPromise = st.cameraStream ? Promise.resolve(true) : startCameraPreview(st.facingMode, true);
-    Promise.resolve(readyPromise).then(function() {
-      try {
-        if (st.cameraStream) {
-          attachVideoStream(st);
-          connectMicToMasterMixer(st.cameraStream);
-          startLiveRecording(st.cameraStream);
-        }
-        startBroadcasterWebRTC(st);
-        startRelayFrames(st);
-      } catch (e) {}
+    readyPromise.then(function() {
+      if (st.cameraStream) startLiveRecording(st.cameraStream);
+      startBroadcasterWebRTC(st);
+      startRelayFrames(st);
       if (typeof showToast === "function") {
-        showToast("🔴 सजीव प्रसारण शुरू! Home व मंच पर लाइव बैनर सक्रिय है");
+        showToast("🔴 8K सजीव प्रसारण शुरू! Home व मंच पर लाइव बैनर सक्रिय है");
       }
-      var pvNow = document.getElementById("studio-live-preview-video");
-      if (pvNow && st.cameraStream) {
-        pvNow.style.display = "block";
-        if (pvNow.srcObject !== st.cameraStream) pvNow.srcObject = st.cameraStream;
-        applySmartStudioVideoFit(pvNow, st);
-        if (pvNow.play) pvNow.play().catch(function() {});
-      }
-    }).catch(function() {
-      try { startRelayFrames(st); } catch (e2) {}
+      window.openChaupalStudioNow();
     });
   }
 
@@ -19217,15 +19180,6 @@ function renderStudioPane() {
 
     if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined") {
       var roomRef = db.collection(ROOT_COL).doc("live_webrtc_room");
-      if (window.chaupalLiveRelayState && window.chaupalLiveRelayState.active && window.chaupalLiveRelayState.frameData) {
-        var relayImgInit = document.getElementById("viewer-live-relay-img");
-        if (relayImgInit) {
-          relayImgInit.src = window.chaupalLiveRelayState.frameData;
-          relayImgInit.style.display = "block";
-        }
-        if (phEl) phEl.style.display = "none";
-        if (qEl) qEl.textContent = "🔴 LIVE फ़ीड सक्रिय";
-      }
       roomRef.get().then(function(roomSnap) {
         var rData = roomSnap.exists ? (roomSnap.data() || {}) : {};
         var activeSess = rData.sessionId || "";
@@ -19267,17 +19221,31 @@ function renderStudioPane() {
               if (vidEl.srcObject !== streamToPlay) vidEl.srcObject = streamToPlay;
               vidEl.muted = false;
               vidEl.playsInline = true;
-              vidEl.style.display = "block";
-              if (relayImgEl) relayImgEl.style.display = "none";
               vidEl.play().then(function() {
+                vidEl.style.display = "block";
+                if (relayImgEl) relayImgEl.style.display = "none";
                 if (unmuteBtn) unmuteBtn.style.display = "none";
+                if (phEl) phEl.style.display = "none";
+                if (qEl) qEl.textContent = "🟢 8K LIVE ऑडियो + वीडियो सक्रिय";
               }).catch(function() {
                 vidEl.muted = true;
-                if (unmuteBtn) unmuteBtn.style.display = "inline-flex";
-                vidEl.play().catch(function() {});
+                vidEl.play().then(function() {
+                  vidEl.style.display = "block";
+                  if (relayImgEl) relayImgEl.style.display = "none";
+                  if (unmuteBtn) unmuteBtn.style.display = "inline-flex";
+                  if (phEl) phEl.style.display = "none";
+                  if (qEl) qEl.textContent = "🟢 8K LIVE वीडियो सक्रिय (आवाज़ टैप करें)";
+                }).catch(function() {
+                  var rObj = window.chaupalLiveRelayState;
+                  if (rObj && rObj.active && rObj.frameData && relayImgEl) {
+                    vidEl.style.display = "none";
+                    relayImgEl.src = rObj.frameData;
+                    relayImgEl.style.display = "block";
+                    if (phEl) phEl.style.display = "none";
+                    if (qEl) qEl.textContent = "🔴 LIVE रिले फ़ीड सक्रिय";
+                  }
+                });
               });
-              if (phEl) phEl.style.display = "none";
-              if (qEl) qEl.textContent = "🟢 8K LIVE ऑडियो + वीडियो सक्रिय";
             }
           };
 
@@ -19327,7 +19295,9 @@ function renderStudioPane() {
       _viewerRelayUnsub = db.collection(ROOT_COL).doc("live_relay").onSnapshot(function(docSnap) {
         if (!docSnap.exists) return;
         var rd = docSnap.data() || {};
-        if (rd.active && rd.frameData && (!vidEl || vidEl.style.display === "none")) {
+        var rtcHasLiveFrame = !!(vidEl && vidEl.style.display !== "none" && vidEl.readyState >= 2 && vidEl.videoWidth > 0 && !vidEl.paused);
+        if (rd.active && rd.frameData && !rtcHasLiveFrame) {
+          if (vidEl) vidEl.style.display = "none";
           var relayImg = document.getElementById("viewer-live-relay-img");
           if (relayImg) {
             relayImg.src = rd.frameData;
@@ -19335,6 +19305,9 @@ function renderStudioPane() {
           }
           if (phEl) phEl.style.display = "none";
           if (qEl && qEl.textContent.indexOf("🟢") === -1) qEl.textContent = "🔴 LIVE फ़ीड सक्रिय";
+        } else if (!rd.active && !rtcHasLiveFrame) {
+          var relayImgOff = document.getElementById("viewer-live-relay-img");
+          if (relayImgOff) relayImgOff.style.display = "none";
         }
       });
     }
