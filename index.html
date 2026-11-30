@@ -5682,7 +5682,7 @@ function openVideoPlayer(id) {
           "<span style=\"display:inline-flex; align-items:center; gap:7px; padding:4px 12px; border-radius:999px; background:rgba(239,68,68,0.24); border:1px solid #FCA5A5; color:#FCA5A5; font-size:12px; font-weight:800;\"><span style=\"width:9px; height:9px; border-radius:50%; background:#EF4444; animation:livePulse 1.2s infinite; display:inline-block;\"></span>LIVE • सजीव प्रसारण</span>" +
           "<span id=\"viewer-live-stream-quality\" style=\"font-size:11.5px; padding:3px 10px; border-radius:999px; background:rgba(247,220,139,0.16); border:1px solid rgba(247,220,139,0.5); color:#FCE49C; font-weight:700;\">⚡ HD स्ट्रीम जुड़ रहा है…</span>" +
         "</div>" +
-        "<div id=\"viewer-live-stage-container\" style=\"position:relative; width:100%; aspect-ratio:16/9; max-height:72vh; min-height:240px; border-radius:14px; overflow:hidden; background:#090607; border:1.5px solid #F7DC8B; margin:0 auto 12px; display:flex; align-items:center; justify-content:center;\">" +
+        "<div id=\"viewer-live-stage-container\" style=\"position:relative; width:100%; aspect-ratio:" + (v.orientation === "vertical" ? "9/16" : "16/9") + "; " + (v.orientation === "vertical" ? "max-width:360px;" : "max-height:72vh;") + " min-height:240px; border-radius:14px; overflow:hidden; background:#090607; border:1.5px solid #F7DC8B; margin:0 auto 12px; display:flex; align-items:center; justify-content:center;\">" +
           "<video id=\"viewer-live-rtc-video\" autoplay playsinline controls style=\"position:absolute; inset:0; z-index:5; width:100%; height:100%; object-fit:contain; background:#090607; display:none;\"></video>" +
           "<img id=\"viewer-live-relay-img\" alt=\"लाइव फ़ीड\" style=\"position:absolute; inset:0; z-index:2; width:100%; height:100%; object-fit:contain; background:#090607; display:none;\" />" +
           "<button id=\"viewer-unmute-btn\" type=\"button\" onclick=\"unmuteViewerLiveVideo()\" style=\"display:none; position:absolute; top:12px; right:12px; z-index:20; padding:7px 13px; border-radius:999px; background:rgba(123,22,32,0.94); color:#F7DC8B; border:1.5px solid #F7DC8B; font-size:12px; font-weight:800; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,0.45);\">🔊 आवाज़ चालू करें</button>" +
@@ -16298,14 +16298,7 @@ window.addEventListener("beforeunload", function() {
   };
 
   
-  window.setStudioOrientation = function(ori) {
-    var st = window.chaupalStudioState || {};
-    st.orientation = (ori === "vertical") ? "vertical" : "horizontal";
-    if (typeof window.renderStudioPane === "function") window.renderStudioPane();
-    if (typeof showToast === "function") {
-      showToast(st.orientation === "vertical" ? "📱 वर्टिकल (9:16) लाइव मोड चुना गया" : "🖥️ होरिजेंटल (16:9) लाइव मोड चुना गया");
-    }
-  };
+
 
   window.toggleStudioFullCover = function() {
     var st = window.chaupalStudioState || {};
@@ -17275,37 +17268,33 @@ function renderStudioPane() {
 
     if (pv && pv.readyState >= 2 && pv.videoWidth > 0 && pv.videoHeight > 0) {
       var vw = pv.videoWidth, vh = pv.videoHeight;
-      var tiltDeg = (stNow.orientation === "horizontal" && window.innerHeight > window.innerWidth && (stNow._physicalTiltAngle === 90 || stNow._physicalTiltAngle === -90))
-        ? stNow._physicalTiltAngle
-        : 0;
-      var effW = (tiltDeg !== 0) ? vh : vw;
-      var effH = (tiltDeg !== 0) ? vw : vh;
       var canvasRatio = cw / ch;
-      var videoRatio = effW / effH;
+      var videoRatio = vw / vh;
       var ratioDiff = Math.max(canvasRatio / videoRatio, videoRatio / canvasRatio);
       var isMirror = (!stNow.selectedVideoDeviceId && (stNow.facingMode || "user") === "user");
+      var fCss = getFilterCss(stNow.activeFilter);
 
       var useFullBleed = (stNow.fullCover !== false);
-      var drawScale = (!useFullBleed && ratioDiff > 1.08)
-        ? Math.min(cw / effW, ch / effH)
-        : Math.max(cw / effW, ch / effH);
-      var drawW = vw * drawScale;
-      var drawH = vh * drawScale;
-
-      _compCtx.save();
-      _compCtx.translate(cw / 2, ch / 2);
-      if (tiltDeg !== 0) {
-        _compCtx.rotate((tiltDeg * Math.PI) / 180);
-      }
-      if (isMirror) {
-        if (tiltDeg !== 0) {
-          _compCtx.scale(1, -1);
-        } else {
+      if (!useFullBleed && ratioDiff > 1.08) {
+        var fgScale = Math.min(cw / vw, ch / vh);
+        var fgW = vw * fgScale, fgH = vh * fgScale;
+        var fgX = (cw - fgW) / 2, fgY = (ch - fgH) / 2;
+        _compCtx.save();
+        if (isMirror) {
+          _compCtx.translate(fgX + fgW, fgY);
           _compCtx.scale(-1, 1);
+          _compCtx.drawImage(pv, 0, 0, fgW, fgH);
+        } else {
+          _compCtx.drawImage(pv, fgX, fgY, fgW, fgH);
         }
+        _compCtx.restore();
+      } else {
+        var scale = Math.max(cw / vw, ch / vh);
+        var dw = vw * scale, dh = vh * scale;
+        var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
+        if (isMirror) { _compCtx.translate(cw, 0); _compCtx.scale(-1, 1); }
+        _compCtx.drawImage(pv, dx, dy, dw, dh);
       }
-      _compCtx.drawImage(pv, -drawW / 2, -drawH / 2, drawW, drawH);
-      _compCtx.restore();
     }
     _compCtx.restore();
 
@@ -17367,7 +17356,7 @@ function renderStudioPane() {
     var isVert = (st.orientation === "vertical");
     var targetW = isVert ? 480 : 854;
     var targetH = isVert ? 854 : 480;
-    if ((!_mediaRecorder || _mediaRecorder.state !== "recording") && (_compCanvas.width !== targetW || _compCanvas.height !== targetH)) {
+    if (_compCanvas.width !== targetW || _compCanvas.height !== targetH) {
       _compCanvas.width = targetW;
       _compCanvas.height = targetH;
       _vigCacheCanvas = buildVignetteCache(targetW, targetH);
@@ -17780,22 +17769,16 @@ function renderStudioPane() {
     pv.style.filter = fCss;
 
     var isVertStage = (st.orientation === "vertical");
-    var tiltDeg = (!isVertStage && window.innerHeight > window.innerWidth && (st._physicalTiltAngle === 90 || st._physicalTiltAngle === -90))
-      ? st._physicalTiltAngle
-      : 0;
+    // Keep camera upright naturally (no 90deg twist that turns face sideways/upside-down);
+    // only mirror front camera horizontally.
+    pv.style.transform = isMirror ? "scaleX(-1)" : "none";
 
-    if (tiltDeg !== 0) {
-      var stBox = document.getElementById("studio-live-stage-box");
-      var boxW = (stBox && stBox.clientWidth) ? stBox.clientWidth : (pv.parentElement ? pv.parentElement.clientWidth : 360);
-      var boxH = (stBox && stBox.clientHeight) ? stBox.clientHeight : (pv.parentElement ? pv.parentElement.clientHeight : 202);
-      var rotScale = Math.max(boxW / Math.max(1, boxH), boxH / Math.max(1, boxW));
-      pv.style.transform = "rotate(" + tiltDeg + "deg) scale(" + rotScale.toFixed(3) + ")" + (isMirror ? " scaleY(-1)" : "");
-      pv.style.objectFit = "contain";
-    } else {
-      pv.style.transform = isMirror ? "scaleX(-1)" : "none";
-      var useCover = isVertStage ? (st.fullCover !== false) : (st.fullCover === true);
-      pv.style.objectFit = useCover ? "cover" : "contain";
-    }
+    // Vertical mode: rich full-frame cover by default (no empty grey/black top/bottom bars)
+    // unless user explicitly switches to fit (`st.fullCover === false`).
+    // Horizontal mode: clean no-zoom `contain` in centered frame so nothing is cropped,
+    // and auto-expands to full-screen when phone tilts landscape.
+    var useCover = isVertStage ? (st.fullCover !== false) : (st.fullCover === true);
+    pv.style.objectFit = useCover ? "cover" : "contain";
 
     if (st.cameraStream && pv.paused && typeof pv.play === "function") {
       pv.play().catch(function() {});
@@ -18043,14 +18026,13 @@ function renderStudioPane() {
 
     var tier1Video = Object.assign({}, baseSrc, {
       resizeMode: "none",
-      aspectRatio: { ideal: isVert ? (9 / 16) : (16 / 9) },
-      width: isVert ? { ideal: 1080 } : { ideal: 1920 },
-      height: isVert ? { ideal: 1920 } : { ideal: 1080 },
+      aspectRatio: isVert ? { ideal: 9 / 16 } : { ideal: 16 / 9 },
+      width: isVert ? { ideal: 720 } : { ideal: 1280 },
+      height: isVert ? { ideal: 1280 } : { ideal: 720 },
       frameRate: { ideal: 30 }
     });
 
     var tier2Video = Object.assign({}, baseSrc, {
-      aspectRatio: { ideal: isVert ? (9 / 16) : (16 / 9) },
       width: isVert ? { ideal: 720 } : { ideal: 1280 },
       height: isVert ? { ideal: 1280 } : { ideal: 720 },
       frameRate: { ideal: 30 }
@@ -18158,35 +18140,63 @@ function renderStudioPane() {
     });
   };
 
-  window.setStudioOrientation = function(newOri) {
+  window.setStudioOrientation = function(newOri, isAutoTilt) {
     var st = ensureStudioState();
-    st._manualOriLock = true;
-    st.orientation = (newOri === "vertical") ? "vertical" : "horizontal";
-    if (st.orientation === "horizontal") {
-      try {
-        if (screen && screen.orientation && screen.orientation.lock) {
-          screen.orientation.lock("landscape").catch(function() {});
-        }
-      } catch (eo) {}
-    } else {
-      st._physicalTiltAngle = 0;
-      try {
-        if (screen && screen.orientation && screen.orientation.unlock) {
-          screen.orientation.unlock();
-        }
-      } catch (eo2) {}
+    if (!isAutoTilt) {
+      st._manualOriLock = true;
+    }
+    var targetOri = (newOri === "vertical") ? "vertical" : "horizontal";
+    if (st.orientation === targetOri && st.cameraStream) {
+      var pvSame = document.getElementById("studio-live-preview-video");
+      if (pvSame) applySmartStudioVideoFit(pvSame, st);
+      return;
+    }
+    st.orientation = targetOri;
+    if (_compCanvas) {
+      _compCanvas.width = (targetOri === "vertical") ? 480 : 854;
+      _compCanvas.height = (targetOri === "vertical") ? 854 : 480;
+      _vigCacheCanvas = buildVignetteCache(_compCanvas.width, _compCanvas.height);
     }
     if (st.cameraStream) {
-      startCameraPreview(st.facingMode, false).then(function() {
-        window.openChaupalStudioNow();
+      startCameraPreview(st.facingMode, true).then(function() {
+        if (!isAutoTilt) window.openChaupalStudioNow();
+        else {
+          var pv2 = document.getElementById("studio-live-preview-video");
+          if (pv2) applySmartStudioVideoFit(pv2, st);
+          var stBox2 = document.getElementById("studio-live-stage-box");
+          if (stBox2) {
+            stBox2.style.aspectRatio = (targetOri === "vertical") ? "9/16" : "16/9";
+          }
+        }
       });
-    } else {
+    } else if (!isAutoTilt) {
       window.openChaupalStudioNow();
     }
     if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined" && st.isLiveOnApp) {
       db.collection(ROOT_COL).doc("live_relay").set({ orientation: st.orientation, updatedAt: Date.now() }, { merge: true }).catch(function() {});
     }
   };
+
+  function syncAutoOrientationOnDeviceTilt() {
+    try {
+      var st = ensureStudioState();
+      if (st._manualOriLock) return;
+      var w = window.innerWidth || document.documentElement.clientWidth || 0;
+      var h = window.innerHeight || document.documentElement.clientHeight || 0;
+      if (!w || !h) return;
+      var screenOri = (screen && screen.orientation && screen.orientation.type) || "";
+      var isLandscapeDevice = (screenOri.indexOf("landscape") !== -1) || (w > h * 1.05);
+      var desiredOri = isLandscapeDevice ? "horizontal" : "vertical";
+      if (st.orientation !== desiredOri) {
+        window.setStudioOrientation(desiredOri, true);
+      }
+    } catch (e) {}
+  }
+  if (!window._kcTiltListenerBound) {
+    window._kcTiltListenerBound = true;
+    window.addEventListener("orientationchange", function() { setTimeout(syncAutoOrientationOnDeviceTilt, 180); });
+    window.addEventListener("resize", function() { setTimeout(syncAutoOrientationOnDeviceTilt, 180); });
+  }
 
   window.toggleFallbackOrientation = function() {
     var st = ensureStudioState();
@@ -18338,12 +18348,17 @@ function renderStudioPane() {
           var sw = srcEl.videoWidth || srcEl.width || 0;
           var sh = srcEl.videoHeight || srcEl.height || 0;
           if (sw > 0 && sh > 0) {
-            var tmpCanvas = document.createElement("canvas");
-            var maxDim = 480;
+            if (!window._kcRelayCanvas) window._kcRelayCanvas = document.createElement("canvas");
+            var tmpCanvas = window._kcRelayCanvas;
+            var maxDim = 640;
             var scale = Math.min(maxDim / Math.max(sw, sh), 1);
-            tmpCanvas.width = Math.max(160, Math.round(sw * scale));
-            tmpCanvas.height = Math.max(160, Math.round(sh * scale));
-            tmpCanvas.getContext("2d").drawImage(srcEl, 0, 0, tmpCanvas.width, tmpCanvas.height);
+            var tw = Math.max(160, Math.round(sw * scale));
+            var th = Math.max(160, Math.round(sh * scale));
+            if (tmpCanvas.width !== tw || tmpCanvas.height !== th) {
+              tmpCanvas.width = tw;
+              tmpCanvas.height = th;
+            }
+            tmpCanvas.getContext("2d").drawImage(srcEl, 0, 0, tw, th);
             var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.65);
             db.collection(ROOT_COL).doc("live_relay").set({
               active: true,
@@ -18359,7 +18374,7 @@ function renderStudioPane() {
           }
         }
       } catch (e) {}
-    }, 2200);
+    }, 1200);
   }
 
   function syncLiveRecordInApp(st, isGoingLive) {
@@ -19014,7 +19029,6 @@ function renderStudioPane() {
         applySmartStudioVideoFit(pv, stNow);
       }
     };
-    var _lastSensorReacquireMs = 0;
     var _syncDeviceOrientation = function() {
       try {
         var stNow = ensureStudioState();
@@ -19023,18 +19037,15 @@ function renderStudioPane() {
         var phoneIsLandscape = window.innerWidth > window.innerHeight;
         var modeChanged = false;
 
-        if (phoneIsLandscape) {
-          stNow._physicalTiltAngle = 0;
-          if (stNow.orientation !== "horizontal") {
-            stNow.orientation = "horizontal";
+        if (!stNow._manualOriLock) {
+          var desiredOri = phoneIsLandscape ? "horizontal" : "vertical";
+          if (stNow.orientation !== desiredOri) {
+            stNow.orientation = desiredOri;
             modeChanged = true;
           }
-        } else if (!stNow._manualOriLock && stNow.orientation !== "vertical") {
-          stNow.orientation = "vertical";
-          stNow._physicalTiltAngle = 0;
-          modeChanged = true;
         }
-
+        // In horizontal mode: upright portrait => normal centered view (no zoom);
+        // tilted landscape => seamless full-screen without re-mounting the stream.
         if (stNow.orientation === "horizontal" && isStudioVisible) {
           if (phoneIsLandscape && !stNow.liveFullscreen) {
             stNow.liveFullscreen = true;
@@ -19046,61 +19057,11 @@ function renderStudioPane() {
         }
         if (modeChanged && isStudioVisible) {
           _applySmoothStageMode(stNow);
-          // Re-acquire true wide 16:9 hardware camera track if current video track doesn't match orientation!
-          var pv = document.getElementById("studio-live-preview-video");
-          if (pv && stNow.cameraStream && (Date.now() - _lastSensorReacquireMs > 1800)) {
-            var vw = pv.videoWidth || 0, vh = pv.videoHeight || 0;
-            var needLandscapeTrack = (stNow.orientation === "horizontal" && vh > vw);
-            var needPortraitTrack = (stNow.orientation === "vertical" && vw > vh && phoneIsLandscape === false);
-            if (needLandscapeTrack || needPortraitTrack) {
-              _lastSensorReacquireMs = Date.now();
-              startCameraPreview(stNow.facingMode, true);
-            }
-          }
         }
       } catch (e) {}
     };
-    window.addEventListener("orientationchange", function() { setTimeout(_syncDeviceOrientation, 140); });
-    window.addEventListener("resize", function() { setTimeout(_syncDeviceOrientation, 140); });
-    if (!window._kcGravityTiltBound) {
-      window._kcGravityTiltBound = true;
-      window.addEventListener("deviceorientation", function(ev) {
-        try {
-          if (!ev || typeof ev.gamma !== "number" || typeof ev.beta !== "number") return;
-          var stNow = ensureStudioState();
-          var studioPane = document.getElementById("manch-studio");
-          if (!studioPane || studioPane.style.display === "none") return;
-          // Only needed when phone OS/WebView is locked in portrait (`innerHeight > innerWidth`)
-          if (window.innerWidth > window.innerHeight) {
-            if (stNow._physicalTiltAngle) {
-              stNow._physicalTiltAngle = 0;
-              var pv0 = document.getElementById("studio-live-preview-video");
-              if (pv0) applySmartStudioVideoFit(pv0, stNow);
-            }
-            return;
-          }
-          var g = ev.gamma;
-          var b = Math.abs(ev.beta);
-          var nextTilt = stNow._physicalTiltAngle || 0;
-          if (b < 38 && g < -54) {
-            nextTilt = 90;
-          } else if (b < 38 && g > 54) {
-            nextTilt = -90;
-          } else if (b > 52 && Math.abs(g) < 35) {
-            nextTilt = 0;
-          }
-          if (nextTilt !== (stNow._physicalTiltAngle || 0)) {
-            stNow._physicalTiltAngle = nextTilt;
-            if (nextTilt !== 0 && stNow.orientation !== "horizontal") {
-              stNow.orientation = "horizontal";
-            }
-            _applySmoothStageMode(stNow);
-            var pv1 = document.getElementById("studio-live-preview-video");
-            if (pv1) applySmartStudioVideoFit(pv1, stNow);
-          }
-        } catch (eg) {}
-      });
-    }
+    window.addEventListener("orientationchange", function() { setTimeout(_syncDeviceOrientation, 120); });
+    window.addEventListener("resize", function() { setTimeout(_syncDeviceOrientation, 120); });
   }
 
   window.openChaupalStudioNow = function() {
