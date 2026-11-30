@@ -16744,7 +16744,7 @@ function renderStudioPane() {
     }
     if (!st.subMode) st.subMode = "live";
     if (!st.orientation) st.orientation = "vertical"; // Default mobile-friendly 9:16 or user-switched 16:9
-    if (st.fullCover === undefined) st.fullCover = true;
+    if (st.fullCover === undefined) st.fullCover = false;
     if (st.liveFullscreen === undefined) st.liveFullscreen = false;
     if (!st.facingMode) st.facingMode = "user";
     if (!st.liveTitle) st.liveTitle = "काव्य चौपाल — सजीव काव्य प्रसारण";
@@ -18075,23 +18075,19 @@ function renderStudioPane() {
 
   window.toggleFallbackStageFullscreen = function() {
     var st = ensureStudioState();
+    st._manualFsLock = true;
     st.liveFullscreen = !st.liveFullscreen;
     var bnav = document.querySelector(".bottom-nav");
     if (bnav) bnav.style.display = st.liveFullscreen ? "none" : "";
-    try {
-      if (screen && screen.orientation) {
-        if (st.liveFullscreen && screen.orientation.lock) {
-          screen.orientation.lock(st.orientation === "horizontal" ? "landscape" : "portrait").catch(function() {});
-        } else if (!st.liveFullscreen && screen.orientation.unlock) {
-          screen.orientation.unlock();
-        }
-      }
-    } catch (eo) {}
-    window.openChaupalStudioNow();
-    setTimeout(function() {
-      var pv = document.getElementById("studio-live-preview-video");
-      if (pv) applySmartStudioVideoFit(pv, st);
-    }, 80);
+    var stBox = document.getElementById("studio-live-stage-box");
+    var isVert = (st.orientation === "vertical");
+    if (stBox) {
+      stBox.classList.remove("stage-normal", "stage-fullscreen", "ori-vertical", "ori-horizontal");
+      stBox.classList.add(st.liveFullscreen ? "stage-fullscreen" : "stage-normal");
+      stBox.classList.add(isVert ? "ori-vertical" : "ori-horizontal");
+    }
+    var pv = document.getElementById("studio-live-preview-video");
+    if (pv) applySmartStudioVideoFit(pv, st);
   };
 
   window.toggleStudioMicMuteNow = function() {
@@ -18875,46 +18871,59 @@ function renderStudioPane() {
   }
 
 
-  // Auto-adjust orientation & fullscreen when physical phone is tilted landscape vs upright portrait
+  // Smooth Zero-Interrupt Auto-Fullscreen when phone tilts landscape in Horizontal mode
   if (!window._kcAutoOriBound && typeof window.addEventListener === "function") {
     window._kcAutoOriBound = true;
+    var _applySmoothStageMode = function(stNow) {
+      var stBox = document.getElementById("studio-live-stage-box");
+      var bnav = document.querySelector(".bottom-nav");
+      var isVert = (stNow.orientation === "vertical");
+      var isFs = !!stNow.liveFullscreen;
+      if (bnav) bnav.style.display = isFs ? "none" : "";
+      if (stBox) {
+        stBox.classList.remove("stage-normal", "stage-fullscreen", "ori-vertical", "ori-horizontal");
+        stBox.classList.add(isFs ? "stage-fullscreen" : "stage-normal");
+        stBox.classList.add(isVert ? "ori-vertical" : "ori-horizontal");
+      }
+      var pv = document.getElementById("studio-live-preview-video");
+      if (pv) {
+        if (!isVert && stNow.fullCover === undefined) stNow.fullCover = false;
+        applySmartStudioVideoFit(pv, stNow);
+      }
+    };
     var _syncDeviceOrientation = function() {
       try {
         var stNow = ensureStudioState();
         var studioPane = document.getElementById("manch-studio");
         var isStudioVisible = !!(studioPane && studioPane.style.display !== "none");
         var phoneIsLandscape = window.innerWidth > window.innerHeight;
-        var changed = false;
+        var modeChanged = false;
 
         if (!stNow._manualOriLock) {
           var desiredOri = phoneIsLandscape ? "horizontal" : "vertical";
           if (stNow.orientation !== desiredOri) {
             stNow.orientation = desiredOri;
-            changed = true;
+            modeChanged = true;
           }
         }
-        // In horizontal mode, tilting phone to landscape auto-expands to full-screen,
-        // and returning to upright portrait returns to normal centered view.
+        // In horizontal mode: upright portrait => normal centered view (no zoom);
+        // tilted landscape => seamless full-screen without re-mounting the stream.
         if (stNow.orientation === "horizontal" && isStudioVisible) {
           if (phoneIsLandscape && !stNow.liveFullscreen) {
             stNow.liveFullscreen = true;
-            var bnavOn = document.querySelector(".bottom-nav");
-            if (bnavOn) bnavOn.style.display = "none";
-            changed = true;
+            modeChanged = true;
           } else if (!phoneIsLandscape && stNow.liveFullscreen && !stNow._manualFsLock) {
             stNow.liveFullscreen = false;
-            var bnavOff = document.querySelector(".bottom-nav");
-            if (bnavOff) bnavOff.style.display = "";
-            changed = true;
+            modeChanged = true;
           }
         }
-        if (changed && typeof window.openChaupalStudioNow === "function" && isStudioVisible) {
-          window.openChaupalStudioNow();
+        if (modeChanged && isStudioVisible) {
+          _applySmoothStageMode(stNow);
         }
       } catch (e) {}
     };
-    window.addEventListener("orientationchange", function() { setTimeout(_syncDeviceOrientation, 200); });
-    window.addEventListener("resize", function() { setTimeout(_syncDeviceOrientation, 200); });
+    window.addEventListener("orientationchange", function() { setTimeout(_syncDeviceOrientation, 120); });
+    window.addEventListener("resize", function() { setTimeout(_syncDeviceOrientation, 120); });
   }
 
   window.openChaupalStudioNow = function() {
