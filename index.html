@@ -17672,13 +17672,19 @@ function renderStudioPane() {
     pv.style.transform = isMirror ? "scaleX(-1)" : "none";
     pv.style.filter = getFilterCss(st.activeFilter);
 
-    var useAmbient = (st.fullCover === false);
-    var fitMode = useAmbient ? "contain" : "cover";
-    pv.style.objectFit = fitMode;
+    var vw = pv.videoWidth || 0;
+    var vh = pv.videoHeight || 0;
+    var isVertStage = (st.orientation === "vertical");
+    var isSensorLandscape = (vw && vh) ? (vw > vh) : true;
+
+    // Zero-zoom rule: when in Vertical mode and camera sensor is landscape (e.g. 1280x720),
+    // avoid zooming/cropping into the face unless user explicitly turns fullCover ON (`st.fullCover === true`).
+    var useNoZoomContain = (st.fullCover === false) || (isVertStage && isSensorLandscape && st.fullCover !== true);
+    pv.style.objectFit = useNoZoomContain ? "contain" : "cover";
 
     var bgv = document.getElementById("studio-live-preview-bg");
     if (bgv) {
-      if (useAmbient && st.cameraStream) {
+      if (useNoZoomContain && st.cameraStream) {
         if (bgv.srcObject !== st.cameraStream) bgv.srcObject = st.cameraStream;
         bgv.style.transform = isMirror ? "scaleX(-1) scale(1.15)" : "scale(1.15)";
         bgv.style.display = "block";
@@ -17910,18 +17916,23 @@ function renderStudioPane() {
       return Promise.resolve(false);
     }
 
-    // High-Definition Native Portrait/Landscape Cascade (NEVER uses `exact` aspectRatio or low width cap -> prevents 480x270 & 720x405!)
+    // Native Camera Sensor Cascade (No artificial zoom; wide-angle/full-sensor first)
     var baseSrc = st.selectedVideoDeviceId
       ? { deviceId: { exact: st.selectedVideoDeviceId } }
       : { facingMode: { ideal: st.facingMode || "user" } };
 
-    var tier1Video = Object.assign({}, baseSrc, isVert
-      ? { width: { ideal: 1080 }, height: { ideal: 1920 }, frameRate: { ideal: 30 } }
-      : { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } });
+    var tier1Video = Object.assign({}, baseSrc, {
+      resizeMode: "none",
+      width: isVert ? { ideal: 1080 } : { ideal: 1920 },
+      height: isVert ? { ideal: 1920 } : { ideal: 1080 },
+      frameRate: { ideal: 30 }
+    });
 
-    var tier2Video = Object.assign({}, baseSrc, isVert
-      ? { width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } }
-      : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
+    var tier2Video = Object.assign({}, baseSrc, {
+      width: isVert ? { ideal: 720 } : { ideal: 1280 },
+      height: isVert ? { ideal: 1280 } : { ideal: 720 },
+      frameRate: { ideal: 30 }
+    });
 
     var tier3Video = Object.assign({}, baseSrc, { width: { ideal: 1280 }, height: { ideal: 720 } });
 
@@ -18027,6 +18038,7 @@ function renderStudioPane() {
 
   window.setStudioOrientation = function(newOri) {
     var st = ensureStudioState();
+    st._manualOriLock = true;
     st.orientation = (newOri === "vertical") ? "vertical" : "horizontal";
     if (st.cameraStream) {
       startCameraPreview(st.facingMode, false).then(function() {
@@ -18850,6 +18862,30 @@ function renderStudioPane() {
     if (st.cameraStream) {
       attachVideoStream(st);
     }
+  }
+
+
+  // Auto-adjust orientation with physical phone rotation (unless user manually locked)
+  if (!window._kcAutoOriBound && typeof window.addEventListener === "function") {
+    window._kcAutoOriBound = true;
+    var _syncDeviceOrientation = function() {
+      try {
+        var stNow = ensureStudioState();
+        if (stNow._manualOriLock) return;
+        var stBox = document.getElementById("studio-live-stage-box");
+        if (!stBox) return;
+        var phoneIsLandscape = window.innerWidth > window.innerHeight;
+        var desiredOri = phoneIsLandscape ? "horizontal" : "vertical";
+        if (stNow.orientation !== desiredOri) {
+          stNow.orientation = desiredOri;
+          if (typeof window.openChaupalStudioNow === "function" && document.getElementById("manch-studio") && document.getElementById("manch-studio").style.display !== "none") {
+            window.openChaupalStudioNow();
+          }
+        }
+      } catch (e) {}
+    };
+    window.addEventListener("orientationchange", function() { setTimeout(_syncDeviceOrientation, 180); });
+    window.addEventListener("resize", function() { setTimeout(_syncDeviceOrientation, 180); });
   }
 
   window.openChaupalStudioNow = function() {
