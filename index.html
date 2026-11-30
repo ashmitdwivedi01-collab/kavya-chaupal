@@ -16529,24 +16529,36 @@ function renderStudioPane() {
   user-select: none;
 }
 /* Normal Embedded Stage — YouTube-style Portrait (9:16) vs Centered Horizontal (16:9) */
+#studio-live-stage-box {
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), width 0.32s ease, height 0.32s ease, border-radius 0.32s ease;
+  background: radial-gradient(circle at 50% 22%, rgba(247, 220, 139, 0.18), rgba(91, 17, 24, 0.92) 52%, #140408 100%) !important;
+}
+#studio-live-stage-box .kc-stage-canvas-frame {
+  background: radial-gradient(circle at 50% 24%, rgba(247, 220, 139, 0.16), rgba(74, 11, 18, 0.94) 55%, #120307 100%) !important;
+}
 #studio-live-stage-box.stage-normal.ori-vertical {
   width: 100%;
-  max-width: 410px;
+  max-width: 440px;
+  height: min(74vh, 620px);
   aspect-ratio: 9 / 16;
-  min-height: 520px;
+  min-height: 500px;
   margin: 0 auto 14px;
-  border-radius: 20px;
+  border-radius: 22px;
   border: 2px solid var(--gold);
-  box-shadow: 0 18px 42px rgba(74, 11, 18, 0.35);
+  box-shadow: 0 20px 46px rgba(74, 11, 18, 0.38), 0 0 24px rgba(198, 146, 44, 0.22);
 }
 #studio-live-stage-box.stage-normal.ori-horizontal {
   width: 100%;
+  max-width: 680px;
   aspect-ratio: 16 / 9;
-  min-height: 225px;
-  margin: 0 auto 14px;
-  border-radius: 18px;
+  min-height: 210px;
+  margin: 18px auto;
+  border-radius: 20px;
   border: 2px solid var(--gold);
-  box-shadow: 0 16px 36px rgba(74, 11, 18, 0.3);
+  box-shadow: 0 18px 40px rgba(74, 11, 18, 0.32), 0 0 20px rgba(198, 146, 44, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* Fullscreen Stage — True YouTube-Style Full-Viewport Vertical (9:16) & Horizontal (16:9) */
@@ -16573,19 +16585,7 @@ function renderStudioPane() {
   overflow: hidden;
   background: #060204;
 }
-#studio-live-stage-box.stage-normal.ori-horizontal {
-  width: 100%;
-  max-width: 720px;
-  aspect-ratio: 16 / 9;
-  min-height: 205px;
-  margin: 14px auto;
-  border-radius: 18px;
-  border: 2px solid var(--gold);
-  box-shadow: 0 14px 32px rgba(74, 11, 18, 0.24);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
+
 #studio-live-stage-box.stage-fullscreen.ori-horizontal .kc-stage-canvas-frame {
   position: relative !important;
   width: 100vw !important;
@@ -16891,6 +16891,42 @@ function renderStudioPane() {
       showToast("🎨 फ़िल्टर: " + (fObj ? fObj.label : "सामान्य"));
     }
   };
+  window.toggleStudioFilterDrawerNow = function() {
+    var st = ensureStudioState();
+    st.showFilterBar = !st.showFilterBar;
+    st.showMusicBar = false;
+    var fDrawer = document.getElementById("studio-filter-drawer");
+    var mDrawer = document.getElementById("studio-music-drawer");
+    if (mDrawer) mDrawer.style.display = "none";
+    if (fDrawer) {
+      fDrawer.style.display = st.showFilterBar ? "flex" : "none";
+    } else {
+      openChaupalStudioNow();
+    }
+    var chipBtn = document.getElementById("studio-chip-filter-btn");
+    if (chipBtn) {
+      chipBtn.style.background = (st.showFilterBar || st.activeFilter !== "none") ? "#8E4B0A" : "rgba(20,10,13,0.88)";
+    }
+  };
+
+  window.toggleStudioMusicDrawerNow = function() {
+    var st = ensureStudioState();
+    st.showMusicBar = !st.showMusicBar;
+    st.showFilterBar = false;
+    var fDrawer = document.getElementById("studio-filter-drawer");
+    var mDrawer = document.getElementById("studio-music-drawer");
+    if (fDrawer) fDrawer.style.display = "none";
+    if (mDrawer) {
+      mDrawer.style.display = st.showMusicBar ? "flex" : "none";
+    } else {
+      openChaupalStudioNow();
+    }
+    var chipBtn = document.getElementById("studio-chip-music-btn");
+    if (chipBtn) {
+      chipBtn.style.background = (st.showMusicBar || st.activeMusic !== "off") ? "#8E4B0A" : "rgba(20,10,13,0.88)";
+    }
+  };
+
 
   // ---------------- 5. ROYAL BACKGROUND MUSIC + WEBAUDIO MASTER MIXER ----------------
   var _audioCtx = null;
@@ -17723,32 +17759,23 @@ function renderStudioPane() {
     st = ensureStudioState();
     var isMirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
     var fCss = getFilterCss(st.activeFilter);
-    pv.style.filter = fCss;
+    pv.style.filter = (fCss && fCss !== "none") ? fCss : "none";
+    pv.style.transform = isMirror ? "scaleX(-1)" : "none";
 
-    var vw = pv.videoWidth || 0;
-    var vh = pv.videoHeight || 0;
     var isVertStage = (st.orientation === "vertical");
-    var phoneIsPortrait = (window.innerHeight >= window.innerWidth);
-    var isSensorPortrait = (vw && vh) ? (vh > vw) : false;
-
-    // Rule 1: Phone upright in Horizontal mode -> keep stage centered in middle with zero zoom;
-    // if front camera gives portrait buffer on a horizontal 16:9 stage, orient cleanly into horizontal view.
-    var needsHorizCorrection = (!isVertStage && isSensorPortrait && phoneIsPortrait);
-    var mirrorPart = isMirror ? "scaleX(-1)" : "";
-    var rotPart = needsHorizCorrection ? (isMirror ? " rotate(90deg) scale(0.72)" : " rotate(-90deg) scale(0.72)") : "";
-    pv.style.transform = (mirrorPart + rotPart).trim() || "none";
-
-    // Rule 2: Zero-zoom by default so framing never crops/zooms unless user explicitly activates fullCover
-    var useNoZoomContain = (!isVertStage && st.fullCover !== true) || (st.fullCover === false) || (isVertStage && !isSensorPortrait && st.fullCover !== true);
-    pv.style.objectFit = useNoZoomContain ? "contain" : "cover";
+    // In vertical mode, default to full-bleed cover so there are no empty top/bottom gaps;
+    // in horizontal mode, keep zero-zoom `contain` unless user explicitly switches to fullCover.
+    var useCover = isVertStage ? (st.fullCover !== false) : (st.fullCover === true);
+    pv.style.objectFit = useCover ? "cover" : "contain";
 
     var bgv = document.getElementById("studio-live-preview-bg");
     if (bgv) {
-      if (useNoZoomContain && st.cameraStream) {
+      if (!useCover && st.cameraStream) {
         if (bgv.srcObject !== st.cameraStream) bgv.srcObject = st.cameraStream;
-        bgv.style.transform = isMirror ? "scaleX(-1) scale(1.15)" : "scale(1.15)";
+        bgv.style.transform = isMirror ? "scaleX(-1) scale(1.14)" : "scale(1.14)";
+        bgv.style.filter = "blur(20px) brightness(0.42)" + ((fCss && fCss !== "none") ? (" " + fCss) : "");
         bgv.style.display = "block";
-        if (bgv.play) bgv.play().catch(function() {});
+        if (bgv.paused && bgv.play) bgv.play().catch(function() {});
       } else {
         bgv.style.display = "none";
       }
@@ -17761,18 +17788,20 @@ function renderStudioPane() {
     var bgv = document.getElementById("studio-live-preview-bg");
     if (!pv) return;
     if (st.cameraStream) {
-      if (pv.srcObject !== st.cameraStream) pv.srcObject = st.cameraStream;
+      if (pv.srcObject !== st.cameraStream) {
+        pv.srcObject = st.cameraStream;
+      }
       pv.muted = true;
       pv.playsInline = true;
       pv.style.display = "block";
-      if (bgv) {
-        if (bgv.srcObject !== st.cameraStream) bgv.srcObject = st.cameraStream;
+      if (bgv && bgv.srcObject !== st.cameraStream) {
+        bgv.srcObject = st.cameraStream;
         bgv.muted = true;
         bgv.playsInline = true;
       }
       pv.onloadedmetadata = function() { applySmartStudioVideoFit(pv, st); };
       applySmartStudioVideoFit(pv, st);
-      if (pv.play) pv.play().catch(function() {});
+      if (pv.paused && pv.play) pv.play().catch(function() {});
     } else {
       pv.srcObject = null;
       pv.style.display = "none";
