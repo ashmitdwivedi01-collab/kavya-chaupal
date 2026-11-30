@@ -17,6 +17,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-storage-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-messaging-compat.js"></script>
   <style>
     :root {
       --bg: #FBF5E8;
@@ -3539,37 +3540,17 @@ function triggerDeviceSystemNotification(notifItem) {
     if ("Notification" in window) {
       if (Notification.permission === "granted") {
         showSys();
-      } else if (Notification.permission === "default") {
-        Notification.requestPermission().then(function(perm) {
-          if (perm === "granted") showSys();
-        }).catch(function() {});
-      }
+      } // Permission prompts are handled by the in-app opt-in sheet, never from event callbacks.
     }
   } catch (e) {}
 }
 
 function enableDevicePushNotifications() {
-  if (!("Notification" in window)) {
-    showToast("आपके ब्राउज़र में सिस्टम नोटिफिकेशन समर्थित नहीं है");
-    return;
+  if (typeof window.showChaupalNotificationOptIn === "function") {
+    window.showChaupalNotificationOptIn(true);
+  } else {
+    showToast("सूचना विकल्प तैयार हो रहा है। कृपया कुछ क्षण बाद प्रयास करें।");
   }
-  Notification.requestPermission().then(function(perm) {
-    if (perm === "granted") {
-      showToast("फ़ोन नोटिफिकेशन अनुमति चालू हो गई है 🔔✓");
-      triggerDeviceSystemNotification({
-        id: "test_" + Date.now(),
-        title: "काव्य चौपाल सूचनाएँ सक्रिय 🔔",
-        body: "अब रचना स्वीकृति, कॉल और संदेश की सूचना सीधे आपके फ़ोन पर आएगी।",
-        type: "info",
-        targetEmail: (state.currentUser && state.currentUser.email) || ""
-      });
-    } else {
-      showToast("ब्राउज़र सेटिंग से नोटिफिकेशन अनुमति ‘Allow’ करें");
-    }
-    renderTopAccountBar();
-    var nm = document.getElementById("notif-modal");
-    if (nm && nm.classList.contains("open")) renderNotificationsModal();
-  }).catch(function() {});
 }
 
 function pushNotification(title, body, type, targetId, targetEmail) {
@@ -4242,11 +4223,9 @@ function syncLinkedProfilesForCurrentUser(userObj) {
   }
   registerCurrentUserInSocialDirectory(userObj, matchedPoet);
   listenForIncomingCalls(em);
-  try {
-    if ("Notification" in window && Notification.permission === "default") {
-      Notification.requestPermission().catch(function() {});
-    }
-  } catch (e) {}
+  // If member enabled phone alerts before signing in, bind this device token after authentication.
+  try{if("Notification" in window && Notification.permission==="granted" && typeof window.registerChaupalPushDevice==="function")window.registerChaupalPushDevice();}catch(e){}
+  // Notification permission is requested only after the member taps the in-app opt-in.
 }
 
 var _chaupalHeartbeatTimer = null;
@@ -7345,44 +7324,24 @@ var chaupalSwRegistration = null;
 var pendingIncomingRingCall = null;
 
 (function registerChaupalServiceWorker() {
-  if (!("serviceWorker" in navigator) || !window.Blob || !window.URL) return;
-  try {
-    var swCode = [
-      "self.addEventListener('install', function(e) { self.skipWaiting(); });",
-      "self.addEventListener('activate', function(e) { e.waitUntil(self.clients.claim()); });",
-      "self.addEventListener('notificationclick', function(event) {",
-      "  event.notification.close();",
-      "  var callId = (event.notification && event.notification.data && event.notification.data.callId) || '';",
-      "  event.waitUntil(",
-      "    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(clientList) {",
-      "      for (var i = 0; i < clientList.length; i++) {",
-      "        var c = clientList[i];",
-      "        if ('focus' in c) {",
-      "          c.postMessage({ type: 'INCOMING_CALL_CLICK', callId: callId });",
-      "          return c.focus();",
-      "        }",
-      "      }",
-      "      if (self.clients.openWindow) return self.clients.openWindow('./');",
-      "    })",
-      "  );",
-      "});"
-    ].join("\n");
-    var blob = new Blob([swCode], { type: "application/javascript" });
-    var swUrl = URL.createObjectURL(blob);
-    navigator.serviceWorker.register(swUrl).then(function(reg) {
-      chaupalSwRegistration = reg;
-    }).catch(function() {});
-    navigator.serviceWorker.addEventListener("message", function(ev) {
-      if (ev && ev.data && ev.data.type === "INCOMING_CALL_CLICK") {
-        try { dismissSplash(true); } catch (e) {}
-        if (chaupalSocialState.incomingCallDoc) {
-          startIncomingRingTone();
-          renderGlobalIncomingCallOverlay();
-        }
+  if (!("serviceWorker" in navigator)) return;
+  // A Blob URL is not a valid durable service-worker script URL in production browsers.
+  // Host this companion file at the app origin over HTTPS.
+  navigator.serviceWorker.register("./kc-notifications-sw.js", { scope: "./" }).then(function(reg) {
+    chaupalSwRegistration = reg;
+  }).catch(function(err) {
+    console.warn("Kavya Chaupal SW registration unavailable:", err && err.message);
+  });
+  navigator.serviceWorker.addEventListener("message", function(ev) {
+    if (ev && ev.data && ev.data.type === "INCOMING_CALL_CLICK") {
+      try { dismissSplash(true); } catch (e) {}
+      if (chaupalSocialState.incomingCallDoc) {
+        startIncomingRingTone();
+        renderGlobalIncomingCallOverlay();
       }
-    });
-  } catch (e) {}
-})();
+    }
+  });
+})();;
 
 document.addEventListener("visibilitychange", function() {
   if (!document.hidden && chaupalSocialState.incomingCallDoc) {
@@ -7435,11 +7394,7 @@ function triggerSystemIncomingCallAlert(callDoc) {
     if ("Notification" in window) {
       if (Notification.permission === "granted") {
         fireNotification();
-      } else if (Notification.permission !== "denied") {
-        Notification.requestPermission().then(function(perm) {
-          if (perm === "granted") fireNotification();
-        }).catch(function() {});
-      }
+      } // No permission request from call/event callbacks; app opt-in handles it.
     }
   } catch (e) {}
 }
@@ -8418,7 +8373,7 @@ function sendSocialGroupMessage() {
 
 function openChaupalSocial() {
   ensureChaupalSocialCollections();
-  try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(function() {}); } catch (e) {}
+  // Do not trigger a browser permission prompt automatically on opening Social.
   switchTab("social");
   renderChaupalSocial();
 }
@@ -14975,17 +14930,21 @@ window.addEventListener("beforeunload", function() {
       window._kcMixDrawTimer = null;
     }
     var running = true;
-    function coverDraw(video, x, y, w, h) {
+    function coverDraw(video, x, y, w, h, useCover) {
       if (!video || video.readyState < 2) return;
       var sw = video.videoWidth || w, sh = video.videoHeight || h;
       if (!sw || !sh) return;
       var sourceRatio = sw / sh, targetRatio = w / h;
-      var sx=0, sy=0, cw=sw, ch=sh;
-      if (sourceRatio > targetRatio) {
-        cw = sh * targetRatio; sx = (sw - cw) / 2;
-      } else {
-        ch = sw / targetRatio; sy = (sh - ch) / 2;
+      if (!useCover) {
+        // FIT: entire sensor image visible; no face enlargement or edge crop.
+        var fitScale = Math.min(w / sw, h / sh);
+        var fitW = sw * fitScale, fitH = sh * fitScale;
+        ctx.drawImage(video, x + (w-fitW)/2, y + (h-fitH)/2, fitW, fitH);
+        return;
       }
+      var sx=0, sy=0, cw=sw, ch=sh;
+      if (sourceRatio > targetRatio) { cw = sh * targetRatio; sx = (sw - cw) / 2; }
+      else { ch = sw / targetRatio; sy = (sh - ch) / 2; }
       ctx.drawImage(video, sx, sy, cw, ch, x, y, w, h);
     }
     function drawFrame() {
@@ -15012,7 +14971,7 @@ window.addEventListener("beforeunload", function() {
         if(pv && pv.readyState>=2 && pv.videoWidth) videos.push({el:pv,label:cur.lowerThirdPoet||"काव्य चौपाल"});
       }
       if(videos.length===1) {
-        coverDraw(videos[0].el,0,0,W,H);
+        coverDraw(videos[0].el,0,0,W,H,cur.fullCover===true);
         // Light dark overlay keeps the broadcast identity legible without obscuring the speaker.
         var shade=ctx.createLinearGradient(0,0,0,H);
         shade.addColorStop(0,"rgba(20,4,8,.58)"); shade.addColorStop(.16,"rgba(20,4,8,0)");
@@ -15484,7 +15443,7 @@ window.addEventListener("beforeunload", function() {
     window.chaupalStudioState = {
       subMode: "live",
       orientation: "horizontal",
-      fullCover: true,
+      fullCover: false,
       liveFullscreen: false,
       isLiveOnApp: false,
       isMicMuted: false,
@@ -16782,7 +16741,7 @@ function renderStudioPane() {
     }
     if (!st.subMode) st.subMode = "live";
     if (!st.orientation) st.orientation = "vertical"; // Default mobile-friendly 9:16 or user-switched 16:9
-    if (st.fullCover === undefined) st.fullCover = true;
+    if (st.fullCover === undefined) st.fullCover = false;
     if (st.liveFullscreen === undefined) st.liveFullscreen = false;
     if (!st.facingMode) st.facingMode = "user";
     if (!st.liveTitle) st.liveTitle = "काव्य चौपाल — सजीव काव्य प्रसारण";
@@ -17705,7 +17664,7 @@ function renderStudioPane() {
     pv.style.objectPosition = "center center";
     // The stage is the authoritative aspect ratio. Camera sensors may remain 16:9;
     // cover crops the sides for portrait output instead of placing a landscape tile inside it.
-    pv.style.objectFit = (st.fullCover === false) ? "contain" : "cover";
+    pv.style.objectFit = (st.fullCover === true) ? "cover" : "contain";
   }
   window.applySmartStudioVideoFit = applySmartStudioVideoFit;
 
@@ -19373,37 +19332,202 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
  };
  var oldFullscreen=window.toggleStudioLiveFullscreen;
  window.toggleStudioLiveFullscreen=function(){
-   if(typeof oldFullscreen==="function")oldFullscreen.call(window);
-   // Ask Android/browser to rotate into the selected broadcast orientation when native fullscreen allows it.
-   try{
-     var fsState=window.chaupalStudioState||{}, ori=fsState.orientation||"horizontal";
-     if(fsState.liveFullscreen){
-       setTimeout(function(){
-         try{if(document.fullscreenElement&&screen.orientation&&screen.orientation.lock)screen.orientation.lock(ori==="vertical"?"portrait":"landscape").catch(function(){});}catch(e){}
-       },220);
-     }else if(screen.orientation&&screen.orientation.unlock){screen.orientation.unlock();}
-   }catch(e){}
-   // Restore nav and app state reliably when user exits native fullscreen via Android Back.
-   var stage=document.getElementById("studio-live-stage-box");
-   if(stage&&!window.__kcStudioFsListenerBound){
-     window.__kcStudioFsListenerBound=true;
-     document.addEventListener("fullscreenchange",function(){
-       var fs=!!document.fullscreenElement;
-       var st=window.chaupalStudioState||{};
-       st.liveFullscreen=fs;
-       if(!fs){try{if(screen.orientation&&screen.orientation.unlock)screen.orientation.unlock();}catch(e){}}
-       var nav=document.querySelector(".bottom-nav");
-       if(nav)nav.style.display=fs?"none":"";
-       if(!fs&&typeof window.renderStudioPane==="function")window.renderStudioPane();
-     });
+   var st=window.chaupalStudioState||{};
+   st.liveFullscreen=!st.liveFullscreen;
+   if(typeof window.renderStudioPane==="function")window.renderStudioPane();
+   applyStageMode();
+   if(st.liveFullscreen){
+     var stage=document.getElementById("studio-live-stage-box");
+     // Native fullscreen is preferred; CSS fullscreen is a dependable WebView fallback.
+     if(stage&&stage.requestFullscreen){
+       try{var p=stage.requestFullscreen();if(p&&p.catch)p.catch(function(){applyStageMode();});}catch(e){applyStageMode();}
+     }
+     try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock(st.orientation==="vertical"?"portrait":"landscape").catch(function(){});}catch(e){}
+   }else{
+     try{if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(function(){});}catch(e){}
+     try{if(screen.orientation&&screen.orientation.unlock)screen.orientation.unlock();}catch(e){}
    }
+   applyStageMode();
  };
+ function applyStageMode(){
+   var st=window.chaupalStudioState||{}, stage=document.getElementById("studio-live-stage-box");
+   if(!stage)return;
+   var full=!!st.liveFullscreen||!!document.fullscreenElement;
+   stage.classList.toggle("kc-stage-fullscreen",full);
+   stage.classList.toggle("kc-stage-portrait",st.orientation==="vertical");
+   stage.classList.toggle("kc-stage-landscape",st.orientation!=="vertical");
+   var nav=document.querySelector(".bottom-nav");
+   if(nav)nav.style.display=full?"none":"";
+   var exit=stage.querySelector("#kc-stage-exit-fs");
+   if(full&&!exit){
+     exit=document.createElement("button");exit.id="kc-stage-exit-fs";exit.type="button";
+     exit.textContent="✕ सामान्य स्क्रीन";exit.setAttribute("aria-label","Fullscreen बंद करें");
+     exit.onclick=function(){window.toggleStudioLiveFullscreen();};
+     stage.appendChild(exit);
+   }else if(!full&&exit){exit.remove();}
+ }
+ var oldRenderStudio=window.renderStudioPane;
+ if(typeof oldRenderStudio==="function"){
+   window.renderStudioPane=function(){
+     oldRenderStudio.apply(this,arguments);
+     applyStageMode();
+     var st=window.chaupalStudioState||{},v=document.getElementById("studio-live-preview-video");
+     if(v){v.style.objectFit=st.fullCover===true?"cover":"contain";v.style.objectPosition="center center";}
+     return;
+   };
+ }
+ document.addEventListener("fullscreenchange",function(){
+   var st=window.chaupalStudioState||{};
+   st.liveFullscreen=!!document.fullscreenElement;
+   applyStageMode();
+   if(!document.fullscreenElement&&typeof window.renderStudioPane==="function")window.renderStudioPane();
+ });
+ window.addEventListener("orientationchange",function(){setTimeout(applyStageMode,220);});
+
  window.addEventListener("orientationchange",function(){
    setTimeout(function(){
      var st=window.chaupalStudioState||{},stage=document.getElementById("studio-live-stage-box");
      if(stage&&st.liveFullscreen){stage.classList.toggle("ori-vertical",st.orientation==="vertical");stage.classList.toggle("ori-horizontal",st.orientation!=="vertical");}
    },250);
  });
+})();
+</script>
+
+<style id="kc-studio-nozoom-fullscreen-v2">
+/* Frame ratio is explicit. Fit is the safe default: show the complete camera image. */
+#studio-live-stage-box:not(.kc-stage-fullscreen){height:auto!important;min-height:0!important;}
+#studio-live-stage-box.kc-stage-portrait:not(.kc-stage-fullscreen){width:min(100%,390px)!important;max-width:390px!important;aspect-ratio:9/16!important;min-height:0!important;margin:12px auto!important;}
+#studio-live-stage-box.kc-stage-landscape:not(.kc-stage-fullscreen){width:100%!important;max-width:100%!important;aspect-ratio:16/9!important;min-height:0!important;margin:12px auto!important;}
+#studio-live-stage-box:not(.kc-stage-fullscreen)>#studio-live-preview-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:contain!important;object-position:center!important;}
+#studio-live-stage-box.kc-stage-fullscreen,
+#studio-live-stage-box:fullscreen,
+#studio-live-stage-box.kc-stage-fullscreen:fullscreen{
+ position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;
+ max-width:none!important;max-height:none!important;min-height:0!important;margin:0!important;
+ padding:0!important;border:0!important;border-radius:0!important;background:#050204!important;
+ overflow:hidden!important;z-index:2147483000!important;display:block!important;box-sizing:border-box!important;
+}
+#studio-live-stage-box.kc-stage-fullscreen.kc-stage-portrait,
+#studio-live-stage-box.kc-stage-portrait:fullscreen{
+ width:min(100vw,56.25dvh)!important;height:min(100dvh,177.78vw)!important;
+ left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;
+}
+#studio-live-stage-box.kc-stage-fullscreen.kc-stage-landscape,
+#studio-live-stage-box.kc-stage-landscape:fullscreen{
+ width:min(100vw,177.78dvh)!important;height:min(100dvh,56.25vw)!important;
+ left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;
+}
+#studio-live-stage-box.kc-stage-fullscreen>#studio-live-preview-video,
+#studio-live-stage-box:fullscreen>#studio-live-preview-video{
+ position:absolute!important;inset:0!important;width:100%!important;height:100%!important;
+ object-fit:contain!important;object-position:center!important;background:#050204!important;
+}
+#kc-stage-exit-fs{position:absolute!important;top:max(12px,env(safe-area-inset-top))!important;right:max(12px,env(safe-area-inset-right))!important;z-index:2147483001!important;border:1px solid #e7c66f!important;border-radius:999px!important;background:rgba(35,5,12,.88)!important;color:#fff2cc!important;font:700 13px 'Noto Sans Devanagari',sans-serif!important;padding:10px 15px!important;box-shadow:0 4px 22px #0008!important;}
+#studio-live-stage-box.kc-stage-fullscreen #studio-live-daad-layer{max-width:45%!important;}
+@media(max-width:600px){#studio-live-stage-box.kc-stage-landscape:not(.kc-stage-fullscreen){min-height:0!important;} }
+</style>
+<script id="kc-notification-optin-v2">
+(function(){
+ "use strict";
+ var KEY="kc_notif_optin_dismissed_v2";
+ function esc(s){return String(s||"").replace(/[&<>"]/g,function(c){return({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]);});}
+ window.showChaupalNotificationOptIn=function(force){
+   if(!("Notification" in window)){return;}
+   if(Notification.permission==="granted")return;
+   if(!force&&Notification.permission!=="denied"&&localStorage.getItem(KEY)==="1")return;
+   if(document.getElementById("kc-notif-optin"))return;
+   var panel=document.createElement("div");panel.id="kc-notif-optin";
+   panel.style.cssText="position:fixed;inset:0;z-index:2147482500;background:rgba(22,4,10,.66);backdrop-filter:blur(7px);display:flex;align-items:center;justify-content:center;padding:18px;";
+   var denied=Notification.permission==="denied";
+   panel.innerHTML="<section role='dialog' aria-modal='true' aria-labelledby='kc-notif-title' style='width:min(100%,420px);border:1.5px solid #d7ad55;border-radius:24px;background:linear-gradient(145deg,#fff8e9,#f1dfbd);color:#38100f;padding:24px 20px;box-shadow:0 24px 80px #0008;font-family:Noto Sans Devanagari,sans-serif;text-align:center;'><div style='font-size:38px'>🔔</div><h2 id='kc-notif-title' style='margin:8px 0;color:#741925;font-size:22px'>काव्य चौपाल की सूचनाएँ</h2><p style='margin:0 0 12px;line-height:1.7;font-size:14px'>नई रचना की स्वीकृति, टिप्पणी, संदेश, कॉल और कार्यक्रम की आवश्यक सूचना समय पर पाने के लिए फ़ोन अलर्ट सक्रिय करें।</p><p id='kc-notif-explain' style='font-size:11.5px;line-height:1.6;color:#73543b;margin:0 0 16px'>अगले चरण में Android/ऐप की अनुमति विंडो खुलेगी। अनुमति केवल आपके चयन से दी जाएगी।</p><button id='kc-notif-enable' style='width:100%;border:0;border-radius:14px;padding:13px;background:linear-gradient(135deg,#8b1c29,#510d17);color:#fff0c5;font-weight:800;font-size:15px'>🔔 फ़ोन अलर्ट सक्रिय करें</button><button id='kc-notif-later' style='margin-top:9px;width:100%;border:1px solid #d5b46d;border-radius:14px;padding:10px;background:transparent;color:#5e3323;font-weight:700'>अभी नहीं</button><div id='kc-notif-status' style='font-size:12px;margin-top:10px;line-height:1.5'></div></section>";
+   if(denied){panel.querySelector("#kc-notif-explain").textContent="इस डिवाइस पर अनुमति पहले ब्लॉक की गई है। Android: ऐप आइकन दबाकर रखें → App info → Notifications → Allow; फिर ऐप में वापस आएँ।";panel.querySelector("#kc-notif-enable").textContent="अनुमति स्थिति जाँचें";}
+   document.body.appendChild(panel);
+   panel.querySelector("#kc-notif-later").onclick=function(){localStorage.setItem(KEY,"1");panel.remove();};
+   panel.querySelector("#kc-notif-enable").onclick=function(){
+     var status=panel.querySelector("#kc-notif-status"),btn=this;btn.disabled=true;btn.textContent="अनुमति जाँची जा रही है…";
+     // This is intentionally invoked only from the member's explicit tap.
+     Notification.requestPermission().then(function(permission){
+       if(permission==="granted"){
+         localStorage.setItem("kc_phone_notifications_enabled","1");
+         status.textContent="अनुमति मिल गई। इस डिवाइस पर ऐप खुला होने पर सिस्टम अलर्ट सक्रिय हैं।";
+         if(typeof window.registerChaupalPushDevice==="function"){
+           window.registerChaupalPushDevice().then(function(ok){
+             status.textContent=ok?"फ़ोन अलर्ट और बैकग्राउंड पुश पंजीकरण पूरा हुआ।":"फ़ोन अनुमति चालू है। बैकग्राउंड पुश के लिए सर्वर/VAPID सेटअप अभी आवश्यक है।";
+             setTimeout(function(){panel.remove();},1900);
+           });
+         }else setTimeout(function(){panel.remove();},1700);
+         if(typeof showToast==="function")showToast("फ़ोन सूचना अनुमति सक्रिय ✓");
+       }else{
+         btn.disabled=false;btn.textContent="🔔 फ़ोन अलर्ट सक्रिय करें";
+         status.textContent=permission==="denied"?"अनुमति ब्लॉक है। Android ऐप की Notifications सेटिंग में इसे चालू करें।":"अनुमति नहीं मिली। आप बाद में फिर प्रयास कर सकते हैं।";
+       }
+     }).catch(function(){btn.disabled=false;btn.textContent="🔔 फ़ोन अलर्ट सक्रिय करें";status.textContent="अनुमति अनुरोध पूरा नहीं हुआ। HTTPS/ऐप WebView और सिस्टम सेटिंग जाँचें।";});
+   };
+ };
+ // Keep OS notifications from spontaneously invoking the browser permission dialog.
+ var oldEnable=window.enableDevicePushNotifications;
+ window.enableDevicePushNotifications=function(){window.showChaupalNotificationOptIn(true);};
+ // Permission request is never made on login/startup; show only an app-owned explainer.
+ setTimeout(function(){window.showChaupalNotificationOptIn(false);},2400);
+})();
+</script>
+
+<script id="kc-fcm-device-registration">
+(function(){
+ "use strict";
+ // Paste Firebase Console > Project Settings > Cloud Messaging > Web Push public key here.
+ window.KC_FCM_VAPID_PUBLIC_KEY=window.KC_FCM_VAPID_PUBLIC_KEY||"";
+ window.registerChaupalPushDevice=function(){
+   return new Promise(function(resolve){
+     try{
+       if(!window.firebase||!firebase.messaging||!navigator.serviceWorker||Notification.permission!=="granted"){resolve(false);return;}
+       if(!window.KC_FCM_VAPID_PUBLIC_KEY){resolve(false);return;}
+       navigator.serviceWorker.getRegistration("./").then(function(reg){
+         if(!reg){resolve(false);return;}
+         var messaging=firebase.messaging();
+         return messaging.getToken({vapidKey:window.KC_FCM_VAPID_PUBLIC_KEY,serviceWorkerRegistration:reg}).then(function(token){
+           if(!token||!db||!auth||!auth.currentUser){resolve(false);return;}
+           var uid=auth.currentUser.uid,email=(auth.currentUser.email||"").toLowerCase();
+           var device=localStorage.getItem("kc_push_device_id");
+           if(!device){device="dev_"+Date.now()+"_"+Math.random().toString(36).slice(2,10);localStorage.setItem("kc_push_device_id",device);}
+           return db.collection(ROOT_COL).doc("push_tokens").collection("items").doc(uid+"_"+device).set({
+             token:token,uid:uid,email:email,deviceId:device,platform:"web-pwa",updatedAt:Date.now(),enabled:true
+           },{merge:true}).then(function(){resolve(true);}).catch(function(){resolve(false);});
+         });
+       }).catch(function(){resolve(false);});
+     }catch(e){resolve(false);}
+   });
+ };
+ navigator.serviceWorker&&navigator.serviceWorker.addEventListener("message",function(ev){
+   var d=ev&&ev.data||{};
+   if(d.type==="KC_NOTIFICATION_CLICK"){
+     try{window.focus();}catch(e){}
+     if(d.notificationId&&typeof handleNotifClick==="function")handleNotifClick(d.notificationId);
+     else if(d.targetId&&typeof openPoemById==="function")openPoemById(d.targetId);
+   }
+ });
+ if(window.firebase&&firebase.messaging){
+   try{firebase.messaging().onMessage(function(payload){
+     var n=payload&&payload.notification||{},data=payload&&payload.data||{};
+     if(typeof pushNotification==="function"&&n.title){
+       // A cloud push is already delivered; do not re-create a duplicate system alert.
+       state.notifications.unshift({id:"fcm_"+Date.now(),title:n.title,body:n.body||"",type:data.type||"info",targetId:data.targetId||"",createdAt:Date.now(),read:false});
+       if(typeof updateNotifBadge==="function")updateNotifBadge();
+       if(typeof showToast==="function")showToast("🔔 "+n.title);
+     }
+   });}catch(e){}
+ }
+})();
+</script>
+<script id="kc-studio-fit-migration">
+(function(){
+ try{
+  if(localStorage.getItem("kc_studio_fit_migrated_v2")!=="1"){
+   if(window.chaupalStudioState)window.chaupalStudioState.fullCover=false;
+   localStorage.setItem("kc_studio_fit_migrated_v2","1");
+   if(typeof window.openChaupalStudioNow==="function")window.openChaupalStudioNow();
+  }
+ }catch(e){}
 })();
 </script>
 </body>
