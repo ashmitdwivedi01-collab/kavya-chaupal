@@ -16861,6 +16861,27 @@ function renderStudioPane() {
     return f ? f.css : "none";
   }
 
+
+  window.toggleStudioCinemaBarsInPlace = function() {
+    var st = ensureStudioState();
+    st.cinemaBars = !st.cinemaBars;
+    var ov = document.getElementById("studio-cinema-bars-overlay");
+    if (ov) {
+      ov.style.borderTop = st.cinemaBars ? "24px solid #050203" : "none";
+      ov.style.borderBottom = st.cinemaBars ? "24px solid #050203" : "none";
+      ov.style.boxShadow = (st.cinemaBars || st.activeFilter === "cinema8k") ? "inset 0 0 70px rgba(0,0,0,0.52)" : "none";
+      ov.style.display = (st.cinemaBars || st.activeFilter === "cinema8k") ? "block" : "none";
+    }
+    var btn = document.getElementById("studio-chip-cinema-btn");
+    if (btn) {
+      btn.style.background = st.cinemaBars ? "#8E4B0A" : "rgba(20,10,13,0.88)";
+      btn.innerHTML = "🎬 सिनेमा बार" + (st.cinemaBars ? " ✓" : "");
+    }
+    var vid = document.getElementById("studio-live-preview-video");
+    if (vid && st.cameraStream && vid.paused && vid.play) vid.play().catch(function() {});
+    if (typeof showToast === "function") showToast(st.cinemaBars ? "🎬 सिनेमा बार चालू" : "🎬 सिनेमा बार बंद");
+  };
+
   window.setStudioFilter = function(filterId) {
     var st = ensureStudioState();
     st.activeFilter = filterId || "none";
@@ -17208,24 +17229,12 @@ function renderStudioPane() {
       var isMirror = (!stNow.selectedVideoDeviceId && (stNow.facingMode || "user") === "user");
       var fCss = getFilterCss(stNow.activeFilter);
 
-      var isHorizBroadcast = (stNow.orientation === "horizontal");
-      var useNoZoomBroadcast = (isHorizBroadcast && stNow.fullCover !== true) || ((stNow.fullCover === false) && (ratioDiff > 1.08));
-      if (useNoZoomBroadcast) {
-        // TV-Broadcast No-Zoom Framing: full camera sensor preserved without cropping/zooming
-        _compCtx.save();
-        var tvGrad = _compCtx.createLinearGradient(0, 0, cw, ch);
-        tvGrad.addColorStop(0, "#1A070B");
-        tvGrad.addColorStop(0.5, "#0B0406");
-        tvGrad.addColorStop(1, "#1D0E05");
-        _compCtx.fillStyle = tvGrad;
-        _compCtx.fillRect(0, 0, cw, ch);
-        _compCtx.restore();
-
+      var useFullBleed = (stNow.fullCover !== false);
+      if (!useFullBleed && ratioDiff > 1.08) {
         var fgScale = Math.min(cw / vw, ch / vh);
         var fgW = vw * fgScale, fgH = vh * fgScale;
         var fgX = (cw - fgW) / 2, fgY = (ch - fgH) / 2;
         _compCtx.save();
-        try { if (_compCtx.filter !== undefined && fCss && fCss !== "none") _compCtx.filter = fCss; } catch (ef) {}
         if (isMirror) {
           _compCtx.translate(fgX + fgW, fgY);
           _compCtx.scale(-1, 1);
@@ -17235,11 +17244,9 @@ function renderStudioPane() {
         }
         _compCtx.restore();
       } else {
-        // Edge-to-edge fill (used only when explicitly enabled or portrait sensor matches)
         var scale = Math.max(cw / vw, ch / vh);
         var dw = vw * scale, dh = vh * scale;
         var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
-        try { if (_compCtx.filter !== undefined && fCss && fCss !== "none") _compCtx.filter = fCss; } catch (ef) {}
         if (isMirror) { _compCtx.translate(cw, 0); _compCtx.scale(-1, 1); }
         _compCtx.drawImage(pv, dx, dy, dw, dh);
       }
@@ -17320,23 +17327,13 @@ function renderStudioPane() {
           _compRafId = null;
           return;
         }
-        if (!ts || (ts - _compLastDrawMs >= 40)) {
+        if (!ts || (ts - _compLastDrawMs >= 32)) {
           _compLastDrawMs = ts || Date.now();
           drawCompositorFrame();
         }
         _compRafId = requestAnimationFrame(loop);
       };
       _compRafId = requestAnimationFrame(loop);
-    }
-    if (!_compFallbackTimer) {
-      _compFallbackTimer = setInterval(function() {
-        var stLoop = ensureStudioState();
-        if (!stLoop.isLiveOnApp && !stLoop.isStudioRecording) return;
-        if (Date.now() - _compLastDrawMs > 120) {
-          _compLastDrawMs = Date.now();
-          drawCompositorFrame();
-        }
-      }, 150);
     }
 
     if (!_compStream && _compCanvas.captureStream) {
@@ -18677,9 +18674,8 @@ function renderStudioPane() {
     }
 
     // 8K Cinema Vignette + Letterbox Bars Overlay
-    var cinemaFrameHtml = (st.cinemaBars || st.activeFilter === "cinema8k")
-      ? ("<div style=\"position:absolute; inset:0; pointer-events:none; z-index:10055; box-shadow:inset 0 0 70px rgba(0,0,0,0.52);" + (st.cinemaBars ? " border-top:22px solid #050203; border-bottom:22px solid #050203;" : "") + "\"></div>")
-      : "";
+    var hasCin = !!(st.cinemaBars || st.activeFilter === "cinema8k");
+    var cinemaFrameHtml = "<div id=\"studio-cinema-bars-overlay\" style=\"position:absolute; inset:0; pointer-events:none; z-index:10055; display:" + (hasCin ? "block" : "none") + "; box-shadow:" + (hasCin ? "inset 0 0 70px rgba(0,0,0,0.52)" : "none") + ";" + (st.cinemaBars ? " border-top:24px solid #050203; border-bottom:24px solid #050203;" : "") + "\"></div>";
 
     // Filter Drawer (Directly Built-in, Zero Video Re-mount)
     var filterDrawerHtml = st.showFilterBar
@@ -18823,7 +18819,7 @@ function renderStudioPane() {
                 "<button type=\"button\" id=\"studio-chip-filter-btn\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showFilterBar || st.activeFilter !== "none" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showFilterBar=!window.chaupalStudioState.showFilterBar; window.chaupalStudioState.showMusicBar=false; openChaupalStudioNow();\">🎨 फ़िल्टर" + (st.activeFilter !== "none" ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" id=\"studio-chip-music-btn\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showMusicBar || st.activeMusic !== "off" ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showMusicBar=!window.chaupalStudioState.showMusicBar; window.chaupalStudioState.showFilterBar=false; openChaupalStudioNow();\">🎵 म्यूज़िक" + (st.activeMusic !== "off" ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showTeleprompter ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showTeleprompter=!window.chaupalStudioState.showTeleprompter; openChaupalStudioNow();\">📜 प्रॉम्प्टर" + (st.showTeleprompter ? " ✓" : "") + "</button>" +
-                "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.cinemaBars ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.cinemaBars=!window.chaupalStudioState.cinemaBars; openChaupalStudioNow();\">🎬 सिनेमा बार" + (st.cinemaBars ? " ✓" : "") + "</button>" +
+                "<button type=\"button\" id=\"studio-chip-cinema-btn\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.cinemaBars ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"toggleStudioCinemaBarsInPlace();\">🎬 सिनेमा बार" + (st.cinemaBars ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.showRoyalBadge !== false ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"window.chaupalStudioState.showRoyalBadge=(window.chaupalStudioState.showRoyalBadge===false); openChaupalStudioNow();\">👑 शाही बैज" + (st.showRoyalBadge !== false ? " ✓" : "") + "</button>" +
                 "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; white-space:nowrap; background:" + (st.guestActive ? "#8E4B0A" : "rgba(20,10,13,0.88)") + "; color:#FCE49C; border:1px solid #F7DC8B;\" onclick=\"toggleStudioGuestOnStage();\">🤝 " + (st.guestActive ? "गेस्ट हटाएँ" : "गेस्ट") + "</button>" +
               "</div>" +
