@@ -17024,6 +17024,42 @@ function renderStudioPane() {
     } catch (e) {}
   }
 
+  var _musicSeqTimer = null;
+
+  function stopBackgroundMusic() {
+    try {
+      if (_musicSeqTimer) { clearInterval(_musicSeqTimer); _musicSeqTimer = null; }
+      _musicNodes.forEach(function(n) { try { n.stop(); } catch (e) {} try { n.disconnect(); } catch (e) {} });
+      _musicNodes = [];
+      if (_customAudioEl) {
+        _customAudioEl.pause();
+        _customAudioEl.currentTime = 0;
+      }
+    } catch (e) {}
+  }
+
+  function triggerPluckOrNote(ctx, bus, freq, durSec, peakGain, waveType, slideToFreq) {
+    if (!ctx || !bus || !freq) return;
+    var now = ctx.currentTime;
+    var osc = ctx.createOscillator();
+    var env = ctx.createGain();
+    osc.type = waveType || "sine";
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideToFreq && slideToFreq !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideToFreq), now + Math.min(durSec * 0.45, 0.25));
+    }
+    env.gain.setValueAtTime(0.0008, now);
+    env.gain.linearRampToValueAtTime(peakGain, now + Math.min(0.08, durSec * 0.2));
+    env.gain.exponentialRampToValueAtTime(0.0008, now + durSec);
+    osc.connect(env);
+    env.connect(bus);
+    osc.start(now);
+    osc.stop(now + durSec + 0.04);
+    setTimeout(function() {
+      try { osc.disconnect(); env.disconnect(); } catch (e) {}
+    }, Math.ceil((durSec + 0.12) * 1000));
+  }
+
   function startSynthMusic(mode, volume) {
     stopBackgroundMusic();
     if (mode === "off") return;
@@ -17031,48 +17067,49 @@ function renderStudioPane() {
       var ctx = ensureAudioMixer();
       if (!ctx) return;
       if (ctx.state === "suspended") ctx.resume().catch(function() {});
-      var vol = Math.max(0.05, Math.min(1, Number(volume || 0.28)));
-      _musicGain.gain.setTargetAtTime(vol * 0.26, ctx.currentTime, 0.25);
+      var vol = Math.max(0.05, Math.min(1, Number(volume || 0.30)));
+      _musicGain.gain.setTargetAtTime(vol * 0.36, ctx.currentTime, 0.15);
 
-      var lpf = ctx.createBiquadFilter();
-      lpf.type = "lowpass";
-      lpf.frequency.value = mode === "flute" ? 920 : (mode === "mehfil" ? 760 : 620);
-      lpf.Q.value = 0.7;
-      lpf.connect(_musicGain);
+      var warmFilter = ctx.createBiquadFilter();
+      warmFilter.type = "lowpass";
+      warmFilter.frequency.value = mode === "flute" ? 1350 : (mode === "sitar" ? 1550 : 1050);
+      warmFilter.Q.value = 0.8;
+      warmFilter.connect(_musicGain);
 
-      var presets = {
-        tanpura:   { notes: [130.81, 196.00, 261.63, 392.00], types: ["sine", "sine", "triangle", "sine"], gains: [0.34, 0.20, 0.14, 0.08], rate: 0.16 },
-        flute:     { notes: [261.63, 392.00, 493.88, 587.33], types: ["sine", "sine", "sine", "triangle"], gains: [0.24, 0.16, 0.11, 0.07], rate: 0.22 },
-        mehfil:    { notes: [174.61, 220.00, 261.63, 349.23], types: ["sine", "triangle", "sine", "sine"], gains: [0.28, 0.18, 0.16, 0.10], rate: 0.18 },
-        sitar:     { notes: [146.83, 220.00, 293.66, 440.00], types: ["triangle", "sine", "triangle", "sine"], gains: [0.26, 0.16, 0.12, 0.07], rate: 0.20 },
-        harmonium: { notes: [196.00, 246.94, 293.66, 392.00], types: ["sine", "sine", "triangle", "sine"], gains: [0.28, 0.18, 0.15, 0.09], rate: 0.15 },
-        rain:      { notes: [164.81, 246.94, 329.63, 440.00], types: ["sine", "sine", "sine", "sine"], gains: [0.22, 0.14, 0.12, 0.08], rate: 0.12 }
-      };
-      var p = presets[mode] || presets.mehfil;
-
-      var lfo = ctx.createOscillator();
-      var lfoGain = ctx.createGain();
-      lfo.type = "sine";
-      lfo.frequency.value = p.rate;
-      lfoGain.gain.value = 0.035;
-      lfo.connect(lfoGain);
-      lfo.start();
-      _musicNodes.push(lfo);
-
-      p.notes.forEach(function(hz, idx) {
-        var osc = ctx.createOscillator();
-        var subGain = ctx.createGain();
-        osc.type = p.types[idx] || "sine";
-        osc.frequency.setValueAtTime(hz, ctx.currentTime);
-        var baseG = p.gains[idx] || 0.14;
-        subGain.gain.setValueAtTime(0.001, ctx.currentTime);
-        subGain.gain.linearRampToValueAtTime(baseG, ctx.currentTime + 0.6);
-        lfoGain.connect(subGain.gain);
-        osc.connect(subGain);
-        subGain.connect(lpf);
-        osc.start();
-        _musicNodes.push(osc);
+      // Soft Sa-Pa drone foundation (very subtle so melody leads)
+      [130.81, 196.00].forEach(function(hz, i) {
+        var dOsc = ctx.createOscillator();
+        var dGain = ctx.createGain();
+        dOsc.type = "sine";
+        dOsc.frequency.setValueAtTime(hz, ctx.currentTime);
+        dGain.gain.setValueAtTime(i === 0 ? 0.08 : 0.05, ctx.currentTime);
+        dOsc.connect(dGain);
+        dGain.connect(warmFilter);
+        dOsc.start();
+        _musicNodes.push(dOsc);
       });
+
+      // Expressive melodic note patterns (Bansuri / Sitar / Harmonium / Mehfil / Rain)
+      var melodies = {
+        flute:     { stepMs: 440, dur: 0.52, type: "sine",     gain: 0.24, notes: [261.63, 293.66, 329.63, 392.00, 440.00, 392.00, 329.63, 293.66, 261.63, 392.00, 523.25, 493.88, 440.00, 392.00, 329.63, 261.63] },
+        sitar:     { stepMs: 360, dur: 0.48, type: "triangle", gain: 0.25, notes: [146.83, 164.81, 196.00, 220.00, 293.66, 261.63, 220.00, 196.00, 220.00, 293.66, 329.63, 293.66, 220.00, 196.00, 164.81, 146.83] },
+        harmonium: { stepMs: 520, dur: 0.62, type: "triangle", gain: 0.22, notes: [196.00, 246.94, 293.66, 392.00, 329.63, 293.66, 246.94, 196.00, 220.00, 293.66, 369.99, 329.63, 293.66, 246.94, 220.00, 196.00] },
+        mehfil:    { stepMs: 480, dur: 0.58, type: "sine",     gain: 0.23, notes: [174.61, 220.00, 261.63, 349.23, 329.63, 261.63, 220.00, 174.61, 196.00, 246.94, 293.66, 392.00, 349.23, 293.66, 261.63, 220.00] },
+        tanpura:   { stepMs: 680, dur: 0.85, type: "sine",     gain: 0.20, notes: [130.81, 196.00, 261.63, 196.00, 130.81, 261.63, 329.63, 261.63] },
+        rain:      { stepMs: 560, dur: 0.72, type: "sine",     gain: 0.19, notes: [220.00, 261.63, 329.63, 392.00, 329.63, 261.63, 246.94, 196.00] }
+      };
+      var mSpec = melodies[mode] || melodies.mehfil;
+      var stepIdx = 0;
+
+      var playStep = function() {
+        var cur = mSpec.notes[stepIdx % mSpec.notes.length];
+        var nxt = mSpec.notes[(stepIdx + 1) % mSpec.notes.length];
+        var slideTarget = (mode === "flute" || mode === "sitar") ? (cur * 0.5 + nxt * 0.5) : 0;
+        triggerPluckOrNote(ctx, warmFilter, cur, mSpec.dur, mSpec.gain, mSpec.type, slideTarget);
+        stepIdx++;
+      };
+      playStep();
+      _musicSeqTimer = setInterval(playStep, mSpec.stepMs);
     } catch (e) {}
   }
 
@@ -17176,9 +17213,13 @@ function renderStudioPane() {
   // ---------------- 6. 8K ROYAL CINEMATIC COUNTDOWN (3 -> 2 -> 1 -> LIVE/REC) ----------------
   function runRoyalCountdown(modeLabel, onComplete) {
     var st = ensureStudioState();
-    if (st.isCountingDown) return;
+    if (st.isCountingDown) {
+      clearInterval(_countdownTimer);
+      _countdownTimer = null;
+      st.isCountingDown = false;
+    }
     st.isCountingDown = true;
-    st.countdownValue = 3;
+    st.countdownValue = 2;
     st.countdownLabel = modeLabel || "सजीव प्रसारण प्रारंभ हो रहा है…";
     playCountdownTone(false);
     window.openChaupalStudioNow();
@@ -17201,9 +17242,18 @@ function renderStudioPane() {
         st.isCountingDown = false;
         st.countdownValue = 0;
         playCountdownTone(true);
-        if (typeof onComplete === "function") onComplete();
+        var cdOv = document.getElementById("kc-countdown-num");
+        if (cdOv && cdOv.parentElement && cdOv.parentElement.parentElement) {
+          cdOv.parentElement.parentElement.style.display = "none";
+        }
+        try {
+          if (typeof onComplete === "function") onComplete();
+        } catch (e) {
+          st.isCountingDown = false;
+          window.openChaupalStudioNow();
+        }
       }
-    }, 950);
+    }, 650);
   }
 
   window.cancelRoyalCountdown = function() {
