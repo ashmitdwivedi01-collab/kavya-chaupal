@@ -16531,13 +16531,14 @@ function renderStudioPane() {
 /* Normal Embedded Stage — YouTube-style Portrait (9:16) vs Centered Horizontal (16:9) */
 #studio-live-stage-box.stage-normal.ori-vertical {
   width: 100%;
-  max-width: 410px;
-  aspect-ratio: 9 / 16;
-  min-height: 520px;
+  max-width: 440px;
+  aspect-ratio: 9 / 15;
+  min-height: 540px;
   margin: 0 auto 14px;
-  border-radius: 20px;
+  border-radius: 22px;
   border: 2px solid var(--gold);
-  box-shadow: 0 18px 42px rgba(74, 11, 18, 0.35);
+  background: radial-gradient(circle at 50% 20%, rgba(198, 146, 44, 0.22), rgba(14, 5, 8, 0.98));
+  box-shadow: 0 20px 46px rgba(74, 11, 18, 0.38);
 }
 #studio-live-stage-box.stage-normal.ori-horizontal {
   width: 100%;
@@ -16744,7 +16745,7 @@ function renderStudioPane() {
     }
     if (!st.subMode) st.subMode = "live";
     if (!st.orientation) st.orientation = "vertical"; // Default mobile-friendly 9:16 or user-switched 16:9
-    if (st.fullCover === undefined) st.fullCover = (st.orientation === "vertical");
+    if (st.fullCover === undefined) st.fullCover = false;
     if (st.liveFullscreen === undefined) st.liveFullscreen = false;
     if (!st.facingMode) st.facingMode = "user";
     if (!st.liveTitle) st.liveTitle = "काव्य चौपाल — सजीव काव्य प्रसारण";
@@ -16846,13 +16847,13 @@ function renderStudioPane() {
 
   // ---------------- 4. 8K CINEMATIC FILTERS ----------------
   var STUDIO_FILTERS = [
-    { id: "cinema8k", label: "🎬 8K सिनेमा", css: "contrast(1.08) saturate(1.15)" },
+    { id: "cinema8k", label: "🎬 8K सिनेमा", css: "contrast(1.13) saturate(1.22) brightness(1.04) sepia(0.06)" },
     { id: "none", label: "सामान्य", css: "none" },
-    { id: "warm", label: "✨ शाही वार्म", css: "brightness(1.04) contrast(1.06)" },
-    { id: "golden", label: "🪔 सुनहरी आभा", css: "brightness(1.06) saturate(1.18)" },
-    { id: "soft", label: "🌸 कोमल पोर्ट्रेट", css: "brightness(1.08) contrast(0.97)" },
-    { id: "vintage", label: "🕯️ महफ़िल विंटेज", css: "sepia(0.30) brightness(0.98)" },
-    { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(0.92) contrast(1.10)" }
+    { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.20) saturate(1.25) contrast(1.08) brightness(1.04)" },
+    { id: "golden", label: "🪔 सुनहरी आभा", css: "sepia(0.28) hue-rotate(-6deg) saturate(1.32) brightness(1.05)" },
+    { id: "soft", label: "🌸 कोमल पोर्ट्रेट", css: "brightness(1.08) contrast(0.96) saturate(1.14)" },
+    { id: "vintage", label: "🕯️ महफ़िल विंटेज", css: "sepia(0.45) contrast(1.10) brightness(0.97)" },
+    { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(1) contrast(1.22) brightness(1.02)" }
   ];
 
   function getFilterCss(id) {
@@ -16868,12 +16869,10 @@ function renderStudioPane() {
     var bgv = document.getElementById("studio-live-preview-bg");
     if (vid) {
       vid.style.filter = cssVal;
-      if (st.cameraStream && vid.play) {
-        try { vid.play().catch(function() {}); } catch (ep) {}
-      }
+      if (vid.paused && st.cameraStream && vid.play) vid.play().catch(function() {});
     }
-    if (bgv) {
-      bgv.style.filter = "blur(16px) brightness(0.45)";
+    if (bgv && st.cameraStream) {
+      bgv.style.filter = "blur(20px) brightness(0.42)" + (cssVal && cssVal !== "none" ? (" " + cssVal) : "");
     }
     var drawer = document.getElementById("studio-filter-drawer");
     if (drawer) {
@@ -17226,7 +17225,7 @@ function renderStudioPane() {
         var fgW = vw * fgScale, fgH = vh * fgScale;
         var fgX = (cw - fgW) / 2, fgY = (ch - fgH) / 2;
         _compCtx.save();
-        if (_compCtx.filter !== undefined) _compCtx.filter = (fCss && fCss !== "none") ? fCss : "none";
+        try { if (_compCtx.filter !== undefined && fCss && fCss !== "none") _compCtx.filter = fCss; } catch (ef) {}
         if (isMirror) {
           _compCtx.translate(fgX + fgW, fgY);
           _compCtx.scale(-1, 1);
@@ -17240,7 +17239,7 @@ function renderStudioPane() {
         var scale = Math.max(cw / vw, ch / vh);
         var dw = vw * scale, dh = vh * scale;
         var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
-        if (_compCtx.filter !== undefined) _compCtx.filter = (fCss && fCss !== "none") ? fCss : "none";
+        try { if (_compCtx.filter !== undefined && fCss && fCss !== "none") _compCtx.filter = fCss; } catch (ef) {}
         if (isMirror) { _compCtx.translate(cw, 0); _compCtx.scale(-1, 1); }
         _compCtx.drawImage(pv, dx, dy, dw, dh);
       }
@@ -17727,31 +17726,30 @@ function renderStudioPane() {
     var fCss = getFilterCss(st.activeFilter);
     pv.style.filter = fCss;
 
-    var vw = pv.videoWidth || 0;
-    var vh = pv.videoHeight || 0;
     var isVertStage = (st.orientation === "vertical");
-    var phoneIsLandscape = (window.innerWidth > window.innerHeight);
-    var isSensorPortrait = (vw && vh) ? (vh > vw) : false;
+    // Keep camera upright naturally (no 90deg twist that turns face sideways/upside-down);
+    // only mirror front camera horizontally.
+    pv.style.transform = isMirror ? "scaleX(-1)" : "none";
 
-    // Upright phone: video stays upright & un-twisted in center;
-    // When phone is turned landscape in horizontal mode and sensor buffer is portrait, rotate 90deg to fill landscape.
-    var rotateForLandscape = (!isVertStage && phoneIsLandscape && isSensorPortrait);
-    var mirrorPart = isMirror ? "scaleX(-1)" : "";
-    var rotPart = rotateForLandscape ? " rotate(90deg) scale(1.35)" : "";
-    pv.style.transform = (mirrorPart + rotPart).trim() || "none";
-
-    // Vertical mode fills vertically with rich cover framing (no empty top/bottom bands);
-    // Horizontal mode uses clean `contain` by default unless `fullCover` is enabled.
+    // Vertical mode: rich full-frame cover by default (no empty grey/black top/bottom bars)
+    // unless user explicitly switches to fit (`st.fullCover === false`).
+    // Horizontal mode: clean no-zoom `contain` in centered frame so nothing is cropped,
+    // and auto-expands to full-screen when phone tilts landscape.
     var useCover = isVertStage ? (st.fullCover !== false) : (st.fullCover === true);
     pv.style.objectFit = useCover ? "cover" : "contain";
 
+    if (st.cameraStream && pv.paused && typeof pv.play === "function") {
+      pv.play().catch(function() {});
+    }
+
     var bgv = document.getElementById("studio-live-preview-bg");
     if (bgv) {
-      if (!useCover && st.cameraStream && st.activeFilter === "none") {
+      if (!useCover && st.cameraStream) {
         if (bgv.srcObject !== st.cameraStream) bgv.srcObject = st.cameraStream;
-        bgv.style.transform = isMirror ? "scaleX(-1) scale(1.12)" : "scale(1.12)";
+        bgv.style.transform = isMirror ? "scaleX(-1) scale(1.14)" : "scale(1.14)";
+        bgv.style.filter = "blur(22px) brightness(0.38)" + (fCss && fCss !== "none" ? (" " + fCss) : "");
         bgv.style.display = "block";
-        if (bgv.play) bgv.play().catch(function() {});
+        if (bgv.paused && bgv.play) bgv.play().catch(function() {});
       } else {
         bgv.style.display = "none";
       }
