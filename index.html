@@ -17164,26 +17164,34 @@ function renderStudioPane() {
       var isMirror = (!stNow.selectedVideoDeviceId && (stNow.facingMode || "user") === "user");
       var fCss = getFilterCss(stNow.activeFilter);
 
-      var useAmbientContain = (stNow.fullCover === false) && (ratioDiff > 1.08);
-      if (useAmbientContain) {
-        // Original uncropped frame over YouTube-style soft blurred ambient backdrop (ZERO black bars!)
+      var isHorizBroadcast = (stNow.orientation === "horizontal");
+      var useNoZoomBroadcast = (isHorizBroadcast && stNow.fullCover !== true) || ((stNow.fullCover === false) && (ratioDiff > 1.08));
+      if (useNoZoomBroadcast) {
+        // TV-Broadcast No-Zoom Framing: full camera sensor preserved without cropping/zooming
         _compCtx.save();
-        var bgScale = Math.max(cw / vw, ch / vh);
-        var bgW = vw * bgScale, bgH = vh * bgScale;
-        var bgX = (cw - bgW) / 2, bgY = (ch - bgH) / 2;
-        if (_compCtx.filter !== undefined) _compCtx.filter = "blur(20px) brightness(0.42)";
-        if (isMirror) { _compCtx.translate(cw, 0); _compCtx.scale(-1, 1); }
-        _compCtx.drawImage(pv, bgX, bgY, bgW, bgH);
+        var tvGrad = _compCtx.createLinearGradient(0, 0, cw, ch);
+        tvGrad.addColorStop(0, "#1A070B");
+        tvGrad.addColorStop(0.5, "#0B0406");
+        tvGrad.addColorStop(1, "#1D0E05");
+        _compCtx.fillStyle = tvGrad;
+        _compCtx.fillRect(0, 0, cw, ch);
         _compCtx.restore();
 
         var fgScale = Math.min(cw / vw, ch / vh);
         var fgW = vw * fgScale, fgH = vh * fgScale;
         var fgX = (cw - fgW) / 2, fgY = (ch - fgH) / 2;
+        _compCtx.save();
         if (_compCtx.filter !== undefined) _compCtx.filter = (fCss && fCss !== "none") ? fCss : "none";
-        if (isMirror) { _compCtx.translate(cw, 0); _compCtx.scale(-1, 1); }
-        _compCtx.drawImage(pv, fgX, fgY, fgW, fgH);
+        if (isMirror) {
+          _compCtx.translate(fgX + fgW, fgY);
+          _compCtx.scale(-1, 1);
+          _compCtx.drawImage(pv, 0, 0, fgW, fgH);
+        } else {
+          _compCtx.drawImage(pv, fgX, fgY, fgW, fgH);
+        }
+        _compCtx.restore();
       } else {
-        // Full-Cover true 9:16 / 16:9 edge-to-edge broadcast fill
+        // Edge-to-edge fill (used only when explicitly enabled or portrait sensor matches)
         var scale = Math.max(cw / vw, ch / vh);
         var dw = vw * scale, dh = vh * scale;
         var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
