@@ -1946,6 +1946,100 @@
       background: linear-gradient(135deg, #E8C068 0%, #B88424 100%);
       color: #160D06;
     }
+
+    /* ================= ROYAL IDEAL APP POLISH & SMOOTHNESS LAYER ================= */
+    html {
+      scroll-behavior: smooth;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overscroll-behavior-y: contain;
+    }
+    .poem-card, .person-card, .event-card, .video-card, .ebook-card, .quick-tile, .social-card {
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+      will-change: transform;
+      contain: layout style;
+    }
+    @media (hover: hover) {
+      .poem-card:hover, .person-card:hover, .event-card:hover, .video-card:hover, .ebook-card:hover, .social-card:hover {
+        transform: translateY(-3px);
+        box-shadow: var(--shadow-strong);
+        border-color: var(--gold);
+      }
+      .quick-tile:hover {
+        transform: translateY(-2px) scale(1.02);
+        border-color: var(--gold);
+        box-shadow: 0 12px 24px rgba(108, 62, 10, 0.14);
+      }
+    }
+    .action-btn, .pill-chip, .poet-chip, .spot-mini-btn, .sm-btn, .nav-btn, .hub-tab-btn {
+      transition: transform 0.16s ease, background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .action-btn:active, .pill-chip:active, .poet-chip:active, .sm-btn:active {
+      transform: scale(0.95);
+    }
+    /* Fix 7-tab Manch Hub rail (no orphan row on mobile or desktop!) */
+    .hub-tabs {
+      display: flex !important;
+      gap: 6px !important;
+      overflow-x: auto !important;
+      scroll-snap-type: x proximity;
+      scrollbar-width: none;
+      padding: 6px !important;
+    }
+    .hub-tabs::-webkit-scrollbar { display: none; }
+    .hub-tab-btn {
+      flex: 1 0 84px !important;
+      scroll-snap-align: center;
+      white-space: nowrap;
+      padding: 9px 8px !important;
+    }
+    /* Bottom nav active golden indicator */
+    .nav-btn { position: relative; }
+    .nav-btn.active::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 22%;
+      right: 22%;
+      height: 3px;
+      border-radius: 0 0 4px 4px;
+      background: linear-gradient(90deg, var(--gold), var(--primary));
+    }
+    /* Scroll to top Royal FAB */
+    #kc-scroll-top-btn {
+      position: fixed;
+      right: 16px;
+      bottom: calc(var(--nav-height) + 16px);
+      z-index: 62;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 1.5px solid #F7DC8B;
+      background: linear-gradient(135deg, #69121B 0%, #9E530B 100%);
+      color: #FFF7DF;
+      font-size: 19px;
+      font-weight: 800;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      box-shadow: 0 10px 26px rgba(74, 11, 18, 0.34);
+      opacity: 0;
+      transform: translateY(16px) scale(0.88);
+      pointer-events: none;
+      transition: opacity 0.24s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #kc-scroll-top-btn.show {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+    #kc-scroll-top-btn:active { transform: scale(0.92); }
+    /* Sleek custom scrollbar */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(198, 146, 44, 0.38); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(198, 146, 44, 0.65); }
+
 </style>
 </head>
 <body>
@@ -2060,12 +2154,12 @@
           <div class="quick-lbl">AI सहायक<br/>चित्र व प्रश्न</div>
         </div>
         <div class="quick-tile" onclick="openChaupalSocial()" style="border-color:var(--gold); background:var(--gold-soft);">
-          <div class="quick-ic">🎙️</div>
+          <div class="quick-ic">💬</div>
           <div class="quick-lbl">चौपाल सोशल<br/>चैट, ग्रुप व कॉल</div>
         </div>
-        <div class="quick-tile" onclick="openBhavStudio(state.poems[0] ? state.poems[0].id : '')" style="border-color:var(--gold); background:var(--gold-soft);">
+        <div class="quick-tile" onclick="openBhavStudio()" style="border-color:var(--gold); background:var(--gold-soft);">
           <div class="quick-ic">🎨</div>
-          <div class="quick-lbl">भाव-कार्ड<br/>स्टूडियो</div>
+          <div class="quick-lbl">शाही भाव-कार्ड<br/>स्टूडियो</div>
         </div>
       </div>
 
@@ -3143,9 +3237,11 @@ if (cached) {
   if (cached.currentUser && cached.currentUser.email) state.currentUser = cached.currentUser;
 }
 
+var _saveCacheTimer = null;
 function saveLocalCache() {
-  try {
-    localStorage.setItem(LS_KEY, JSON.stringify({
+  clearTimeout(_saveCacheTimer);
+  _saveCacheTimer = setTimeout(function() {
+    var payload = {
       settings: state.settings,
       poems: state.poems,
       poets: state.poets,
@@ -3165,9 +3261,22 @@ function saveLocalCache() {
       socialCallRequests: state.socialCallRequests,
       socialPermissions: state.socialPermissions,
       socialUsers: state.socialUsers,
-      notifications: state.notifications
-    }));
-  } catch (e) {}
+      notifications: state.notifications,
+      currentUser: state.currentUser
+    };
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify(payload));
+    } catch (e) {
+      // Quota fallback: strip heavy base64 blobs (>35KB) so metadata & texts always persist cleanly
+      try {
+        var lightPayload = JSON.parse(JSON.stringify(payload, function(k, v) {
+          if (typeof v === "string" && v.length > 35000 && v.indexOf("data:") === 0) return "";
+          return v;
+        }));
+        localStorage.setItem(LS_KEY, JSON.stringify(lightPayload));
+      } catch (e2) {}
+    }
+  }, 180);
 }
 
 var ROOT_COL = "kavya_chaupal_data";
@@ -3269,7 +3378,7 @@ function initFirebaseSync() {
         }
         state[stateKey] = list;
         saveLocalCache();
-        if (!isUserTypingInForm()) renderAll();
+        if (!isUserTypingInForm()) scheduleRenderAll();
       }
     });
   };
@@ -3292,7 +3401,7 @@ function initFirebaseSync() {
       list.sort(function(a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
       state.notifications = list;
       saveLocalCache();
-      renderAll();
+      scheduleRenderAll();
       var nowMs = Date.now();
       snap.docChanges().forEach(function(chg) {
         if (chg.type === "added") {
@@ -3713,12 +3822,15 @@ function renderAdaptiveRoyalPosterToCanvas(canvas, opts) {
   }
 }
 
-function generateAutoBhavImage(poem) {
+var _kcAutoBhavCache = {};
+function generateAutoBhavImage(poem, forceRegen) {
   var canvas = document.getElementById("auto-bhav-canvas");
   if (!canvas || !poem) return "";
+  var cacheKey = (poem.id || "") + "|" + (poem.title || "") + "|" + (poem.poet || "") + "|" + (poem.mood || "") + "|" + String(poem.content || "").slice(0, 60);
+  if (!forceRegen && _kcAutoBhavCache[cacheKey]) return _kcAutoBhavCache[cacheKey];
   var lines = String(poem.content || "").split("\n").map(function(l) { return l.trim(); }).filter(Boolean);
   var autoPick = lines.length <= 4 ? lines.join("\n") : lines.slice(0, 4).join("\n");
-  return renderAdaptiveRoyalPosterToCanvas(canvas, {
+  var outUrl = renderAdaptiveRoyalPosterToCanvas(canvas, {
     title: poem.title || "",
     poet: poem.poet || "काव्य चौपाल",
     genre: poem.genre || "काव्य",
@@ -3728,6 +3840,8 @@ function generateAutoBhavImage(poem) {
     mime: "image/jpeg",
     quality: 0.84
   });
+  if (outUrl) _kcAutoBhavCache[cacheKey] = outUrl;
+  return outUrl;
 }
 
 var DIYA_SVG = "<svg width=\"48\" height=\"48\" viewBox=\"0 0 64 64\" fill=\"none\"><path d=\"M32 7C36.5 15.5 41 20.5 41 27C41 32 37 36 32 36C27 36 23 32 23 27C23 20.5 27.5 15.5 32 7Z\" fill=\"#F7B733\"/><path d=\"M12 37C12 47.5 21 54 32 54C43 54 52 47.5 52 37H12Z\" fill=\"#C6922C\"/></svg>";
@@ -4888,27 +5002,46 @@ function renderAll() {
 
   renderTopAccountBar();
   renderBrandLogo();
-  renderSpotlight();
-  renderActiveLiveBroadcastBanner();
-  renderDailyRiddle();
-  renderDailyJayantiCorner();
-  renderHomeDropdowns();
-  renderVidhaStrip();
-  renderPoetFilterStrip();
-  renderPoemsGrid();
-  renderPoetsDirectory();
-  if (state.activePoetName) renderPoetDetail(state.activePoetName);
-  renderManchHub();
-  renderFavorites();
-  if (document.getElementById("tab-corner") && document.getElementById("tab-corner").classList.contains("active")) {
+  var act = state.activeTab || "poems";
+  if (act === "poems") {
+    renderSpotlight();
+    renderActiveLiveBroadcastBanner();
+    renderDailyRiddle();
+    renderDailyJayantiCorner();
+    renderHomeDropdowns();
+    renderVidhaStrip();
+    renderPoetFilterStrip();
+    renderPoemsGrid();
+  } else if (act === "poets") {
+    renderPoetsDirectory();
+    if (state.activePoetName) renderPoetDetail(state.activePoetName);
+  } else if (act === "manch") {
+    renderManchHub();
+  } else if (act === "favorites") {
+    renderFavorites();
+  } else if (act === "corner") {
     renderMyCorner();
-  }
-  if (document.getElementById("tab-sahitya") && document.getElementById("tab-sahitya").classList.contains("active")) {
+  } else if (act === "sahitya") {
     renderChaupalSahityaCorner();
+  } else if (act === "admins") {
+    renderAdminsDirectory();
+    if (state.activeAdminId) renderAdminDetail(state.activeAdminId);
+  } else if (act === "about") {
+    renderSocialLinks();
+  } else if (act === "social") {
+    if (typeof renderChaupalSocial === "function") renderChaupalSocial();
   }
-  renderAdminsDirectory();
-  if (state.activeAdminId) renderAdminDetail(state.activeAdminId);
-  renderSocialLinks();
+}
+
+var _kcRenderAllTimer = null;
+function scheduleRenderAll() {
+  if (_kcRenderAllTimer) return;
+  _kcRenderAllTimer = setTimeout(function() {
+    _kcRenderAllTimer = null;
+    requestAnimationFrame(function() {
+      if (!isUserTypingInForm()) renderAll();
+    });
+  }, 75);
 }
 
 /* ================= GRAND ROYAL SPOTLIGHT (आज का विशेष भाव कॉर्नर) ================= */
@@ -5065,7 +5198,7 @@ function renderSpotlight(shouldFlash) {
   });
   var feat = pool[state.spotlightIdx % pool.length] || pool[0];
   var linesArr = pickCuratedLines(feat.content, spotlightLineMode);
-  var imgUrl = generateAutoBhavImage(feat) || feat.bhavImage || "";
+  var imgUrl = feat.bhavImage || generateAutoBhavImage(feat) || "";
   wrap.innerHTML =
     "<div class=\"spotlight-card\">" +
       "<div class=\"spotlight-crown-crest\">" +
@@ -5189,11 +5322,10 @@ function poemCardHTML(p) {
       "<div style=\"display:flex; gap:5px; flex-wrap:wrap;\">" +
         "<span class=\"genre-tag\">" + esc(p.genre || "कविता") + "</span>" +
         (p.mood ? ("<span class=\"mood-tag\">" + esc(p.mood) + "</span>") : "") +
-        (!isViewsHiddenForPoetName(p.poet) ? ("<span class=\"mood-tag\">👁️ " + Number(p.views || 0) + " बार देखा गया</span>") : "") +
       "</div>" +
       "<button type=\"button\" class=\"fav-mini " + (liked ? "liked" : "") + "\" onclick=\"event.stopPropagation(); toggleFavorite(dec(\'" + arg(p.id) + "\'))\">" + (liked ? "♥" : "♡") + "</button>" +
     "</div>" +
-    (p.bhavImage ? ("<img class=\"poem-bhav-banner\" src=\"" + p.bhavImage + "\" alt=\"भाव चित्र\" />") : "") +
+    (p.bhavImage ? ("<img class=\"poem-bhav-banner\" loading=\"lazy\" decoding=\"async\" src=\"" + p.bhavImage + "\" alt=\"भाव चित्र\" />") : "") +
     "<h3 class=\"poem-card-title\">" + esc(p.title) + "</h3>" +
     "<p class=\"poem-card-excerpt\">" + esc(p.content) + "</p>" +
     "<div class=\"poem-card-foot\">" +
@@ -5608,7 +5740,17 @@ function sendMemberMessageToAdmin() {
 }
 
 /* ================= MANCH HUB & PDF EBOOK LIBRARY ================= */
-function renderManchHub() { renderEventsPane(); renderVideosPane(); renderCompetitionPane(); renderEbooksPane(); renderMatraPane(); renderAntakshariPane(); var sb = document.getElementById("manch-studio"); if (sb && state.manchSub !== "studio") sb.style.display = "none"; }
+function renderManchHub() {
+  var sub = state.manchSub || "events";
+  if (sub === "events") renderEventsPane();
+  else if (sub === "videos") renderVideosPane();
+  else if (sub === "competition") renderCompetitionPane();
+  else if (sub === "ebooks") renderEbooksPane();
+  else if (sub === "matra") renderMatraPane();
+  else if (sub === "antakshari") renderAntakshariPane();
+  var sb = document.getElementById("manch-studio");
+  if (sb && sub !== "studio") sb.style.display = "none";
+}
 function renderEventsPane() {
   var box = document.getElementById("manch-events"); if (!box) return;
   box.innerHTML = "<div class=\"section-head\" style=\"margin-top:0;\"><h2 class=\"section-title\">📅 आगामी कार्यक्रम</h2><span class=\"section-hint\">" + state.events.length + "</span></div><div class=\"cards-grid\">" + state.events.map(function(e) {
@@ -8928,6 +9070,22 @@ function syncAdminToLinkedPoet(admObj) {
   }
 }
 
+function syncPoetToLinkedAdmin(ptObj) {
+  if (!ptObj) return;
+  var linkedAdm = getLinkedAdminForPoet(ptObj);
+  if (!linkedAdm) return;
+  var changed = false;
+  if (ptObj.photo && !linkedAdm.photo) { linkedAdm.photo = ptObj.photo; changed = true; }
+  if (ptObj.city && !linkedAdm.city) { linkedAdm.city = ptObj.city; changed = true; }
+  if (ptObj.ownerEmail && !linkedAdm.ownerEmail) { linkedAdm.ownerEmail = ptObj.ownerEmail; changed = true; }
+  if (!linkedAdm.linkedPoetId && ptObj.id && ptObj.id.indexOf("auto_") !== 0) {
+    linkedAdm.linkedPoetId = ptObj.id;
+    changed = true;
+  }
+  if (changed) {
+    cloudSaveDoc("admins", linkedAdm.id, linkedAdm);
+  }
+}
 
 function reconcileAllPoetAdminLinks() {
   (state.admins || []).forEach(function(a) {
@@ -9245,8 +9403,9 @@ function copyPoem(id) { var p = state.poems.find(function(x) { return x.id === i
 function shareWhatsApp(id) { var p = state.poems.find(function(x) { return x.id === id; }); if (!p) return; window.open("https://wa.me/?text=" + encodeURIComponent("*" + p.title + "*\n\n" + p.content + "\n\n— *" + p.poet + "*\n(काव्य चौपाल)"), "_blank"); }
 
 function openBhavStudio(id) {
-  var p = state.poems.find(function(x) { return x.id === id; }); if (!p) return;
-  state.bhavPoemId = id;
+  var p = (id ? state.poems.find(function(x) { return x.id === id; }) : null) || (state.poems && state.poems[0]);
+  if (!p) { showToast("भाव-कार्ड बनाने के लिए कम से कम एक रचना आवश्यक है"); return; }
+  state.bhavPoemId = p.id;
   var linesArr = (p.content || "").split("\n").map(function(l) { return l.trim(); }).filter(function(l) { return l && l.indexOf("--") !== 0; });
   state.bhavCustomText = linesArr.slice(0, 4).join("\n");
   if (!document.getElementById("bhav-modal").classList.contains("open")) pushAppView("bhav");
@@ -10303,6 +10462,160 @@ function renderSubmitModal() {
   body.innerHTML = hdrHtml + "<div class=\"admin-tabs\" style=\"justify-content:center;\"><button class=\"admin-tab-btn " + (state.submitTab === "poem" ? "active" : "") + "\" onclick=\"setSubmitTab('poem')\">📜 रचना लिखें</button><button class=\"admin-tab-btn " + (state.submitTab === "poet" ? "active" : "") + "\" onclick=\"setSubmitTab('poet')\">✒️ " + (activePoetObj ? "प्रोफ़ाइल व चित्र" : "प्रोफ़ाइल बनाएँ / लिंक करें") + "</button></div>" + formHtml;
 }
 
+function editMyOwnPoem(poemId) {
+  var pm = state.poems.find(function(x) { return x.id === poemId; });
+  if (!pm) { showToast("रचना नहीं मिली"); return; }
+  var em = (state.currentUser && state.currentUser.email || "").toLowerCase().trim();
+  var prof = getPoetByEmail(em) || getPendingPoetByEmail(em);
+  var isMine = (pm.ownerEmail && pm.ownerEmail.toLowerCase().trim() === em) || (prof && (pm.poet || "").trim() === (prof.name || "").trim());
+  if (!isMine && !state.adminUnlocked) {
+    showToast("आप केवल अपनी स्वयं की रचना संपादित कर सकते हैं");
+    return;
+  }
+  state.editingMyPendingPoemId = null;
+  state.editingMyPoemId = poemId;
+  state.submitTab = "poem";
+  state.submitSuccessMsg = "";
+  var sm = document.getElementById("submit-modal");
+  if (sm && !sm.classList.contains("open")) pushAppView("submit");
+  if (sm) sm.classList.add("open");
+  renderSubmitModal();
+}
+
+function editMyPendingPoem(pendId) {
+  var pm = state.pendingPoems.find(function(x) { return x.id === pendId; });
+  if (!pm) { showToast("समीक्षाधीन रचना नहीं मिली"); return; }
+  var em = (state.currentUser && state.currentUser.email || "").toLowerCase().trim();
+  if ((pm.ownerEmail || "").toLowerCase().trim() !== em && !state.adminUnlocked) {
+    showToast("आप केवल अपनी समीक्षाधीन रचना संपादित कर सकते हैं");
+    return;
+  }
+  state.editingMyPoemId = null;
+  state.editingMyPendingPoemId = pendId;
+  state.submitTab = "poem";
+  state.submitSuccessMsg = "";
+  var sm = document.getElementById("submit-modal");
+  if (sm && !sm.classList.contains("open")) pushAppView("submit");
+  if (sm) sm.classList.add("open");
+  renderSubmitModal();
+}
+
+function submitPublicPoem() {
+  var userEmail = (state.currentUser && state.currentUser.email) ? state.currentUser.email.toLowerCase().trim() : "";
+  var poetObj = (userEmail && (getPoetByEmail(userEmail) || getPendingPoetByEmail(userEmail))) || null;
+  var title = (document.getElementById("sub-poem-title") || { value: "" }).value.trim();
+  var authorInput = (document.getElementById("sub-poem-author") || { value: "" }).value.trim();
+  var poetName = (poetObj && poetObj.name) || authorInput || (state.currentUser && state.currentUser.displayName) || "काव्य चौपाल रचनाकार";
+  var genre = ((document.getElementById("sub-poem-genre") || { value: "" }).value || "").trim() || "कविता";
+  var mood = ((document.getElementById("sub-poem-mood") || { value: "" }).value || "").trim() || detectPoemMood("");
+  var content = (document.getElementById("sub-poem-content") || { value: "" }).value.trim();
+  if (!title || !content) { showToast("कृपया शीर्षक और रचना लिखें"); return; }
+
+  if (!getAllPoetObjects().some(function(x) { return (x.name || "").trim() === poetName.trim(); })) {
+    var autoPoetId = "poet_" + Date.now();
+    var autoPoet = {
+      id: autoPoetId,
+      ownerEmail: userEmail,
+      name: poetName,
+      city: "काव्य चौपाल रचनाकार",
+      occupation: "कवि",
+      mainGenres: genre,
+      photo: (state.currentUser && state.currentUser.photoURL) || "",
+      bio: ""
+    };
+    state.poets.unshift(autoPoet);
+    cloudSaveDoc("poets", autoPoetId, autoPoet);
+  }
+
+  var existingPubPoem = state.editingMyPoemId ? state.poems.find(function(x) { return x.id === state.editingMyPoemId; }) : null;
+  var id = existingPubPoem ? existingPubPoem.id : ("poem_" + Date.now());
+  var autoImg = generateAutoBhavImage({ id: id, title: title, poet: poetName, genre: genre, mood: mood, content: content });
+  var item = {
+    id: id,
+    title: title,
+    poet: poetName,
+    genre: genre,
+    mood: mood,
+    bhavImage: autoImg || (existingPubPoem && existingPubPoem.bhavImage) || "",
+    content: content,
+    ownerEmail: userEmail || (existingPubPoem && existingPubPoem.ownerEmail) || "",
+    views: Number((existingPubPoem && existingPubPoem.views) || 0),
+    createdAt: (existingPubPoem && existingPubPoem.createdAt) || Date.now(),
+    updatedAt: Date.now()
+  };
+
+  if (existingPubPoem) {
+    state.poems = state.poems.map(function(x) { return x.id === id ? item : x; });
+  } else {
+    state.poems.unshift(item);
+  }
+  state.pendingPoems = [];
+  state.lastPublishedPoemId = id;
+  state.editingMyPoemId = null;
+  state.editingMyPendingPoemId = null;
+
+  cloudSaveDoc("poems", id, item).then(function() {
+    state.submitSuccessMsg = existingPubPoem
+      ? ("आपकी रचना “" + title + "” सफलतापूर्वक अपडेट होकर प्रकाशित हो गई है!")
+      : ("आपकी रचना “" + title + "” और भाव-चित्र सीधे प्रकाशित हो गए हैं और आपकी प्रोफ़ाइल पर जुड़ गए हैं!");
+    renderAll();
+    renderSubmitModal();
+    showToast("✦ रचना प्रकाशित हो गई!");
+  });
+}
+
+function submitPublicPoet() {
+  var userEmail = (state.currentUser && state.currentUser.email) ? state.currentUser.email.toLowerCase().trim() : "";
+  var name = (document.getElementById("sub-poet-name") || { value: "" }).value.trim();
+  var birthLoc = readLocationCascadeValue("sub-birth");
+  var currLoc = readLocationCascadeValue("sub-curr");
+  var city = currLoc.formatted || "लखनऊ, उत्तर प्रदेश";
+  if (!name) { showToast("कृपया अपना नाम लिखें"); return; }
+
+  var existingPub = (userEmail && getPoetByEmail(userEmail)) || state.poets.find(function(x) { return (x.name || "").trim() === name; });
+  var id = existingPub ? existingPub.id : ("poet_" + Date.now());
+  var finalPhoto = state.tempPublicPoetPhoto || (existingPub && existingPub.photo) || (state.currentUser && state.currentUser.photoURL) || "";
+  var item = {
+    id: id,
+    ownerEmail: userEmail || (existingPub && existingPub.ownerEmail) || "",
+    name: name,
+    birthPlace: birthLoc.formatted,
+    birthPlaceObj: birthLoc.obj,
+    city: city,
+    cityObj: currLoc.obj,
+    mobile: (document.getElementById("sub-poet-mobile") || { value: "" }).value.trim(),
+    birth: (document.getElementById("sub-poet-birth") || { value: "" }).value.trim(),
+    death: (document.getElementById("sub-poet-death") || { value: "" }).value.trim(),
+    education: (document.getElementById("sub-poet-edu") || { value: "" }).value.trim(),
+    occupation: (document.getElementById("sub-poet-occ") || { value: "" }).value.trim() || "कवि",
+    mainGenres: readMultiGenreSelectorValue("sub-poet"),
+    publications: (document.getElementById("sub-poet-pubs") || { value: "" }).value.trim(),
+    awards: (document.getElementById("sub-poet-awards") || { value: "" }).value.trim(),
+    quote: (document.getElementById("sub-poet-quote") || { value: "" }).value.trim(),
+    special: (document.getElementById("sub-poet-special") || { value: "" }).value.trim(),
+    photo: finalPhoto,
+    bio: (document.getElementById("sub-poet-bio") || { value: "" }).value.trim(),
+    views: Number((existingPub && existingPub.views) || 0),
+    hideViews: !!((document.getElementById("sub-poet-hide-views") || { checked: false }).checked),
+    updatedAt: Date.now()
+  };
+
+  if (existingPub) {
+    state.poets = state.poets.map(function(x) { return x.id === id ? item : x; });
+  } else {
+    state.poets.unshift(item);
+  }
+  state.pendingPoets = [];
+  state.lastPublishedPoemId = "";
+
+  cloudSaveDoc("poets", id, item).then(function() {
+    state.tempPublicPoetPhoto = "";
+    state.submitSuccessMsg = "आपकी रचनाकार प्रोफ़ाइल (“" + name + "”) बिना किसी रुकावट के तैयार और प्रकाशित हो गई है!";
+    renderAll();
+    renderSubmitModal();
+    showToast("✓ प्रोफ़ाइल सहेजी गई!");
+  });
+}
 
 function editMyOwnPoem(poemId) {
   var pm = state.poems.find(function(x) { return x.id === poemId; });
@@ -12391,7 +12704,7 @@ function handleSystemBackStep() {
   var splash = document.getElementById("splash-screen"); if (splash && !splash.classList.contains("hide")) { dismissSplash(true); return; }
   var modalIds = ["ai-modal", "admin-preview-modal", "bhav-modal", "admin-modal", "submit-modal", "video-modal", "pdf-modal", "notif-modal", "reader-modal"];
   for (var i = 0; i < modalIds.length; i++) {
-    var m = document.getElementById(modalIds[i]); if (m && m.classList.contains("open")) { closeModal(modalIds[i], true); return; }
+    var m = document.getElementById(modalIds[i]); if (m && m.classList.contains("open")) { if (modalIds[i] === "video-modal" && typeof closeVideoModal === "function") closeVideoModal(); else closeModal(modalIds[i], true); return; }
   }
   if (state.activeTab === "poets" && state.activePoetName) { closePoetDetail(true); return; }
   if (state.activeTab === "admins" && state.activeAdminId) { closeAdminDetail(true); return; }
@@ -12399,12 +12712,17 @@ function handleSystemBackStep() {
 }
 function initSmartBackNavigation() { window.addEventListener("popstate", handleSystemBackStep); }
 
-// Ensure default poems have auto-generated Bhav Images on initial load
-state.poems.forEach(function(p) {
-  if (!p.bhavImage) {
-    p.bhavImage = generateAutoBhavImage(p);
-  }
-});
+// Defer default Bhav Image generation so initial load is instant & 60fps
+setTimeout(function() {
+  var updatedAny = false;
+  (state.poems || []).slice(0, 6).forEach(function(p) {
+    if (!p.bhavImage) {
+      p.bhavImage = generateAutoBhavImage(p);
+      updatedAny = true;
+    }
+  });
+  if (updatedAny && state.activeTab === "poems") renderPoemsGrid();
+}, 180);
 
 var KC_VIEW_STATE_KEY = "kavya_chaupal_view_state_v1";
 var KC_SPLASH_SEEN_KEY = "kavya_chaupal_splash_seen_v1";
@@ -12738,7 +13056,6 @@ window.addEventListener("beforeunload", function() {
 </script>
 
 
-
 <script>
 (function() {
   function applyAdaptiveConferenceLayout() {
@@ -12828,13 +13145,22 @@ window.addEventListener("beforeunload", function() {
     applyAdaptiveConferenceLayout();
   });
 
-  // Also observe DOM mutations inside call stage so newly added tiles adjust immediately
+  // Observe DOM mutations efficiently with RAF throttling only when call stage is mounted
+  var _layoutRaf = null;
+  function scheduleAdaptiveLayout() {
+    if (!document.getElementById("soc-call-stage-card")) return;
+    if (_layoutRaf) return;
+    _layoutRaf = requestAnimationFrame(function() {
+      _layoutRaf = null;
+      applyAdaptiveConferenceLayout();
+    });
+  }
   var obs = new MutationObserver(function() {
-    applyAdaptiveConferenceLayout();
+    scheduleAdaptiveLayout();
   });
   document.addEventListener("DOMContentLoaded", function() {
     obs.observe(document.body, { childList: true, subtree: true });
-    applyAdaptiveConferenceLayout();
+    scheduleAdaptiveLayout();
   });
 })();
 </script>
@@ -13556,6 +13882,430 @@ window.addEventListener("beforeunload", function() {
     var hasYtKey = !!(chaupalSocialState.ytStreamKey && chaupalSocialState.ytStreamKey.trim());
 
     var html = "<div style=\"padding:10px 12px; border-radius:12px; background:rgba(22,163,74,0.2); border:1.5px solid #4ADE80; color:#ECFDF5; font-size:12px; line-height:1.55;\">";
+    html += "<div style=\"font-weight:700; color:#86EFAC; margin-bottom:4px;\">🔴 ऐप के अंदर लाइव प्रसारण सक्रिय (" + String(plat).replace(/</g, "&lt;") + ") — " + String(chaupalSocialState.liveBroadcastTitle || "काव्य चौपाल").replace(/</g, "&lt;") + "</div>";
+    html += "<div style=\"font-size:11.5px; color:#D1FAE5; margin-bottom:6px;\">यह लाइव सत्र इसी ऐप के मंच पर चल रहा है और जुड़े सदस्यों व सूचनाओं में सिंक हो गया है। बाहर जाने की ज़रूरत नहीं है।</div>";
+    html += "<div style=\"display:flex; gap:7px; flex-wrap:wrap;\">";
+    if (hasFbKey) {
+      html += "<button type=\"button\" class=\"sm-btn\" onclick=\"copyDirectText(chaupalSocialState.fbStreamKey,'Facebook Stream Key')\">📋 FB Key कॉपी</button>";
+    }
+    if (hasYtKey) {
+      html += "<button type=\"button\" class=\"sm-btn\" onclick=\"copyDirectText(chaupalSocialState.ytStreamKey,'YouTube Stream Key')\">📋 YT Key कॉपी</button>";
+    }
+    if (plat === "Facebook + YouTube" || plat === "Facebook Live") {
+      html += "<a href=\"" + fbHref.replace(/"/g, "&quot;") + "\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"padding:5px 10px; border-radius:8px; background:rgba(24,119,242,0.75); color:#fff; font-weight:700; text-decoration:none; font-size:11.5px;\">↗ FB पेज (वैकल्पिक)</a>";
+    }
+    if (plat === "Facebook + YouTube" || plat === "YouTube Live") {
+      html += "<a href=\"" + ytHref.replace(/"/g, "&quot;") + "\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"padding:5px 10px; border-radius:8px; background:rgba(220,38,38,0.75); color:#fff; font-weight:700; text-decoration:none; font-size:11.5px;\">↗ YT चैनल (वैकल्पिक)</a>";
+    }
+    html += "</div></div>";
+    return html;
+  };
+
+  window.startMultiPlatformLive = function(ev) {
+    try {
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+      if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+    } catch (e) {}
+
+    if (typeof window.chaupalSocialState === "undefined") {
+      window.chaupalSocialState = {};
+    }
+    if (!chaupalSocialState.activeCallSession) {
+      chaupalSocialState.activeCallSession = {
+        type: "video",
+        target: "काव्य चौपाल सजीव प्रसारण",
+        startedAt: Date.now(),
+        participants: []
+      };
+    }
+
+    var platSel = document.getElementById("soc-live-plat-sel");
+    var titleInp = document.getElementById("soc-live-title-in");
+    var fbInp = document.getElementById("soc-fb-account-in");
+    var ytInp = document.getElementById("soc-yt-account-in");
+    var fbKeyInp = document.getElementById("soc-fb-key-in");
+    var ytKeyInp = document.getElementById("soc-yt-key-in");
+    var relayInp = document.getElementById("soc-rtmp-relay-in");
+
+    var plat = platSel ? platSel.value : (chaupalSocialState.livePlatform || "Facebook + YouTube");
+    var bTitle = (titleInp && titleInp.value.trim()) ? titleInp.value.trim() : "काव्य चौपाल — सजीव प्रसारण";
+    var fbAcc = (fbInp && fbInp.value.trim()) ? fbInp.value.trim() : "https://www.facebook.com/KavyaChaupal";
+    var ytAcc = (ytInp && ytInp.value.trim()) ? ytInp.value.trim() : "https://youtube.com/@kavyachaupal";
+    var fbKey = fbKeyInp ? fbKeyInp.value.trim() : (chaupalSocialState.fbStreamKey || "");
+    var ytKey = ytKeyInp ? ytKeyInp.value.trim() : (chaupalSocialState.ytStreamKey || "");
+    var relayUrl = relayInp ? relayInp.value.trim() : (chaupalSocialState.rtmpRelayUrl || "");
+
+    chaupalSocialState.livePlatform = plat;
+    chaupalSocialState.liveBroadcastTitle = bTitle;
+    chaupalSocialState.fbAccountUrl = fbAcc;
+    chaupalSocialState.ytAccountUrl = ytAcc;
+    chaupalSocialState.fbStreamKey = fbKey;
+    chaupalSocialState.ytStreamKey = ytKey;
+    chaupalSocialState.rtmpRelayUrl = relayUrl;
+    chaupalSocialState.isLiveActive = true;
+
+    // Persist settings locally & in Firestore
+    try {
+      if (typeof state !== "undefined") {
+        state.settings = Object.assign({}, state.settings || {}, {
+          socials: Object.assign({}, (state.settings && state.settings.socials) || {}, {
+            facebook: fbAcc,
+            youtube: ytAcc
+          }),
+          fbLiveStreamKey: fbKey,
+          ytLiveStreamKey: ytKey,
+          rtmpRelayUrl: relayUrl
+        });
+        if (typeof saveLocalCache === "function") saveLocalCache();
+        if (typeof cloudSaveDoc === "function") {
+          cloudSaveDoc("settings", "settings", state.settings).catch(function() {});
+        }
+      }
+    } catch (e) {}
+
+    // If a WebSocket-to-RTMP relay URL is provided, start pushing the mixed stage stream directly!
+    if (relayUrl && (relayUrl.indexOf("ws://") === 0 || relayUrl.indexOf("wss://") === 0)) {
+      window.startWebSocketRtmpStreamPush(relayUrl, fbKey, ytKey);
+    }
+
+    // Update UI status immediately
+    var pill = document.getElementById("soc-live-status-pill");
+    if (pill) {
+      pill.style.color = "#86EFAC";
+      pill.textContent = "🔴 लाइव सक्रिय: " + plat;
+    }
+    var note = document.getElementById("soc-fb-live-status-note");
+    if (note) {
+      note.innerHTML = window.buildLiveActiveSummaryHtml();
+    }
+
+    // Start in-app mixed stage stream & mark call/broadcast live right inside the app (no forced external tab jump)
+    try {
+      if (typeof window.createMixedBroadcastStream === "function") {
+        window.createMixedBroadcastStream();
+      }
+      if (typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined" && chaupalSocialState.activeCallDocId) {
+        db.collection(ROOT_COL).doc("active_calls").collection("items").doc(chaupalSocialState.activeCallDocId).set({
+          liveBroadcastActive: true,
+          livePlatform: plat,
+          liveBroadcastTitle: bTitle,
+          fbAccountUrl: fbAcc,
+          ytAccountUrl: ytAcc,
+          liveUpdatedAt: Date.now()
+        }, { merge: true }).catch(function() {});
+      }
+      if (typeof renderChaupalSocial === "function") {
+        renderChaupalSocial();
+      }
+    } catch (e) {}
+
+    if (typeof pushNotification === "function") {
+      pushNotification("🔔 कॉल रिकनेक्ट / रिंग: " + me.name, "आपको सक्रिय कॉल में रिकनेक्ट करने के लिए रिंग भेजी गई है।", "info", callId, pEm);
+    }
+    resetPeerLegForFreshMedia(callId, pEm, peerName || pEm, true);
+    if (typeof renderChaupalSocial === "function") renderChaupalSocial();
+    if (typeof showToast === "function") showToast("🔔 " + (peerName || pEm) + " को रिकनेक्ट रिंग भेजी गई");
+  };
+
+  // Wrap startChaupalCallSession to enforce follow/hold/master rules and prompt phone ring permission
+  var origStartCall = window.startChaupalCallSession;
+  if (typeof origStartCall === "function") {
+    window.startChaupalCallSession = function(modeType, targetLabel, calleeEmailArg, calleeNameArg) {
+      var me = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
+      var tEm = (typeof resolveTargetEmailForPerson === "function")
+        ? resolveTargetEmailForPerson(calleeEmailArg || (chaupalSocialState && chaupalSocialState.selectedPeerEmail) || "", calleeNameArg || "")
+        : normEm(calleeEmailArg);
+      if (me && tEm && normEm(tEm) !== normEm(me.email)) {
+        if (!canMemberInitiateCallTo(tEm, calleeNameArg || "", false)) {
+          return;
+        }
+      }
+      promptPhoneRingPermissionPopup();
+      return origStartCall.apply(this, arguments);
+    };
+  }
+
+  // Wrap renderChaupalSocial to add:
+  // 1) "🔄 दोबारा कॉल से जुड़ें" button when user previously left an active conference
+  // 2) "🔔 रिकनेक्ट" button for left participants on call tiles
+  // 3) "⏸️ होल्ड" toggle button & phone ring permission prompt
+  var origRenderSocial = window.renderChaupalSocial;
+  if (typeof origRenderSocial === "function") {
+    window.renderChaupalSocial = function() {
+      var res = origRenderSocial.apply(this, arguments);
+      var me = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
+      var body = document.getElementById("chaupal-social-body");
+      if (!me || !body) return res;
+
+      if ("Notification" in window && Notification.permission !== "granted" && !document.getElementById("kc-inline-ring-bar")) {
+        var ringBar = document.createElement("div");
+        ringBar.id = "kc-inline-ring-bar";
+        ringBar.style.cssText = "margin-bottom:10px; padding:10px 13px; border-radius:14px; background:var(--gold-soft); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;";
+        ringBar.innerHTML =
+          "<span style='font-size:12.5px; font-weight:700;'>🔔 फ़ोन पर सीधे रिंग व कॉल अलर्ट पाने के लिए नोटिफिकेशन चालू करें</span>" +
+          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications==="function")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
+        body.insertBefore(ringBar, body.firstChild);
+      }
+
+      // If not in active call session, check if there is an ongoing call where user left and can click "दोबारा कॉल से जुड़ें"
+      if (!chaupalSocialState.activeCallSession && chaupalSocialState.ongoingConferenceDoc && !document.getElementById("kc-rejoin-left-card")) {
+        var og = chaupalSocialState.ongoingConferenceDoc;
+        var myP = Array.isArray(og.participants) ? og.participants.find(function(p) { return normEm(p.email) === normEm(me.email); }) : null;
+        if (myP && myP.status === "left") {
+          var rejoinDiv = document.createElement("div");
+          rejoinDiv.id = "kc-rejoin-left-card";
+          rejoinDiv.style.cssText = "margin-bottom:12px; padding:13px 15px; border-radius:16px; background:var(--bg-elevated); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;";
+          rejoinDiv.innerHTML =
+            "<div><div style='font-weight:700; font-size:14px;'>आप इस कॉल से लेफ्ट हुए थे</div><div style='font-size:12px; color:var(--text-muted);'>" + (og.targetLabel || "सक्रिय कॉन्फ्रेंस कॉल") + "</div></div>" +
+            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='if(typeof rejoinConferenceCall==="function")rejoinConferenceCall("" + og.id + "", false)'>🔄 दोबारा कॉल से जुड़ें</button>";
+          body.insertBefore(rejoinDiv, body.firstChild);
+        }
+      }
+
+      // Add "🔔 रिकनेक्ट" button on any tile where peer status is 'left'
+      var cs = chaupalSocialState.activeCallSession;
+      if (cs && Array.isArray(cs.participants)) {
+        cs.participants.forEach(function(rp) {
+          var pEm = normEm(rp.email);
+          if (!pEm || pEm === normEm(me.email)) return;
+          if (rp.status === "left") {
+            var safeId = "soc-rem-vid-" + pEm.replace(/[^a-zA-Z0-9]/g, "_");
+            var wrapEl = document.getElementById("tile-wrap-" + safeId);
+            if (wrapEl && !wrapEl.querySelector(".kc-reconnect-btn")) {
+              var btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "action-btn gold kc-reconnect-btn";
+              btn.style.cssText = "width:100%; margin-top:6px; padding:6px 10px; font-size:12px;";
+              btn.textContent = "🔔 रिकनेक्ट / रिंग भेजें";
+              btn.onclick = function(ev) {
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                reconnectLeftParticipantInCall(pEm, rp.name || pEm);
+              };
+              wrapEl.appendChild(btn);
+            }
+          }
+        });
+      }
+      return res;
+    };
+  }
+})();
+</script>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<script>
+(function() {
+  function normEm(v) {
+    return String(v || "").toLowerCase().trim();
+  }
+
+  // 1. Boost WebRTC audio sender priority/bitrate so voice is loud, clear, and never low
+  window.boostCallAudioQuality = function(pc) {
+    if (!pc || !pc.getSenders) return;
+    pc.getSenders().forEach(function(sender) {
+      if (!sender || !sender.track || sender.track.kind !== "audio") return;
+      try {
+        var params = sender.getParameters ? sender.getParameters() : {};
+        if (!params.encodings || !params.encodings.length) {
+          params.encodings = [{}];
+        }
+        params.encodings[0].priority = "high";
+        params.encodings[0].networkPriority = "high";
+        params.encodings[0].maxBitrate = 96000; // crisp voice clarity
+        params.encodings[0].dtx = false; // keep audio stream continuous without voice-chop delay
+        sender.setParameters(params).catch(function() {});
+      } catch (e) {}
+    });
+  };
+
+  // Ensure remote audio/video elements have full volume (1.0) when not muted and never freeze video
+  window.ensureSmoothAudioAndUnfrozenVideo = function() {
+    if (typeof chaupalSocialState === "undefined") return;
+    var mutedMap = chaupalSocialState.mutedPeersMap || {};
+    var remMap = chaupalSocialState.remoteStreamsMap || {};
+
+    Object.keys(remMap).forEach(function(pEm) {
+      var isMutedPeer = !!mutedMap[pEm];
+      var safeId = "soc-rem-vid-" + pEm.replace(/[^a-zA-Z0-9]/g, "_");
+      var el = document.getElementById(safeId);
+      var entry = remMap[pEm];
+      var st = entry && entry.stream;
+
+      if (st) {
+        // Audio track enabled/disabled cleanly
+        if (st.getAudioTracks) {
+          st.getAudioTracks().forEach(function(at) {
+            at.enabled = !isMutedPeer;
+          });
+        }
+        // Video track stays active unless camera itself is off
+        if (st.getVideoTracks) {
+          st.getVideoTracks().forEach(function(vt) {
+            if (!chaupalSocialState.isCamOff && vt.readyState === "live") {
+              vt.enabled = true;
+            }
+          });
+        }
+      }
+
+      if (el) {
+        if (st && el.srcObject !== st) {
+          try { el.srcObject = st; } catch (e) {}
+        }
+        if (el.tagName === "AUDIO" || el.tagName === "VIDEO") {
+          el.muted = isMutedPeer;
+          if (!isMutedPeer) {
+            try { el.volume = 1.0; } catch (e) {}
+          }
+          if (el.paused) {
+            try { el.play().catch(function() {}); } catch (e) {}
+          }
+        }
+      }
+    });
+
+    // Keep local video smooth and unfrozen
+    var locVid = document.getElementById("soc-local-video");
+    if (locVid && chaupalSocialState.localStream) {
+      chaupalSocialState.localStream.getVideoTracks().forEach(function(vt) {
+        if (!chaupalSocialState.isCamOff && vt.readyState === "live") vt.enabled = true;
+      });
+      if (locVid.srcObject !== chaupalSocialState.localStream) {
+        try { locVid.srcObject = chaupalSocialState.localStream; } catch (e) {}
+      }
+      if (locVid.paused) {
+        try { locVid.play().catch(function() {}); } catch (e) {}
+      }
+    }
+  };
+
+  // 2. Non-freezing local mic mute toggle (never touches video elements or video tracks)
+  window.toggleCallMute = function() {
+    if (typeof chaupalSocialState === "undefined" || !chaupalSocialState.activeCallSession) return;
+    var nextMuted = !chaupalSocialState.isMuted;
+    if (typeof window.applyLocalMicMuteState === "function") {
+      window.applyLocalMicMuteState(nextMuted);
+    } else {
+      chaupalSocialState.isMuted = nextMuted;
+      if (chaupalSocialState.localStream && chaupalSocialState.localStream.getAudioTracks) {
+        chaupalSocialState.localStream.getAudioTracks().forEach(function(tr) {
+          tr.enabled = !nextMuted;
+        });
+      }
+    }
+    // Re-tune audio senders without touching video
+    if (chaupalSocialState.peerConnectionsMap) {
+      Object.keys(chaupalSocialState.peerConnectionsMap).forEach(function(k) {
+        var pc = chaupalSocialState.peerConnectionsMap[k];
+        if (pc && pc.getSenders) {
+          pc.getSenders().forEach(function(s) {
+            if (s && s.track && s.track.kind === "audio") {
+              s.track.enabled = !nextMuted;
+            }
+          });
+        }
+        window.boostCallAudioQuality(pc);
+      });
+    }
+    window.ensureSmoothAudioAndUnfrozenVideo();
+    if (typeof showToast === "function") {
+      showToast(nextMuted ? "🔇 माइक बंद (वीडियो सुचारु)" : "🎤 माइक चालू (स्पष्ट ऑडियो)");
+    }
+    if (typeof scheduleSmoothSocialRender === "function") {
+      scheduleSmoothSocialRender();
+    } else if (typeof renderChaupalSocial === "function") {
+      renderChaupalSocial();
+    }
+  };
+
+  // 3. Complete Multi-Platform Live Studio Engine (Facebook Live + YouTube Live + Stream Keys + Clean Stage Broadcast + HD Recorder)
+  window.toggleLiveKeysDrawer = function() {
+    if (typeof chaupalSocialState === "undefined") return;
+    chaupalSocialState.showLiveKeysDrawer = !chaupalSocialState.showLiveKeysDrawer;
+    var wrap = document.getElementById("soc-live-key-wrap");
+    var arrow = document.getElementById("soc-keys-drawer-arrow");
+    if (wrap) wrap.style.display = chaupalSocialState.showLiveKeysDrawer ? "block" : "none";
+    if (arrow) arrow.textContent = chaupalSocialState.showLiveKeysDrawer ? "▲" : "▼";
+  };
+
+  window.onLiveBridgePlatformChange = function(val) {
+    if (typeof chaupalSocialState !== "undefined") {
+      chaupalSocialState.livePlatform = val || "Facebook + YouTube";
+    }
+    var pill = document.getElementById("soc-live-status-pill");
+    if (pill && typeof chaupalSocialState !== "undefined" && chaupalSocialState.isLiveActive) {
+      pill.textContent = "🔴 लाइव सक्रिय: " + (val || "Facebook + YouTube");
+    }
+  };
+
+  window.copyDirectText = function(txt, label) {
+    if (!txt) {
+      if (typeof showToast === "function") showToast((label || "मान") + " खाली है");
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function() {
+        if (typeof showToast === "function") showToast("📋 " + (label || "लिंक") + " कॉपी हो गया!");
+      }).catch(function() {
+        if (typeof showToast === "function") showToast("कॉपी: " + txt);
+      });
+    } else {
+      var ta = document.createElement("textarea");
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+      if (typeof showToast === "function") showToast("📋 " + (label || "लिंक") + " कॉपी हो गया!");
+    }
+  };
+
+  window.copyLiveFieldVal = function(elId, label) {
+    var el = document.getElementById(elId);
+    var v = el ? el.value.trim() : "";
+    window.copyDirectText(v, label);
+  };
+
+  window.normalizeFbLiveUrl = function(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return "https://www.facebook.com/live/producer";
+    if (s.indexOf("http://") === 0 || s.indexOf("https://") === 0) return s;
+    return "https://www.facebook.com/" + s.replace(/^@/, "").replace(/^\/+/, "");
+  };
+
+  window.normalizeYtLiveUrl = function(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return "https://studio.youtube.com/channel/UC/livestreaming";
+    if (s.indexOf("http://") === 0 || s.indexOf("https://") === 0) return s;
+    if (s.indexOf("@") === 0) return "https://www.youtube.com/" + s + "/live";
+    return "https://www.youtube.com/@" + s.replace(/^\/+/, "") + "/live";
+  };
+
+  window.buildLiveActiveSummaryHtml = function() {
+    if (typeof chaupalSocialState === "undefined" || !chaupalSocialState.isLiveActive) return "";
+    var plat = chaupalSocialState.livePlatform || "Facebook + YouTube";
+    var fbHref = window.normalizeFbLiveUrl(chaupalSocialState.fbAccountUrl);
+    var ytHref = window.normalizeYtLiveUrl(chaupalSocialState.ytAccountUrl);
+    var hasFbKey = !!(chaupalSocialState.fbStreamKey && chaupalSocialState.fbStreamKey.trim());
+    var hasYtKey = !!(chaupalSocialState.ytStreamKey && chaupalSocialState.ytStreamKey.trim());
+
+    var html = "<div style=\"padding:10px 12px; border-radius:12px; background:rgba(22,163,74,0.2); border:1.5px solid #4ADE80; color:#ECFDF5; font-size:12px; line-height:1.55;\">";
     html += "<div style=\"font-weight:700; color:#86EFAC; margin-bottom:5px;\">✅ प्रसारण सेटअप सक्रिय (" + String(plat).replace(/</g, "&lt;") + ")</div>";
     html += "<div style=\"display:flex; gap:7px; flex-wrap:wrap; margin-top:6px;\">";
     if (plat === "Facebook + YouTube" || plat === "Facebook Live") {
@@ -13869,7 +14619,38 @@ window.addEventListener("beforeunload", function() {
     pop.document.write(
       "<!DOCTYPE html><html lang='hi'><head><meta charset='UTF-8'/><title>" + String(titleTxt).replace(/</g, "&lt;") + "</title>" +
       "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#120608;overflow:hidden;display:flex;align-items:center;justify-content:center;}video{width:100%;height:100%;object-fit:contain;}</style>" +
-      "</head><body><video id='clean-stage-vid' autoplay playsinline muted></video></body></html>"
+      "</head><body><video id='clean-stage-vid' autoplay playsinline muted></video>
+  <button id="kc-scroll-top-btn" title="शीर्ष पर जाएँ" aria-label="शीर्ष पर जाएँ" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑</button>
+  <script>
+  (function() {
+    // 1. Smooth Scroll-to-Top FAB visibility
+    var topBtn = document.getElementById("kc-scroll-top-btn");
+    var scrollTicking = false;
+    window.addEventListener("scroll", function() {
+      if (scrollTicking) return;
+      scrollTicking = true;
+      requestAnimationFrame(function() {
+        scrollTicking = false;
+        if (topBtn) topBtn.classList.toggle("show", window.scrollY > 380);
+      });
+    }, { passive: true });
+
+    // 2. Escape key closes topmost open modal cleanly
+    document.addEventListener("keydown", function(ev) {
+      if (ev.key !== "Escape") return;
+      var modalIds = ["ai-modal", "admin-preview-modal", "bhav-modal", "admin-modal", "submit-modal", "video-modal", "pdf-modal", "notif-modal", "reader-modal"];
+      for (var i = 0; i < modalIds.length; i++) {
+        var el = document.getElementById(modalIds[i]);
+        if (el && el.classList.contains("open")) {
+          if (modalIds[i] === "video-modal" && typeof closeVideoModal === "function") closeVideoModal();
+          else if (typeof closeModal === "function") closeModal(modalIds[i]);
+          break;
+        }
+      }
+    });
+  })();
+  </script>
+</body></html>"
     );
     pop.document.close();
     setTimeout(function() {
@@ -14237,9 +15018,1090 @@ window.addEventListener("beforeunload", function() {
 
 
 <script>
+(function() {
+  if (!window.chaupalStudioState) {
+    window.chaupalStudioState = {
+      subMode: "live",
+      orientation: "horizontal",
+      fullCover: true,
+      liveFullscreen: false,
+      isLiveOnApp: false,
+      isMicMuted: false,
+      facingMode: "user",
+      liveTitle: "काव्य चौपाल — सजीव काव्य प्रसारण",
+      platform: "काव्य चौपाल ऐप लाइव",
+      livePlatform: "काव्य चौपाल ऐप लाइव",
+      liveStreamUrl: "",
+      liveStreamKey: "",
+      liveStartedAt: 0,
+      liveDurationSec: 0,
+      mediaStatusText: "तैयार — कैमरा व माइक एक क्लिक में शुरू होंगे",
+      lowerThirdPoet: "राहुल द्विवेदी 'स्मित'",
+      lowerThirdCity: "लखनऊ",
+      lowerThirdPoem: "सजीव काव्य पाठ",
+      guestPoetName: "",
+      liveReactions: [],
+      savedLives: [],
+      customVideos: [],
+      reels: [],
+      cameraStream: null,
+      livePreviewStream: null,
+      liveRecorder: null,
+      liveChunks: []
+    };
+  }
+
+  var LS_STUDIO_KEY = "kc_studio_state_v3";
+  try {
+    var savedRaw = localStorage.getItem(LS_STUDIO_KEY);
+    if (savedRaw) {
+      var pSt = JSON.parse(savedRaw);
+      if (pSt) {
+        if (Array.isArray(pSt.savedLives)) window.chaupalStudioState.savedLives = pSt.savedLives;
+        if (Array.isArray(pSt.customVideos)) window.chaupalStudioState.customVideos = pSt.customVideos;
+        if (Array.isArray(pSt.reels)) window.chaupalStudioState.reels = pSt.reels;
+        if (pSt.liveTitle) window.chaupalStudioState.liveTitle = pSt.liveTitle;
+        if (pSt.platform) window.chaupalStudioState.platform = pSt.platform;
+        if (pSt.lowerThirdPoet) window.chaupalStudioState.lowerThirdPoet = pSt.lowerThirdPoet;
+        if (pSt.lowerThirdCity) window.chaupalStudioState.lowerThirdCity = pSt.lowerThirdCity;
+        if (pSt.lowerThirdPoem) window.chaupalStudioState.lowerThirdPoem = pSt.lowerThirdPoem;
+      }
+    }
+  } catch (e) {}
+
+  function saveStudioStorage() {
+    try {
+      var s = window.chaupalStudioState;
+      var safeLives = (s.savedLives || []).slice(0, 12).map(function(item) {
+        return {
+          id: item.id,
+          title: item.title,
+          platform: item.platform,
+          durationSec: item.durationSec,
+          createdAt: item.createdAt,
+          blobUrl: (item.blobUrl && item.blobUrl.indexOf("blob:") === 0) ? item.blobUrl : ""
+        };
+      });
+      localStorage.setItem(LS_STUDIO_KEY, JSON.stringify({
+        savedLives: safeLives,
+        customVideos: (s.customVideos || []).slice(0, 12),
+        reels: (s.reels || []).slice(0, 12),
+        liveTitle: s.liveTitle,
+        platform: s.platform,
+        lowerThirdPoet: s.lowerThirdPoet,
+        lowerThirdCity: s.lowerThirdCity,
+        lowerThirdPoem: s.lowerThirdPoem
+      }));
+    } catch (e) {}
+  }
+
+  function pickSupportedRecorderMime() {
+    if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return "";
+    var candidates = [
+      "video/webm;codecs=vp8,opus",
+      "video/webm;codecs=vp9,opus",
+      "video/webm",
+      "video/mp4"
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      try {
+        if (MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+      } catch (e) {}
+    }
+    return "";
+  }
+
+  function attachStreamToPreviewVideo(stream) {
+    var pv = document.getElementById("studio-live-preview-video");
+    if (!pv || !stream) return;
+    try {
+      if (pv.srcObject !== stream) {
+        pv.srcObject = stream;
+      }
+      pv.muted = true;
+      pv.playsInline = true;
+      pv.style.display = "block";
+      var p = pv.play();
+      if (p && typeof p.catch === "function") p.catch(function() {});
+    } catch (e) {}
+  }
+
+  function startContinuousMediaRecorder(recStream) {
+    var st = window.chaupalStudioState;
+    if (typeof MediaRecorder === "undefined" || !recStream) return;
+    try {
+      if (st.liveRecorder && st.liveRecorder.state !== "inactive") {
+        return;
+      }
+      var opts = {};
+      var chosenMime = pickSupportedRecorderMime();
+      if (chosenMime) opts.mimeType = chosenMime;
+      var rec = new MediaRecorder(recStream, opts);
+      rec.ondataavailable = function(ev) {
+        if (ev && ev.data && ev.data.size > 0) {
+          st.liveChunks.push(ev.data);
+        }
+      };
+      rec.onerror = function() {
+        if (st.isLiveOnApp && recStream.active) {
+          setTimeout(function() {
+            if (st.isLiveOnApp) startContinuousMediaRecorder(recStream);
+          }, 400);
+        }
+      };
+      rec.start(2000);
+      st.liveRecorder = rec;
+    } catch (e) {}
+  }
+
+  function syncLiveBroadcastToApp(isLiveNow) {
+    var st = window.chaupalStudioState;
+    try {
+      var docId = "live_broadcast_current";
+      var card = {
+        id: docId,
+        title: st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण",
+        url: st.liveStreamUrl || "",
+        category: (isLiveNow ? "🔴 LIVE • " : "प्रसारण • ") + (st.platform || "काव्य चौपाल ऐप लाइव"),
+        date: isLiveNow
+          ? ("अभी लाइव • " + new Date().toLocaleTimeString("hi-IN", { hour: "2-digit", minute: "2-digit" }))
+          : ("संपन्न • " + new Date().toLocaleTimeString("hi-IN", { hour: "2-digit", minute: "2-digit" })),
+        isLive: !!isLiveNow,
+        lowerThirdPoet: st.lowerThirdPoet || "",
+        lowerThirdCity: st.lowerThirdCity || "",
+        lowerThirdPoem: st.lowerThirdPoem || "",
+        guestPoetName: st.guestPoetName || "",
+        description: isLiveNow
+          ? ("सजीव प्रस्तुति: " + (st.lowerThirdPoet || "काव्य चौपाल मंच") + (st.lowerThirdCity ? (" (" + st.lowerThirdCity + ")") : "") + " • " + (st.lowerThirdPoem || ""))
+          : "काव्य चौपाल स्टूडियो से प्रसारित सत्र।",
+        createdAt: Date.now()
+      };
+      if (typeof state !== "undefined" && Array.isArray(state.videos)) {
+        state.videos = [card].concat(state.videos.filter(function(v) { return v && v.id !== docId; }));
+      }
+      if (typeof cloudSaveDoc === "function") {
+        cloudSaveDoc("videos", docId, card);
+      }
+      if (typeof renderActiveLiveBroadcastBanner === "function") {
+        renderActiveLiveBroadcastBanner();
+      }
+      if (typeof renderAll === "function") {
+        renderAll();
+      }
+      if (typeof renderVideosPane === "function") {
+        renderVideosPane();
+      }
+    } catch (e) {}
+  }
+
+  window.updateStudioLowerThird = function() {
+    var st = window.chaupalStudioState;
+    var pEl = document.getElementById("studio-lt-poet");
+    var cEl = document.getElementById("studio-lt-city");
+    var tEl = document.getElementById("studio-lt-poem");
+    var gEl = document.getElementById("studio-lt-guest");
+    if (pEl) st.lowerThirdPoet = pEl.value.trim();
+    if (cEl) st.lowerThirdCity = cEl.value.trim();
+    if (tEl) st.lowerThirdPoem = tEl.value.trim();
+    if (gEl) st.guestPoetName = gEl.value.trim();
+    saveStudioStorage();
+    if (st.isLiveOnApp) syncLiveBroadcastToApp(true);
+    var ltBox = document.getElementById("studio-live-lower-third-overlay");
+    if (ltBox) {
+      ltBox.innerHTML =
+        "<div style=\"font-size:15px; font-weight:800; color:#F7DC8B;\">✒️ " + (st.lowerThirdPoet || "काव्य चौपाल") + (st.lowerThirdCity ? (" <span style='font-size:12px; color:#FFFDF7;'>(" + st.lowerThirdCity + ")</span>") : "") + "</div>" +
+        "<div style=\"font-size:12px; color:#FCE49C;\">📜 " + (st.lowerThirdPoem || "सजीव काव्य पाठ") + (st.guestPoetName ? (" • 🤝 सह-कवि: " + st.guestPoetName) : "") + "</div>";
+    }
+    if (typeof showToast === "function") showToast("लोअर-थर्ड पट्टी अपडेट हुई ✓");
+  };
+
+  window.sendStudioStageDaad = function(emoji, label) {
+    var st = window.chaupalStudioState;
+    st.liveReactions = (st.liveReactions || []).concat([{ id: Date.now() + "_" + Math.random(), emoji: emoji, label: label }]).slice(-8);
+    if (typeof triggerDadBurst === "function") triggerDadBurst(emoji);
+    var layer = document.getElementById("studio-live-daad-layer");
+    if (layer) {
+      var chip = document.createElement("span");
+      chip.textContent = emoji + " " + label;
+      chip.style.cssText = "padding:4px 10px; border-radius:999px; background:rgba(91,17,24,0.88); color:#F7DC8B; border:1px solid #F7DC8B; font-size:12px; font-weight:700;";
+      layer.appendChild(chip);
+      setTimeout(function() { try { chip.remove(); } catch (e) {} }, 2200);
+    }
+  };
+
+  window.setChaupalStudioMode = function(mode) {
+    window.chaupalStudioState.subMode = mode || "live";
+    window.renderStudioPane();
+  };
+
+  
+  
+  var _kcRtcBroadcast = {
+    role: null,
+    sessionId: "",
+    viewerId: "",
+    pcs: {},
+    unsubs: [],
+    queuedIce: {},
+    remoteStream: null,
+    isActive: false
+  };
+
+  function getBroadcastRtcConfig() {
+    if (typeof RTC_ICE_CONFIG !== "undefined" && RTC_ICE_CONFIG && Array.isArray(RTC_ICE_CONFIG.iceServers)) {
+      return Object.assign({}, RTC_ICE_CONFIG, { iceCandidatePoolSize: 20 });
+    }
+    return {
+      iceCandidatePoolSize: 20,
+      iceTransportPolicy: "all",
+      bundlePolicy: "max-bundle",
+      rtcpMuxPolicy: "require",
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+        { urls: "stun:stun2.l.google.com:19302" },
+        { urls: "stun:stun.services.mozilla.com" }
+      ]
+    };
+  }
+
+  function boostSdpBitrate(sdp, maxKbps) {
+    if (!sdp || typeof sdp !== "string") return sdp;
+    var kbps = maxKbps || 6500;
+    try {
+      return sdp.replace(/(m=video[^
+]*
+)/g, function(match) {
+        return match + "b=AS:" + kbps + "\r\n";
+      });
+    } catch (e) {
+      return sdp;
+    }
+  }
+
+  function tuneVideoSenderUltraHd(pc) {
+    if (!pc || !pc.getSenders) return;
+    try {
+      pc.getSenders().forEach(function(sender) {
+        if (sender && sender.track && sender.track.kind === "video" && sender.getParameters && sender.setParameters) {
+          var params = sender.getParameters();
+          if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+          params.encodings[0].maxBitrate = 6500000;
+          params.encodings[0].maxFramerate = 60;
+          params.encodings[0].scaleResolutionDownBy = 1.0;
+          params.degradationPreference = "maintain-resolution";
+          sender.setParameters(params).catch(function() {});
+        }
+      });
+    } catch (e) {}
+  }
+
+  function attachRemoteStreamToViewerElements(stream) {
+    if (!stream) return;
+    _kcRtcBroadcast.remoteStream = stream;
+    var vEl = document.getElementById("viewer-live-rtc-video");
+    var phEl = document.getElementById("viewer-live-rtc-placeholder");
+    var stBadge = document.getElementById("viewer-live-stream-quality");
+    if (vEl) {
+      if (vEl.srcObject !== stream) {
+        vEl.srcObject = stream;
+      }
+      vEl.muted = false;
+      vEl.volume = 1.0;
+      vEl.style.display = "block";
+      vEl.play().catch(function() {
+        // Fallback: autoplay with sound if blocked until tap
+        vEl.muted = false;
+      });
+    }
+    if (phEl) phEl.style.display = "none";
+    if (stBadge) stBadge.textContent = "⚡ Real-Time WebRTC • HD/Ultra-HD Audio+Video";
+  }
+
+  function stopRealTimeBroadcastRtc() {
+    _kcRtcBroadcast.isActive = false;
+    _kcRtcBroadcast.role = null;
+    try {
+      (_kcRtcBroadcast.unsubs || []).forEach(function(u) { try { if (typeof u === "function") u(); } catch (e) {} });
+    } catch (e) {}
+    _kcRtcBroadcast.unsubs = [];
+    try {
+      var map = _kcRtcBroadcast.pcs || {};
+      Object.keys(map).forEach(function(k) {
+        try { if (map[k]) map[k].close(); } catch (e) {}
+      });
+    } catch (e) {}
+    _kcRtcBroadcast.pcs = {};
+    _kcRtcBroadcast.queuedIce = {};
+    _kcRtcBroadcast.remoteStream = null;
+  }
+
+  function startHostWebRtcBroadcast(camStream, sessionId) {
+    stopRealTimeBroadcastRtc();
+    if (!camStream || typeof db === "undefined" || !db || !window.RTCPeerConnection) return;
+    _kcRtcBroadcast.role = "host";
+    _kcRtcBroadcast.sessionId = sessionId || "live_broadcast_current";
+    _kcRtcBroadcast.isActive = true;
+
+    var roomRef = db.collection(ROOT_COL).doc("live_rtc_room");
+    var viewersCol = roomRef.collection("viewers");
+
+    roomRef.set({
+      active: true,
+      sessionId: _kcRtcBroadcast.sessionId,
+      startedAt: Date.now()
+    }).catch(function() {});
+
+    var unsubViewers = viewersCol.onSnapshot(function(snap) {
+      if (!_kcRtcBroadcast.isActive || !window.chaupalStudioState || !window.chaupalStudioState.isLiveOnApp) return;
+      snap.docChanges().forEach(function(chg) {
+        if (chg.type === "removed") {
+          var remId = chg.doc.id;
+          if (_kcRtcBroadcast.pcs[remId]) {
+            try { _kcRtcBroadcast.pcs[remId].close(); } catch (e) {}
+            delete _kcRtcBroadcast.pcs[remId];
+          }
+          return;
+        }
+        var vData = chg.doc.data() || {};
+        var viewerId = chg.doc.id;
+        if (!vData.wantStream || vData.answer) return;
+        if (_kcRtcBroadcast.pcs[viewerId]) return;
+
+        var pc = new RTCPeerConnection(getBroadcastRtcConfig());
+        _kcRtcBroadcast.pcs[viewerId] = pc;
+        _kcRtcBroadcast.queuedIce[viewerId] = [];
+
+        try {
+          camStream.getTracks().forEach(function(tr) {
+            if (tr && tr.readyState === "live") {
+              pc.addTrack(tr, camStream);
+            }
+          });
+        } catch (e) {}
+        tuneVideoSenderUltraHd(pc);
+
+        var hostCandCol = viewersCol.doc(viewerId).collection("hostCandidates");
+        var viewerCandCol = viewersCol.doc(viewerId).collection("viewerCandidates");
+
+        pc.onicecandidate = function(ev) {
+          if (ev && ev.candidate) {
+            hostCandCol.add({
+              candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate,
+              createdAt: Date.now()
+            }).catch(function() {});
+          }
+        };
+
+        var unsubCand = viewerCandCol.onSnapshot(function(cSnap) {
+          cSnap.docChanges().forEach(function(cChg) {
+            if (cChg.type !== "added") return;
+            var cd = cChg.doc.data() || {};
+            if (!cd.candidate) return;
+            var iceObj = cd.candidate;
+            if (pc.remoteDescription && pc.remoteDescription.type) {
+              pc.addIceCandidate(new RTCIceCandidate(iceObj)).catch(function() {});
+            } else {
+              _kcRtcBroadcast.queuedIce[viewerId].push(iceObj);
+            }
+          });
+        });
+        _kcRtcBroadcast.unsubs.push(unsubCand);
+
+        var unsubAns = viewersCol.doc(viewerId).onSnapshot(function(vDoc) {
+          if (!vDoc.exists) return;
+          var vd = vDoc.data() || {};
+          if (vd.answer && vd.answer.sdp && (!pc.currentRemoteDescription || !pc.currentRemoteDescription.type)) {
+            pc.setRemoteDescription(new RTCSessionDescription(vd.answer)).then(function() {
+              var q = _kcRtcBroadcast.queuedIce[viewerId] || [];
+              _kcRtcBroadcast.queuedIce[viewerId] = [];
+              q.forEach(function(ic) {
+                pc.addIceCandidate(new RTCIceCandidate(ic)).catch(function() {});
+              });
+            }).catch(function() {});
+          }
+        });
+        _kcRtcBroadcast.unsubs.push(unsubAns);
+
+        pc.createOffer({ offerToReceiveAudio: false, offerToReceiveVideo: false }).then(function(offer) {
+          var tunedOffer = Object.assign({}, offer, { sdp: boostSdpBitrate(offer.sdp, 6500) });
+          return pc.setLocalDescription(tunedOffer).then(function() {
+            return viewersCol.doc(viewerId).set({
+              offer: { type: tunedOffer.type, sdp: tunedOffer.sdp },
+              hostUpdatedAt: Date.now()
+            }, { merge: true });
+          });
+        }).catch(function() {});
+      });
+    });
+
+    _kcRtcBroadcast.unsubs.push(unsubViewers);
+  }
+
+  function joinViewerWebRtcBroadcast() {
+    if (typeof db === "undefined" || !db || !window.RTCPeerConnection) return;
+    if (window.chaupalStudioState && window.chaupalStudioState.isLiveOnApp && window.chaupalStudioState.cameraStream) {
+      attachRemoteStreamToViewerElements(window.chaupalStudioState.cameraStream);
+      return;
+    }
+    if (_kcRtcBroadcast.role === "viewer" && _kcRtcBroadcast.remoteStream) {
+      attachRemoteStreamToViewerElements(_kcRtcBroadcast.remoteStream);
+      return;
+    }
+    stopRealTimeBroadcastRtc();
+    _kcRtcBroadcast.role = "viewer";
+    _kcRtcBroadcast.isActive = true;
+
+    var viewerId = "v_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+    _kcRtcBroadcast.viewerId = viewerId;
+    var roomRef = db.collection(ROOT_COL).doc("live_rtc_room");
+    var vDocRef = roomRef.collection("viewers").doc(viewerId);
+    var hostCandCol = vDocRef.collection("hostCandidates");
+    var viewerCandCol = vDocRef.collection("viewerCandidates");
+
+    var pc = new RTCPeerConnection(getBroadcastRtcConfig());
+    _kcRtcBroadcast.pcs[viewerId] = pc;
+    _kcRtcBroadcast.queuedIce[viewerId] = [];
+
+    try {
+      pc.addTransceiver("video", { direction: "recvonly" });
+      pc.addTransceiver("audio", { direction: "recvonly" });
+    } catch (e) {}
+
+    var inboundStream = new MediaStream();
+    pc.ontrack = function(ev) {
+      if (ev && ev.track) {
+        inboundStream.addTrack(ev.track);
+      } else if (ev && ev.streams && ev.streams[0]) {
+        ev.streams[0].getTracks().forEach(function(t) { inboundStream.addTrack(t); });
+      }
+      attachRemoteStreamToViewerElements(inboundStream);
+    };
+
+    pc.onicecandidate = function(ev) {
+      if (ev && ev.candidate) {
+        viewerCandCol.add({
+          candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate,
+          createdAt: Date.now()
+        }).catch(function() {});
+      }
+    };
+
+    var unsubHostCand = hostCandCol.onSnapshot(function(cSnap) {
+      cSnap.docChanges().forEach(function(cChg) {
+        if (cChg.type !== "added") return;
+        var cd = cChg.doc.data() || {};
+        if (!cd.candidate) return;
+        var iceObj = cd.candidate;
+        if (pc.remoteDescription && pc.remoteDescription.type) {
+          pc.addIceCandidate(new RTCIceCandidate(iceObj)).catch(function() {});
+        } else {
+          _kcRtcBroadcast.queuedIce[viewerId].push(iceObj);
+        }
+      });
+    });
+    _kcRtcBroadcast.unsubs.push(unsubHostCand);
+
+    vDocRef.set({
+      wantStream: true,
+      createdAt: Date.now()
+    }).then(function() {
+      var unsubOffer = vDocRef.onSnapshot(function(docSnap) {
+        if (!docSnap.exists) return;
+        var d = docSnap.data() || {};
+        if (d.offer && d.offer.sdp && (!pc.currentRemoteDescription || !pc.currentRemoteDescription.type)) {
+          pc.setRemoteDescription(new RTCSessionDescription(d.offer)).then(function() {
+            var q = _kcRtcBroadcast.queuedIce[viewerId] || [];
+            _kcRtcBroadcast.queuedIce[viewerId] = [];
+            q.forEach(function(ic) {
+              pc.addIceCandidate(new RTCIceCandidate(ic)).catch(function() {});
+            });
+            return pc.createAnswer();
+          }).then(function(ans) {
+            if (!ans) return;
+            var tunedAns = Object.assign({}, ans, { sdp: boostSdpBitrate(ans.sdp, 6500) });
+            return pc.setLocalDescription(tunedAns).then(function() {
+              return vDocRef.set({
+                answer: { type: tunedAns.type, sdp: tunedAns.sdp },
+                answeredAt: Date.now()
+              }, { merge: true });
+            });
+          }).catch(function() {});
+        }
+      });
+      _kcRtcBroadcast.unsubs.push(unsubOffer);
+    }).catch(function() {});
+  }
+  window.joinViewerWebRtcBroadcast = joinViewerWebRtcBroadcast;
+
+  window.startChaupalStudioLive = function(includeConfCall) {
+    var st = window.chaupalStudioState;
+    var titleEl = document.getElementById("studio-live-title");
+    var platEl = document.getElementById("studio-live-platform");
+    var urlEl = document.getElementById("studio-live-url");
+    var keyEl = document.getElementById("studio-live-key");
+
+    if (titleEl && titleEl.value.trim()) st.liveTitle = titleEl.value.trim();
+    if (!st.liveTitle) st.liveTitle = "काव्य चौपाल — सजीव काव्य प्रसारण";
+    if (platEl && platEl.value) st.platform = platEl.value;
+    if (urlEl) st.liveStreamUrl = urlEl.value.trim();
+    if (keyEl) st.liveStreamKey = keyEl.value.trim();
+
+    if (includeConfCall && String(st.platform || "").indexOf("कॉन्फ्रेंस") === -1) {
+      st.platform = "कॉन्फ्रेंस कॉल + " + (st.platform || "काव्य चौपाल ऐप लाइव");
+    }
+
+    st.isLiveOnApp = true;
+    st.liveStartedAt = Date.now();
+    st.liveDurationSec = 0;
+    st.liveSessionId = "sess_" + Date.now();
+    st.liveChunks = [];
+    st.mediaStatusText = "कैमरा व माइक जोड़ा जा रहा है...";
+
+    if (window._kcStudioClockTimer) {
+      clearInterval(window._kcStudioClockTimer);
+      window._kcStudioClockTimer = null;
+    }
+    window._kcStudioClockTimer = setInterval(function() {
+      if (!st.isLiveOnApp || !st.liveStartedAt) return;
+      var sec = Math.max(0, Math.floor((Date.now() - st.liveStartedAt) / 1000));
+      st.liveDurationSec = sec;
+      var tEl = document.getElementById("studio-live-timer");
+      if (tEl) tEl.textContent = String(sec);
+    }, 1000);
+
+    saveStudioStorage();
+    syncLiveBroadcastToApp(true);
+    window.renderStudioPane();
+
+    var acquireStream = function() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        st.mediaStatusText = "📱 ब्राउज़र लाइव प्रसारण सक्रिय";
+        var sb0 = document.getElementById("studio-live-media-status");
+        if (sb0) sb0.textContent = st.mediaStatusText;
+        return;
+      }
+      var isSecureCtx = (window.isSecureContext || location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1");
+      navigator.mediaDevices.getUserMedia({
+        video: { facingMode: st.facingMode || "user" },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      }).catch(function() {
+        return navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      }).catch(function() {
+        return navigator.mediaDevices.getUserMedia({ video: { facingMode: st.facingMode || "user" }, audio: false });
+      }).catch(function() {
+        return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      }).then(function(camStream) {
+        if (!st.isLiveOnApp) {
+          try { camStream.getTracks().forEach(function(tr) { tr.stop(); }); } catch (e) {}
+          return;
+        }
+        st.cameraStream = camStream;
+        st.livePreviewStream = camStream;
+        var hasAudio = camStream.getAudioTracks().length > 0;
+        var hasVideo = camStream.getVideoTracks().length > 0;
+        st.mediaStatusText = (hasVideo ? "📹 कैमरा चालू" : "🎤 केवल ऑडियो लाइव") + " • " + (hasAudio ? "🎤 माइक ऑडियो चालू" : "🔇 माइक नहीं मिला");
+        var sb = document.getElementById("studio-live-media-status");
+        if (sb) sb.textContent = st.mediaStatusText;
+        attachStreamToPreviewVideo(camStream);
+        startHostWebRtcBroadcast(camStream, st.liveStartedAt || Date.now());
+        startContinuousMediaRecorder(camStream);
+      }).catch(function(err) {
+        var reason = (!isSecureCtx && location.protocol === "file:")
+          ? "फ़ाइल (file://) मोड में ब्राउज़र कैमरा रोकता है — HTTPS लिंक पर खोलें या लिंक/RTMP दें"
+          : ((err && err.name === "NotAllowedError") ? "कैमरा/माइक अनुमति अस्वीकृत है — ब्राउज़र सेटिंग में Allow करें" : "कैमरा नहीं मिला — लाइव प्रसारण कार्ड व लिंक सक्रिय");
+        st.mediaStatusText = "⚠️ " + reason;
+        var sb2 = document.getElementById("studio-live-media-status");
+        if (sb2) sb2.textContent = st.mediaStatusText;
+        var stBox = document.getElementById("studio-live-stage-box");
+        if (stBox && !stBox.querySelector(".kc-live-fallback-card")) {
+          var fc = document.createElement("div");
+          fc.className = "kc-live-fallback-card";
+          fc.style.cssText = "position:absolute; inset:0 0 84px 0; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:14px; text-align:center; color:#FCE49C; background:radial-gradient(circle at 50% 40%, rgba(142,75,10,0.35), rgba(9,5,7,0.92)); z-index:2;";
+          fc.innerHTML =
+            "<div style='font-size:28px; margin-bottom:6px;'>🔴</div>" +
+            "<div style='font-size:14px; font-weight:800; color:#FFFDF7;'>" + String(st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण").replace(/</g,"&lt;") + "</div>" +
+            "<div style='font-size:11.5px; color:#F7DC8B; margin-top:3px;'>प्लेटफ़ॉर्म: " + String(st.platform || "काव्य चौपाल ऐप लाइव").replace(/</g,"&lt;") + "</div>" +
+            "<div style='font-size:11px; color:rgba(255,249,236,0.82); margin-top:6px; max-width:300px;'>" + st.mediaStatusText.replace(/</g,"&lt;") + "</div>" +
+            "<button type='button' class='sm-btn' style='margin-top:8px;' onclick='if(typeof startChaupalStudioLive==="function")startChaupalStudioLive(false);'>🔄 कैमरा पुनः प्रयास करें</button>";
+          stBox.appendChild(fc);
+        }
+      });
+    };
+
+    setTimeout(acquireStream, 80);
+
+    if (typeof pushNotification === "function") {
+      pushNotification(
+        "🔴 लाइव प्रसारण शुरू: " + st.liveTitle,
+        (st.lowerThirdPoet ? (st.lowerThirdPoet + " • ") : "") + st.platform + " पर सजीव प्रसारण जारी है।",
+        "info",
+        "live_broadcast_current",
+        ""
+      );
+    }
+    if (typeof showToast === "function") {
+      showToast("🔴 सजीव प्रसारण शुरू (" + st.platform + ")");
+    }
+  };
+
+  window.stopChaupalStudioLive = function(shouldSave) {
+    var st = window.chaupalStudioState;
+    if (window._kcStudioClockTimer) {
+      clearInterval(window._kcStudioClockTimer);
+      window._kcStudioClockTimer = null;
+    }
+    var elapsedSec = st.liveStartedAt ? Math.max(1, Math.round((Date.now() - st.liveStartedAt) / 1000)) : (st.liveDurationSec || 1);
+
+    var finalize = function() {
+      st.isLiveOnApp = false;
+      syncLiveBroadcastToApp(false);
+      st.liveStartedAt = 0;
+      if (st.cameraStream && st.cameraStream.getTracks) {
+        try { st.cameraStream.getTracks().forEach(function(tr) { tr.stop(); }); } catch (e) {}
+        st.cameraStream = null;
+      stopRealTimeBroadcastRtc();
+      }
+      if (shouldSave) {
+        var blobUrl = "";
+        if (st.liveChunks && st.liveChunks.length) {
+          try {
+            var mime = (st.liveRecorder && st.liveRecorder.mimeType) || "video/webm";
+            var blob = new Blob(st.liveChunks, { type: mime });
+            blobUrl = URL.createObjectURL(blob);
+            var a = document.createElement("a");
+            a.href = blobUrl;
+            a.download = "Chaupal-Live-" + Date.now() + (mime.indexOf("mp4") !== -1 ? ".mp4" : ".webm");
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          } catch (e) {}
+        }
+        var recItem = {
+          id: "live_" + Date.now() + "_" + Math.floor(Math.random() * 999),
+          title: st.liveTitle || "काव्य चौपाल — सजीव प्रसारण",
+          platform: st.platform || "काव्य चौपाल ऐप लाइव",
+          durationSec: elapsedSec,
+          createdAt: Date.now(),
+          blobUrl: blobUrl
+        };
+        st.savedLives.unshift(recItem);
+        saveStudioStorage();
+        if (typeof showToast === "function") {
+          showToast("💾 लाइव सत्र (" + elapsedSec + "s) सहेजा गया!");
+        }
+      } else if (typeof showToast === "function") {
+        showToast("⏹️ लाइव प्रसारण बंद किया गया");
+      }
+      st.liveRecorder = null;
+      st.liveChunks = [];
+      st.livePreviewStream = null;
+      window.renderStudioPane();
+    };
+
+    if (st.liveRecorder && st.liveRecorder.state !== "inactive") {
+      try { st.liveRecorder.requestData(); } catch (eReq) {}
+      st.liveRecorder.onstop = finalize;
+      try { st.liveRecorder.stop(); } catch (e) { finalize(); }
+    } else {
+      finalize();
+    }
+  };
+
+  window.stopAndSaveChaupalStudioLive = window.stopChaupalStudioLive;
+
+  window.deleteSavedLiveRecord = function(liveId) {
+    var st = window.chaupalStudioState;
+    st.savedLives = (st.savedLives || []).filter(function(x) { return x.id !== liveId; });
+    saveStudioStorage();
+    window.renderStudioPane();
+    if (typeof showToast === "function") showToast("रिकॉर्डिंग हटाई गई");
+  };
+
+  window.publishStudioVideo = function() {
+    var st = window.chaupalStudioState;
+    var tEl = document.getElementById("studio-vid-title");
+    var cEl = document.getElementById("studio-vid-cat");
+    var dEl = document.getElementById("studio-vid-desc");
+    var fEl = document.getElementById("studio-vid-file");
+    var title = tEl ? tEl.value.trim() : "";
+    if (!title) {
+      if (typeof showToast === "function") showToast("कृपया वीडियो शीर्षक लिखें");
+      return;
+    }
+    var fileObj = (fEl && fEl.files && fEl.files[0]) ? fEl.files[0] : null;
+    var vidUrl = fileObj ? URL.createObjectURL(fileObj) : "https://youtube.com/@kavyachaupal";
+    var newVid = {
+      id: "svid_" + Date.now(),
+      title: title,
+      category: (cEl && cEl.value) || "काव्य पाठ",
+      description: (dEl && dEl.value.trim()) || "",
+      url: vidUrl,
+      date: new Date().toLocaleDateString("hi-IN"),
+      createdAt: Date.now()
+    };
+    st.customVideos.unshift(newVid);
+    if (typeof state !== "undefined" && Array.isArray(state.videos)) {
+      state.videos.unshift(newVid);
+      if (typeof cloudSaveDoc === "function") cloudSaveDoc("videos", newVid.id, newVid);
+    }
+    saveStudioStorage();
+    if (typeof showToast === "function") showToast("🎬 वीडियो जोड़ा गया!");
+    window.renderStudioPane();
+  };
+
+  window.deleteStudioVideo = function(vidId) {
+    var st = window.chaupalStudioState;
+    st.customVideos = (st.customVideos || []).filter(function(v) { return v.id !== vidId; });
+    if (typeof state !== "undefined" && Array.isArray(state.videos)) {
+      state.videos = state.videos.filter(function(v) { return v.id !== vidId; });
+    }
+    saveStudioStorage();
+    window.renderStudioPane();
+    if (typeof showToast === "function") showToast("वीडियो हटाया गया");
+  };
+
+  window.createStudioReel = function() {
+    var st = window.chaupalStudioState;
+    var capEl = document.getElementById("studio-reel-caption");
+    var caption = capEl ? capEl.value.trim() : "";
+    if (!caption) {
+      if (typeof showToast === "function") showToast("रील की काव्य पंक्ति या शीर्षक लिखें");
+      return;
+    }
+    var imgUrl = "";
+    try {
+      var cvs = document.getElementById("auto-bhav-canvas");
+      if (cvs && typeof renderAdaptiveRoyalPosterToCanvas === "function") {
+        imgUrl = renderAdaptiveRoyalPosterToCanvas(cvs, {
+          title: st.lowerThirdPoem || "चौपाल रील",
+          poet: st.lowerThirdPoet || "काव्य चौपाल",
+          genre: "रील",
+          moodId: "प्रेरणा व दर्शन",
+          content: caption,
+          maxLines: 4,
+          mime: "image/jpeg",
+          quality: 0.85
+        });
+      }
+    } catch (e) {}
+    var reel = {
+      id: "reel_" + Date.now(),
+      caption: caption,
+      imageDataUrl: imgUrl,
+      createdAt: Date.now()
+    };
+    st.reels.unshift(reel);
+    saveStudioStorage();
+    if (typeof showToast === "function") showToast("✨ रील तैयार हो गई!");
+    window.renderStudioPane();
+  };
+
+  window.deleteStudioReel = function(reelId) {
+    var st = window.chaupalStudioState;
+    st.reels = (st.reels || []).filter(function(r) { return r.id !== reelId; });
+    saveStudioStorage();
+    window.renderStudioPane();
+    if (typeof showToast === "function") showToast("रील हटाई गई");
+  };
+
+  window.toggleStudioMicMute = function() {
+    var st = window.chaupalStudioState || {};
+    var nextMuted = !st.isMicMuted;
+    st.isMicMuted = nextMuted;
+    var activeStream = st.cameraStream || st.livePreviewStream;
+    if (activeStream && activeStream.getAudioTracks) {
+      activeStream.getAudioTracks().forEach(function(tr) {
+        tr.enabled = !nextMuted;
+      });
+    }
+    window.renderStudioPane();
+    if (typeof showToast === "function") {
+      showToast(nextMuted ? "🔇 माइक म्यूट किया गया" : "🎤 माइक चालू किया गया");
+    }
+  };
+
+  window.switchStudioCameraFacing = function() {
+    var st = window.chaupalStudioState || {};
+    st.facingMode = (st.facingMode === "environment") ? "user" : "environment";
+    if (st.cameraStream && st.cameraStream.getTracks) {
+      try { st.cameraStream.getTracks().forEach(function(tr) { tr.stop(); }); } catch (e) {}
+      st.cameraStream = null;
+    }
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({
+        video: { facingMode: st.facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: { echoCancellation: true, noiseSuppression: true }
+      }).then(function(stream) {
+        st.cameraStream = stream;
+        st.livePreviewStream = stream;
+        if (st.isMicMuted && stream.getAudioTracks) {
+          stream.getAudioTracks().forEach(function(tr) { tr.enabled = false; });
+        }
+        attachStreamToPreviewVideo(stream);
+        if (st.isLiveOnApp) {
+          st.liveRecorder = null;
+          startContinuousMediaRecorder(stream);
+        }
+      }).catch(function() {});
+    }
+    window.renderStudioPane();
+    if (typeof showToast === "function") {
+      showToast(st.facingMode === "environment" ? "📷 पिछला कैमरा सक्रिय" : "🤳 अगला कैमरा सक्रिय");
+    }
+  };
+
+  
+  window.setStudioOrientation = function(ori) {
+    var st = window.chaupalStudioState || {};
+    st.orientation = (ori === "vertical") ? "vertical" : "horizontal";
+    if (typeof window.renderStudioPane === "function") window.renderStudioPane();
+    if (typeof showToast === "function") {
+      showToast(st.orientation === "vertical" ? "📱 वर्टिकल (9:16) लाइव मोड चुना गया" : "🖥️ होरिजेंटल (16:9) लाइव मोड चुना गया");
+    }
+  };
+
+  window.toggleStudioFullCover = function() {
+    var st = window.chaupalStudioState || {};
+    st.fullCover = (st.fullCover === false) ? true : false;
+    if (typeof window.renderStudioPane === "function") window.renderStudioPane();
+  };
+
+  window.toggleStudioLiveFullscreen = function() {
+    var st = window.chaupalStudioState || {};
+    st.liveFullscreen = !st.liveFullscreen;
+    if (typeof window.renderStudioPane === "function") window.renderStudioPane();
+    try {
+      var stage = document.getElementById("studio-live-stage-box");
+      if (st.liveFullscreen && stage && stage.requestFullscreen) {
+        stage.requestFullscreen().catch(function() {});
+      } else if (!st.liveFullscreen && document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(function() {});
+      }
+    } catch (e) {}
+  };
+
+  window.renderStudioPane = function() {
+    var box = document.getElementById("manch-studio");
+    if (!box) {
+      var tm = document.getElementById("tab-manch");
+      if (!tm) return;
+      box = document.createElement("div");
+      box.id = "manch-studio";
+      box.className = "manch-pane";
+      tm.appendChild(box);
+    }
+    var st = window.chaupalStudioState || {};
+    var mode = st.subMode || "live";
+    var ori = st.orientation || "horizontal";
+    var isFullCov = (st.fullCover !== false);
+    var isStageFs = !!st.liveFullscreen;
+    var e = function(s) {
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    };
+    var encArg = function(s) {
+      return encodeURIComponent(String(s || "")).replace(/'/g, "%27");
+    };
+
+    var backBarHtml =
+      "<div style=\"display:flex; gap:7px; flex-wrap:wrap; margin-bottom:10px;\">" +
+        "<button type=\"button\" class=\"back-bar\" style=\"margin-bottom:0;\" onclick=\"if(typeof window.restoreManchGridAndTabs==='function'){window.restoreManchGridAndTabs();} if(typeof setManchSub==='function'){setManchSub('events');}\">← मंच के सभी विकल्प</button>" +
+        "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('events');\">📅 कार्यक्रम</button>" +
+        "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('videos');\">🎬 वीडियो</button>" +
+        "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('competition');\">🏆 प्रतियोगिता</button>" +
+        "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('ebooks');\">📚 लाइब्रेरी</button>" +
+        "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('matra');\">⚖️ मात्रा गणक</button>" +
+        "<button type=\"button\" class=\"sm-btn\" onclick=\"restoreManchGridAndTabs(); setManchSub('antakshari');\">🔤 अंताक्षरी</button>" +
+      "</div>";
+
+    var navHtml =
+      "<div style=\"display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px;\">" +
+        "<button type=\"button\" class=\"social-subbtn " + (mode === "live" ? "active" : "") + "\" onclick=\"setChaupalStudioMode('live')\">🔴 ऐप पर लाइव (FB/YT/RTMP)</button>" +
+        "<button type=\"button\" class=\"social-subbtn " + (mode === "conf_live" ? "active" : "") + "\" onclick=\"setChaupalStudioMode('conf_live')\">📞 कॉन्फ्रेंस कॉल लाइव</button>" +
+        "<button type=\"button\" class=\"social-subbtn " + (mode === "video" ? "active" : "") + "\" onclick=\"setChaupalStudioMode('video')\">🎬 वीडियो डालें</button>" +
+        "<button type=\"button\" class=\"social-subbtn " + (mode === "reel" ? "active" : "") + "\" onclick=\"setChaupalStudioMode('reel')\">✨ रील बनाएँ</button>" +
+        "<button type=\"button\" class=\"social-subbtn " + (mode === "archive" ? "active" : "") + "\" onclick=\"setChaupalStudioMode('archive')\">💾 लाइव रिकॉर्डिंग व डिलीट (" + (st.savedLives ? st.savedLives.length : 0) + ")</button>" +
+      "</div>";
+
+    var bodyHtml = "";
+
+    if (mode === "live" || mode === "conf_live") {
+      var isConf = (mode === "conf_live");
+      var hasActiveCall = (typeof chaupalSocialState !== "undefined" && !!chaupalSocialState.activeCallSession);
+      var callTargetName = hasActiveCall ? (chaupalSocialState.activeCallSession.target || "सक्रिय सदस्य") : "";
+      var stageAspect = (ori === "vertical") ? "aspect-ratio:9/16; max-width:390px; margin:0 auto 12px;" : "aspect-ratio:16/9; width:100%; margin-bottom:12px;";
+      var stageBoxStyle = isStageFs
+        ? "position:fixed; inset:0; z-index:10060; width:100vw; height:100vh; max-width:none; margin:0; border-radius:0; background:#090507; border:none; overflow:hidden; display:flex; flex-direction:column; justify-content:space-between;"
+        : ("position:relative; " + stageAspect + " min-height:" + (ori === "vertical" ? "430px" : "230px") + "; border-radius:16px; overflow:hidden; background:#090507; border:2px solid var(--gold);");
+
+      bodyHtml =
+        "<div class=\"form-box\" style=\"border:1.5px solid var(--gold);\">" +
+          "<div style=\"display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;\">" +
+            "<h3 class=\"section-title\" style=\"margin:0;\">" + (isConf ? "📞 कॉन्फ्रेंस कॉल — ऐप पर लाइव" : "🔴 चौपाल स्टूडियो — हाईटेक सजीव मंच") + "</h3>" +
+            "<span style=\"font-size:12px; font-weight:700; color:" + (st.isLiveOnApp ? "#16A34A" : "var(--text-muted)") + ";\">" + (st.isLiveOnApp ? "🔴 LIVE जारी" : "● तैयार") + "</span>" +
+          "</div>" +
+
+          "<div style=\"display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:9px 11px; border-radius:12px; background:var(--bg); border:1px solid var(--border);\">" +
+            "<div style=\"display:flex; gap:6px; flex-wrap:wrap; align-items:center;\">" +
+              "<span style=\"font-size:12px; font-weight:700; color:var(--primary);\">📐 फ़्रेम:</span>" +
+              "<button type=\"button\" class=\"social-subbtn " + (ori === "horizontal" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"setStudioOrientation('horizontal')\">🖥️ होरिजेंटल (16:9)</button>" +
+              "<button type=\"button\" class=\"social-subbtn " + (ori === "vertical" ? "active" : "") + "\" style=\"padding:5px 10px; font-size:11.5px;\" onclick=\"setStudioOrientation('vertical')\">📱 वर्टिकल (9:16)</button>" +
+            "</div>" +
+            "<div style=\"display:flex; gap:6px; flex-wrap:wrap;\">" +
+              "<button type=\"button\" class=\"sm-btn\" onclick=\"toggleStudioFullCover()\">" + (isFullCov ? "⛶ फुल-कवर चालू" : "📐 फिट मोड") + "</button>" +
+              "<button type=\"button\" class=\"sm-btn\" onclick=\"toggleStudioLiveFullscreen()\">" + (isStageFs ? "↙ सामान्य स्क्रीन" : "⛶ पूरी स्क्रीन") + "</button>" +
+            "</div>" +
+          "</div>" +
+
+          "<div style=\"margin-bottom:12px; padding:10px 12px; border-radius:12px; background:var(--bg); border:1px solid var(--border); font-size:12.5px; line-height:1.55;\">" +
+            "<div>📱 <strong>ऑडियो / वीडियो:</strong> <span id=\"studio-live-media-status\" style=\"font-weight:700; color:var(--primary);\">" + e(st.mediaStatusText || "फ़ोन के कैमरा व माइक का उपयोग होगा") + "</span></div>" +
+            "<div style=\"margin-top:4px;\">📞 <strong>कॉल स्थिति:</strong> " + (hasActiveCall
+              ? ("<span style=\"color:#15803D; font-weight:700;\">सक्रिय कॉल — " + e(callTargetName) + "</span>")
+              : "सजीव प्रसारण शुरू होते ही ऐप के Home व मंच पर लाइव बैनर दिखेगा।") + "</div>" +
+          "</div>" +
+
+          "<div id=\"studio-live-stage-box\" style=\"" + stageBoxStyle + "\">" +
+            "<video id=\"studio-live-preview-video\" autoplay playsinline muted style=\"width:100%; height:100%; object-fit:" + (isFullCov ? "cover" : "contain") + "; background:#090507; display:" + (st.isLiveOnApp || st.cameraStream ? "block" : "none") + ";\"></video>" +
+            (!st.isLiveOnApp && !st.cameraStream
+              ? ("<div style=\"position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:16px; text-align:center; color:#FCE49C;\"><div style=\"font-size:32px; margin-bottom:6px;\">" + (ori === "vertical" ? "📱" : "🖥️") + "</div><div style=\"font-size:13.5px; font-weight:700;\">" + (ori === "vertical" ? "वर्टिकल (9:16) फुल-स्क्रीन लाइव स्टेज" : "होरिजेंटल (16:9) फुल-स्क्रीन लाइव स्टेज") + "</div><div style=\"font-size:11.5px; color:rgba(255,249,236,0.75); margin-top:4px;\">नीचे ‘🔴 लाइव शुरू करें’ दबाते ही कैमरा व ऑन-स्क्रीन कंट्रोल दिखेंगे</div></div>")
+              : "") +
+
+            "<div style=\"position:absolute; top:10px; left:10px; right:10px; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; pointer-events:none; z-index:4;\">" +
+              "<span style=\"display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:rgba(15,6,9,0.72); border:1px solid rgba(247,220,139,0.65); color:#FCE49C; font-size:11.5px; font-weight:800;\">" + (st.isLiveOnApp ? "🔴 LIVE • <span id='studio-live-timer'>" + (st.liveDurationSec || 0) + "</span>s" : (ori === "vertical" ? "📱 9:16" : "🖥️ 16:9")) + "</span>" +
+              "<span style=\"padding:4px 10px; border-radius:999px; background:rgba(15,6,9,0.72); border:1px solid rgba(247,220,139,0.45); color:#FFF9EC; font-size:11px; font-weight:700;\">" + (isFullCov ? "FULL COVER" : "FIT") + "</span>" +
+            "</div>" +
+
+            "<div id=\"studio-live-daad-layer\" style=\"position:absolute; top:48px; right:10px; display:flex; flex-direction:column; gap:5px; align-items:flex-end; pointer-events:none; z-index:4;\"></div>" +
+
+            "<div style=\"position:absolute; left:8px; right:8px; bottom:8px; z-index:5; display:flex; flex-direction:column; gap:7px;\">" +
+              "<div id=\"studio-live-lower-third-overlay\" style=\"padding:7px 11px; border-radius:11px; background:linear-gradient(90deg, rgba(91,17,24,0.9), rgba(142,75,10,0.88)); border:1px solid rgba(247,220,139,0.75);\">" +
+                "<div style=\"font-size:13.5px; font-weight:800; color:#F7DC8B;\">✒️ " + e(st.lowerThirdPoet || "काव्य चौपाल") + (st.lowerThirdCity ? (" <span style='font-size:11px; color:#FFFDF7;'>(" + e(st.lowerThirdCity) + ")</span>") : "") + "</div>" +
+                "<div style=\"font-size:11px; color:#FCE49C;\">📜 " + e(st.lowerThirdPoem || "सजीव काव्य पाठ") + (st.guestPoetName ? (" • 🤝 सह-कवि: " + e(st.guestPoetName)) : "") + "</div>" +
+              "</div>" +
+
+              "<div style=\"display:flex; gap:5px; flex-wrap:wrap; align-items:center; justify-content:space-between; padding:6px 8px; border-radius:12px; background:rgba(12,6,8,0.82); border:1px solid rgba(247,220,139,0.55);\">" +
+                "<div style=\"display:flex; gap:5px; flex-wrap:wrap; align-items:center;\">" +
+                  (!st.isLiveOnApp
+                    ? ("<button type=\"button\" class=\"action-btn primary\" style=\"padding:6px 10px; font-size:11.5px;\" onclick=\"startChaupalStudioLive(" + (isConf ? "true" : "false") + ")\">🔴 लाइव</button>")
+                    : ("<button type=\"button\" class=\"action-btn gold\" style=\"padding:6px 9px; font-size:11.5px;\" onclick=\"stopChaupalStudioLive(true)\">💾 सहेजें व रोकें</button><button type=\"button\" class=\"action-btn danger\" style=\"padding:6px 9px; font-size:11.5px;\" onclick=\"stopChaupalStudioLive(false)\">⏹️ रोकें</button>")) +
+                  "<button type=\"button\" class=\"sm-btn\" style=\"padding:6px 8px; font-size:11.5px;\" onclick=\"toggleStudioMicMute()\">" + (st.isMicMuted ? "🔇" : "🎤") + "</button>" +
+                  "<button type=\"button\" class=\"sm-btn\" style=\"padding:6px 8px; font-size:11.5px;\" onclick=\"switchStudioCameraFacing()\">🔄</button>" +
+                  "<button type=\"button\" class=\"sm-btn\" style=\"padding:6px 8px; font-size:11.5px;\" onclick=\"setStudioOrientation('" + (ori === "vertical" ? "horizontal" : "vertical") + "')\">" + (ori === "vertical" ? "🖥️" : "📱") + "</button>" +
+                  "<button type=\"button\" class=\"sm-btn\" style=\"padding:6px 8px; font-size:11.5px;\" onclick=\"toggleStudioLiveFullscreen()\">" + (isStageFs ? "↙" : "⛶") + "</button>" +
+                "</div>" +
+                "<div style=\"display:flex; gap:4px;\">" +
+                  "<button type=\"button\" class=\"sm-btn\" style=\"padding:5px 7px; font-size:11px;\" onclick=\"sendStudioStageDaad('👏', 'वाह-वाह')\">👏</button>" +
+                  "<button type=\"button\" class=\"sm-btn\" style=\"padding:5px 7px; font-size:11px;\" onclick=\"sendStudioStageDaad('🌹', 'अद्भुत')\">🌹</button>" +
+                  "<button type=\"button\" class=\"sm-btn\" style=\"padding:5px 7px; font-size:11px;\" onclick=\"sendStudioStageDaad('🪔', 'नमन')\">🪔</button>" +
+                "</div>" +
+              "</div>" +
+            "</div>" +
+          "</div>" +
+
+          "<div class=\"field\"><label>लाइव प्रसारण शीर्षक</label><input id=\"studio-live-title\" value=\"" + e(st.liveTitle || "") + "\" placeholder=\"लाइव कार्यक्रम का शीर्षक लिखें...\" /></div>" +
+          "<div class=\"two-fields\">" +
+            "<div class=\"field\"><label>लाइव प्लेटफ़ॉर्म</label>" +
+              "<select id=\"studio-live-platform\">" +
+                "<option value=\"काव्य चौपाल ऐप लाइव\" " + (st.platform === "काव्य चौपाल ऐप लाइव" ? "selected" : "") + ">काव्य चौपाल ऐप लाइव</option>" +
+                "<option value=\"YouTube Live\" " + (st.platform === "YouTube Live" ? "selected" : "") + ">YouTube Live</option>" +
+                "<option value=\"Facebook Live\" " + (st.platform === "Facebook Live" ? "selected" : "") + ">Facebook Live</option>" +
+                "<option value=\"RTMP कस्टम सर्वर\" " + (st.platform === "RTMP कस्टम सर्वर" ? "selected" : "") + ">RTMP कस्टम सर्वर</option>" +
+              "</select>" +
+            "</div>" +
+            "<div class=\"field\"><label>Facebook / YouTube / RTMP लिंक (वैकल्पिक)</label><input id=\"studio-live-url\" value=\"" + e(st.liveStreamUrl || "") + "\" placeholder=\"लाइव लिंक (वैकल्पिक)\" /></div>" +
+          "</div>" +
+          "<div class=\"field\"><label>Stream Key (वैकल्पिक)</label><input id=\"studio-live-key\" type=\"password\" value=\"" + e(st.liveStreamKey || "") + "\" placeholder=\"Stream Key (वैकल्पिक)\" /></div>" +
+          "<div class=\"form-box\" style=\"background:var(--bg); padding:11px; margin-bottom:12px;\">" +
+            "<div style=\"font-size:12.5px; font-weight:700; color:var(--primary); margin-bottom:8px;\">📺 सजीव लोअर-थर्ड व अतिथि पट्टी (Live Name Plate)</div>" +
+            "<div class=\"two-fields\">" +
+              "<div class=\"field\" style=\"margin-bottom:8px;\"><input id=\"studio-lt-poet\" value=\"" + e(st.lowerThirdPoet || "") + "\" placeholder=\"कवि / वक्ता का नाम\" /></div>" +
+              "<div class=\"field\" style=\"margin-bottom:8px;\"><input id=\"studio-lt-city\" value=\"" + e(st.lowerThirdCity || "") + "\" placeholder=\"शहर / जनपद\" /></div>" +
+            "</div>" +
+            "<div class=\"two-fields\">" +
+              "<div class=\"field\" style=\"margin-bottom:8px;\"><input id=\"studio-lt-poem\" value=\"" + e(st.lowerThirdPoem || "") + "\" placeholder=\"रचना / विषय शीर्षक\" /></div>" +
+              "<div class=\"field\" style=\"margin-bottom:8px;\"><input id=\"studio-lt-guest\" value=\"" + e(st.guestPoetName || "") + "\" placeholder=\"सह-कवि / अतिथि (वैकल्पिक)\" /></div>" +
+            "</div>" +
+            "<button type=\"button\" class=\"sm-btn\" onclick=\"updateStudioLowerThird()\">✓ लोअर-थर्ड लाइव अपडेट करें</button>" +
+          "</div>" +
+          (st.isLiveOnApp ? ("<div style=\"font-size:13px; color:#16A34A; font-weight:700; margin-bottom:10px;\">⏱️ लाइव समय: <span id=\"studio-live-timer-sub\">" + (st.liveDurationSec || 0) + "</span> सेकंड</div>") : "") +
+          "<div style=\"display:flex; gap:8px; flex-wrap:wrap;\">" +
+            (!st.isLiveOnApp
+              ? ("<button type=\"button\" class=\"action-btn primary\" onclick=\"startChaupalStudioLive(" + (isConf ? "true" : "false") + ")\">🔴 लाइव शुरू करें</button>")
+              : ("<button type=\"button\" class=\"action-btn gold\" onclick=\"stopChaupalStudioLive(true)\">💾 लाइव सहेजें व रोकें</button><button type=\"button\" class=\"action-btn danger\" onclick=\"stopChaupalStudioLive(false)\">⏹️ बिना सहेजे लाइव रोकें</button>")) +
+            "<button type=\"button\" class=\"action-btn\" onclick=\"toggleStudioMicMute()\">" + (st.isMicMuted ? "🔇 माइक अनम्यूट करें" : "🎤 माइक म्यूट करें") + "</button>" +
+            "<button type=\"button\" class=\"action-btn\" onclick=\"switchStudioCameraFacing()\">🔄 कैमरा बदलें</button>" +
+          "</div>" +
+          "<div style=\"display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;\">" +
+            "<button type=\"button\" class=\"sm-btn\" onclick=\"sendStudioStageDaad('👏', 'वाह-वाह')\">👏 वाह-वाह</button>" +
+            "<button type=\"button\" class=\"sm-btn\" onclick=\"sendStudioStageDaad('🌹', 'अद्भुत')\">🌹 अद्भुत</button>" +
+            "<button type=\"button\" class=\"sm-btn\" onclick=\"sendStudioStageDaad('🪔', 'नमन')\">🪔 नमन</button>" +
+          "</div>" +
+        "</div>";
+    } else if (mode === "video") {
+      bodyHtml =
+        "<div class=\"form-box\">" +
+          "<h3 class=\"section-title\">🎬 नया वीडियो डालें</h3>" +
+          "<div class=\"field\"><label>वीडियो शीर्षक *</label><input id=\"studio-vid-title\" placeholder=\"वीडियो का शीर्षक लिखें...\" /></div>" +
+          "<div class=\"two-fields\">" +
+            "<div class=\"field\"><label>श्रेणी</label><select id=\"studio-vid-cat\"><option value=\"काव्य पाठ\">काव्य पाठ</option><option value=\"कवि सम्मेलन\">कवि सम्मेलन</option><option value=\"कार्यशाला\">कार्यशाला</option></select></div>" +
+            "<div class=\"field\"><label>वीडियो फ़ाइल चुनें (वैकल्पिक)</label><input id=\"studio-vid-file\" type=\"file\" accept=\"video/*\" /></div>" +
+          "</div>" +
+          "<div class=\"field\"><label>विवरण</label><textarea id=\"studio-vid-desc\" placeholder=\"वीडियो के बारे में लिखें...\"></textarea></div>" +
+          "<button type=\"button\" class=\"action-btn primary\" onclick=\"publishStudioVideo()\">🎬 वीडियो प्रकाशित करें</button>" +
+        "</div>" +
+        "<div class=\"section-head\"><h3 class=\"section-title\">अपलोड किए गए वीडियो</h3><span class=\"section-hint\">" + (st.customVideos ? st.customVideos.length : 0) + "</span></div>" +
+        ((st.customVideos && st.customVideos.length)
+          ? st.customVideos.map(function(v) {
+              return "<div class=\"admin-list-item\"><div class=\"admin-item-info\"><div class=\"admin-item-title\">" + e(v.title) + "</div><div class=\"admin-item-sub\">" + e(v.category || "") + " • " + e(v.date || "") + "</div></div><div class=\"admin-item-btns\"><button type=\"button\" class=\"sm-btn del\" onclick=\"deleteStudioVideo(decodeURIComponent('" + encArg(v.id) + "'))\">🗑️ डिलीट</button></div></div>";
+            }).join("")
+          : "<div class=\"empty-box\">अभी कोई वीडियो नहीं जोड़ा गया है।</div>");
+    } else if (mode === "reel") {
+      bodyHtml =
+        "<div class=\"form-box\">" +
+          "<h3 class=\"section-title\">✨ काव्य रील बनाएँ</h3>" +
+          "<div class=\"field\"><label>रील की काव्य पंक्ति या शीर्षक *</label><textarea id=\"studio-reel-caption\" placeholder=\"यहाँ रील के लिए काव्य पंक्ति लिखें...\"></textarea></div>" +
+          "<button type=\"button\" class=\"action-btn gold\" onclick=\"createStudioReel()\">✨ रील कार्ड बनाएँ</button>" +
+        "</div>" +
+        "<div class=\"cards-grid two-col\">" +
+          ((st.reels && st.reels.length)
+            ? st.reels.map(function(r) {
+                return "<div class=\"form-box\" style=\"margin-bottom:0;\">" +
+                  (r.imageDataUrl ? ("<img src=\"" + r.imageDataUrl + "\" style=\"width:100%; border-radius:12px; margin-bottom:8px;\" />") : "") +
+                  "<div style=\"font-size:13.5px; margin-bottom:8px; white-space:pre-line;\">" + e(r.caption || "") + "</div>" +
+                  "<div style=\"display:flex; gap:7px; flex-wrap:wrap;\">" +
+                    (r.imageDataUrl ? ("<a class=\"sm-btn\" href=\"" + r.imageDataUrl + "\" download=\"chaupal-reel-" + e(r.id) + ".jpg\">⬇️ डाउनलोड</a>") : "") +
+                    "<button type=\"button\" class=\"sm-btn del\" onclick=\"deleteStudioReel(decodeURIComponent('" + encArg(r.id) + "'))\">🗑️ डिलीट</button>" +
+                  "</div>" +
+                "</div>";
+              }).join("")
+            : "<div class=\"empty-box\" style=\"grid-column:1/-1;\">अभी कोई रील नहीं बनाई गई है।</div>") +
+        "</div>";
+    } else if (mode === "archive") {
+      bodyHtml =
+        "<div class=\"section-head\" style=\"margin-top:0;\"><h3 class=\"section-title\">💾 ऐप पर हुए सहेजे गए लाइव प्रसारण</h3><span class=\"section-hint\">" + (st.savedLives ? st.savedLives.length : 0) + "</span></div>" +
+        ((st.savedLives && st.savedLives.length)
+          ? st.savedLives.map(function(item) {
+              var dtTxt = item.createdAt ? new Date(item.createdAt).toLocaleString("hi-IN") : "";
+              return "<div class=\"admin-list-item\"><div class=\"admin-item-info\"><div class=\"admin-item-title\">🔴 " + e(item.title) + "</div><div class=\"admin-item-sub\">प्लेटफ़ॉर्म: " + e(item.platform) + " • अवधि: " + (item.durationSec || 0) + "s • " + e(dtTxt) + "</div></div><div class=\"admin-item-btns\">" +
+                (item.blobUrl ? ("<a class=\"sm-btn\" href=\"" + e(item.blobUrl) + "\" download=\"" + e(item.title) + ".webm\">⬇️ डाउनलोड</a>") : "") +
+                "<button type=\"button\" class=\"sm-btn del\" onclick=\"deleteSavedLiveRecord(decodeURIComponent('" + encArg(item.id) + "'))\">🗑️ डिलीट</button>" +
+              "</div></div>";
+            }).join("")
+          : "<div class=\"empty-box\">अभी कोई लाइव प्रसारण सहेजा नहीं गया है। लाइव रोकते समय ‘💾 लाइव सहेजें व रोकें’ चुनें।</div>");
+    }
+
+    box.innerHTML = backBarHtml + navHtml + bodyHtml;
+    var activeStream = st.cameraStream || st.livePreviewStream;
+    if (activeStream && (mode === "live" || mode === "conf_live")) {
+      setTimeout(function() { attachStreamToPreviewVideo(activeStream); }, 40);
+    }
+  };
+
+  })();
+
 function renderStudioPane() {
-  if (typeof window.openChaupalStudioNow === "function") {
-    return window.openChaupalStudioNow.apply(this, arguments);
+  if (typeof window.renderStudioPane === "function") {
+    return window.renderStudioPane.apply(this, arguments);
   }
 }
 </script>
@@ -16309,107 +18171,6 @@ function renderStudioPane() {
     if (typeof showToast === "function") showToast("🗑️ वीडियो डिलीट कर दिया गया ✓");
   };
 
-
-  window.syncStudioLowerThirdLive = function() {
-    var st = ensureStudioState();
-    var pEl = document.getElementById("studio-lt-poet");
-    var cEl = document.getElementById("studio-lt-city");
-    var mEl = document.getElementById("studio-lt-poem");
-    var gEl = document.getElementById("studio-lt-guest");
-    if (pEl) st.lowerThirdPoet = pEl.value;
-    if (cEl) st.lowerThirdCity = cEl.value;
-    if (mEl) st.lowerThirdPoem = mEl.value;
-    if (gEl) st.guestPoetName = gEl.value;
-
-    var box = document.getElementById("studio-live-lower-third-overlay");
-    if (box) {
-      var escH = function(s) {
-        return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      };
-      box.innerHTML =
-        "<div style=\"font-size:12.5px; font-weight:800; color:#F7DC8B; line-height:1.25;\">✒️ " + escH(st.lowerThirdPoet) +
-        (st.lowerThirdCity ? (" <span style='font-size:10.5px; color:#FFFDF7;'>(" + escH(st.lowerThirdCity) + ")</span>") : "") + "</div>" +
-        "<div style=\"font-size:11px; color:#FCE49C; line-height:1.25;\">📜 " + escH(st.lowerThirdPoem) +
-        (st.guestPoetName ? (" • 🤝 सह-कवि: " + escH(st.guestPoetName)) : "") + "</div>";
-    }
-    if (st.isLiveOnApp && typeof db !== "undefined" && db && typeof ROOT_COL !== "undefined") {
-      db.collection(ROOT_COL).doc("live_relay").set({
-        poet: st.lowerThirdPoet,
-        city: st.lowerThirdCity,
-        poem: st.lowerThirdPoem,
-        guest: st.guestPoetName,
-        updatedAt: Date.now()
-      }, { merge: true }).catch(function() {});
-    }
-  };
-
-  window.uploadDirectStudioVideoFile = function(input) {
-    var file = input && input.files && input.files[0];
-    if (!file) return;
-    if (file.size > 85 * 1024 * 1024) {
-      if (typeof showToast === "function") showToast("कृपया 85 MB से कम आकार का वीडियो चुनें");
-      return;
-    }
-    var st = ensureStudioState();
-    var owner = getCurrentOwnerInfo();
-    var titleInp = document.getElementById("studio-upload-title");
-    var oriSel = document.getElementById("studio-upload-ori");
-    var titleVal = (titleInp && titleInp.value.trim()) ? titleInp.value.trim() : file.name.replace(/\.[^/.]+$/, "");
-    var oriVal = oriSel ? oriSel.value : "vertical";
-    var recId = "live_rec_" + Date.now();
-    var ext = (file.name && file.name.toLowerCase().indexOf(".mp4") !== -1) ? ".mp4" : ".webm";
-
-    var entry = {
-      id: recId,
-      title: titleVal,
-      platform: "स्टूडियो अपलोड",
-      url: "",
-      thumb: "",
-      poet: st.lowerThirdPoet || owner.name || "काव्य चौपाल",
-      city: st.lowerThirdCity || "",
-      poem: st.lowerThirdPoem || "काव्य प्रस्तुति",
-      guest: "",
-      orientation: oriVal,
-      durationText: (Math.max(1, Math.round(file.size / (1024 * 1024)))) + " MB",
-      hasRecordedBlob: true,
-      ownerUid: owner.uid || "",
-      ownerEmail: owner.email || "",
-      ownerName: owner.name || "",
-      isLocalBroadcasterOwned: true,
-      savedAt: Date.now()
-    };
-
-    saveVideoBlobToDB(recId, file).then(function() {
-      st.savedLives.unshift(entry);
-      var pubCard = {
-        id: recId,
-        title: entry.title,
-        url: "",
-        thumb: "",
-        category: oriVal === "vertical" ? "📱 काव्य रील • 9:16" : "🎬 काव्य वीडियो • 16:9",
-        date: "स्टूडियो अपलोड",
-        isLive: false,
-        orientation: oriVal,
-        hasRecordedBlob: true,
-        ownerUid: entry.ownerUid,
-        ownerEmail: entry.ownerEmail,
-        ownerName: entry.ownerName,
-        isLocalBroadcasterOwned: true,
-        description: "✒️ " + entry.poet + (entry.city ? (" (" + entry.city + ")") : ""),
-        createdAt: Date.now()
-      };
-      if (typeof state !== "undefined" && Array.isArray(state.videos)) {
-        state.videos.unshift(pubCard);
-        if (typeof cloudSaveDoc === "function") cloudSaveDoc("videos", pubCard.id, pubCard);
-      }
-      uploadVideoToCloudMultiLayer(recId, file, ext, pubCard, entry);
-      if (typeof saveLocalCache === "function") saveLocalCache();
-      if (typeof renderManchHub === "function") renderManchHub();
-      window.openChaupalStudioNow();
-      if (typeof showToast === "function") showToast("🎬 वीडियो/रील गैलरी में प्रकाशित व क्लाउड-सिंक हो रहा है ✓");
-    });
-  };
-
   // ---------------- 12. DIRECT BUILT-IN 8K STUDIO STAGE RENDERER (NEVER DROPS CONTROLS!) ----------------
   function renderStudioStageBuiltIn(studioBox) {
     var st = ensureStudioState();
@@ -16693,12 +18454,12 @@ function renderStudioPane() {
         "<div class=\"form-box\" style=\"background:var(--bg); padding:11px; margin-bottom:12px;\">" +
           "<div style=\"font-size:12.5px; font-weight:700; color:var(--primary); margin-bottom:8px;\">📺 सजीव लोअर-थर्ड व अतिथि पट्टी (Live Name Plate)</div>" +
           "<div class=\"two-fields\">" +
-            "<div class=\"field\" style=\"margin-bottom:8px;\"><label>प्रस्तुतकर्ता / कवि नाम</label><input id=\"studio-lt-poet\" value=\"" + e(st.lowerThirdPoet) + "\" oninput=\"syncStudioLowerThirdLive()\" /></div>" +
-            "<div class=\"field\" style=\"margin-bottom:8px;\"><label>शहर / स्थान</label><input id=\"studio-lt-city\" value=\"" + e(st.lowerThirdCity) + "\" oninput=\"syncStudioLowerThirdLive()\" /></div>" +
+            "<div class=\"field\" style=\"margin-bottom:8px;\"><label>प्रस्तुतकर्ता / कवि नाम</label><input id=\"studio-lt-poet\" value=\"" + e(st.lowerThirdPoet) + "\" oninput=\"window.chaupalStudioState.lowerThirdPoet=this.value\" /></div>" +
+            "<div class=\"field\" style=\"margin-bottom:8px;\"><label>शहर / स्थान</label><input id=\"studio-lt-city\" value=\"" + e(st.lowerThirdCity) + "\" oninput=\"window.chaupalStudioState.lowerThirdCity=this.value\" /></div>" +
           "</div>" +
           "<div class=\"two-fields\">" +
-            "<div class=\"field\" style=\"margin-bottom:0;\"><label>रचना / सत्र विवरण</label><input id=\"studio-lt-poem\" value=\"" + e(st.lowerThirdPoem) + "\" oninput=\"syncStudioLowerThirdLive()\" /></div>" +
-            "<div class=\"field\" style=\"margin-bottom:0;\"><label>सह-कवि / अतिथि (वैकल्पिक)</label><input id=\"studio-lt-guest\" value=\"" + e(st.guestPoetName) + "\" oninput=\"syncStudioLowerThirdLive()\" /></div>" +
+            "<div class=\"field\" style=\"margin-bottom:0;\"><label>रचना / सत्र विवरण</label><input id=\"studio-lt-poem\" value=\"" + e(st.lowerThirdPoem) + "\" oninput=\"window.chaupalStudioState.lowerThirdPoem=this.value\" /></div>" +
+            "<div class=\"field\" style=\"margin-bottom:0;\"><label>सह-कवि / अतिथि (वैकल्पिक)</label><input id=\"studio-lt-guest\" value=\"" + e(st.guestPoetName) + "\" oninput=\"window.chaupalStudioState.guestPoetName=this.value\" /></div>" +
           "</div>" +
         "</div>" +
 
@@ -16710,16 +18471,6 @@ function renderStudioPane() {
             "<button type=\"button\" class=\"sm-btn\" style=\"padding:6px 10px; font-size:11.5px;\" onclick=\"copyGuestInviteLink();\">📋 लिंक कॉपी</button>" +
             "<button type=\"button\" class=\"sm-btn\" style=\"padding:6px 10px; font-size:11.5px;\" onclick=\"shareGuestInviteWhatsApp();\">💬 WhatsApp आमंत्रण</button>" +
           "</div>" +
-        "</div>" +
-
-        "<!-- Direct Video / Reel Upload Panel -->" +
-        "<div class=\"form-box\" style=\"background:var(--bg); padding:11px; margin-bottom:12px;\">" +
-          "<div style=\"font-size:12.5px; font-weight:700; color:var(--primary); margin-bottom:7px;\">📤 सीधे काव्य-वीडियो या रील (9:16 / 16:9) गैलरी में अपलोड करें</div>" +
-          "<div class=\"two-fields\" style=\"margin-bottom:8px;\">" +
-            "<div class=\"field\" style=\"margin-bottom:0;\"><label>वीडियो / रील शीर्षक</label><input id=\"studio-upload-title\" placeholder=\"शीर्षक लिखें...\" /></div>" +
-            "<div class=\"field\" style=\"margin-bottom:0;\"><label>फ़्रेम रेशियो</label><select id=\"studio-upload-ori\"><option value=\"vertical\">📱 वर्टिकल रील (9:16)</option><option value=\"horizontal\">🖥️ होरिजेंटल वीडियो (16:9)</option></select></div>" +
-          "</div>" +
-          "<label class=\"action-btn gold\" style=\"padding:7px 13px; font-size:12px; cursor:pointer; display:inline-flex;\">📂 डिवाइस से वीडियो / रील चुनें व प्रकाशित करें<input type=\"file\" accept=\"video/*\" style=\"display:none;\" onchange=\"uploadDirectStudioVideoFile(this)\" /></label>" +
         "</div>" +
 
         "<!-- vMix / OBS External Encoder Panel -->" +
