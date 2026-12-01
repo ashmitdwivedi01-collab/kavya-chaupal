@@ -8739,36 +8739,40 @@ function renderChaupalSocial() {
 }
 
 
-/* ================= LOW-BANDWIDTH 1-TO-1 & GROUP CONFERENCE ENGINE ================= */
+/* ================= INSTANT LOW-BANDWIDTH 1-TO-1 & GROUP CONFERENCE ENGINE ================= */
 var kcConfEngine = {
   localStream: null,
   peers: {}, // peerId -> RTCPeerConnection
+  pendingIce: {}, // peerId -> Array<RTCIceCandidateInit>
+  seenSignals: {}, // docId -> true
+  seenPeers: {}, // peerId -> true
   roomId: "kavya-chaupal-mehfil",
   mode: "video",
   profile: "ultra_low",
   muted: false,
   camOff: false,
   active: false,
-  unsubSignal: null
+  unsubSignal: null,
+  announceTimer: null
 };
 
 var KC_QUALITY_PROFILES = {
   ultra_low: {
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-    video: { width: { ideal: 640, max: 640 }, height: { ideal: 360, max: 360 }, frameRate: { ideal: 18, max: 20 }, facingMode: "user" },
-    maxAudioBitrate: 24000,
-    maxVideoBitrate: 220000
+    video: { width: { ideal: 480, max: 640 }, height: { ideal: 270, max: 360 }, frameRate: { ideal: 15, max: 18 }, facingMode: "user" },
+    maxAudioBitrate: 20000,
+    maxVideoBitrate: 160000
   },
   balanced: {
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-    video: { width: { ideal: 854, max: 854 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 24, max: 24 }, facingMode: "user" },
-    maxAudioBitrate: 32000,
-    maxVideoBitrate: 450000
+    video: { width: { ideal: 640, max: 854 }, height: { ideal: 360, max: 480 }, frameRate: { ideal: 20, max: 24 }, facingMode: "user" },
+    maxAudioBitrate: 28000,
+    maxVideoBitrate: 320000
   },
   audio_only: {
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     video: false,
-    maxAudioBitrate: 20000,
+    maxAudioBitrate: 18000,
     maxVideoBitrate: 0
   }
 };
@@ -8776,9 +8780,10 @@ var KC_QUALITY_PROFILES = {
 var KC_RTC_CONFIG = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" }
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun2.l.google.com:19302" }
   ],
-  iceCandidatePoolSize: 4
+  iceCandidatePoolSize: 6
 };
 
 function kcGetMyPeerId() {
@@ -8801,7 +8806,7 @@ function kcApplyQualityProfile(profKey) {
   kcUpdateBadge(
     kcConfEngine.profile === "audio_only"
       ? "🎧 केवल ऑडियो (मिनिमल डेटा)"
-      : (kcConfEngine.profile === "balanced" ? "📶 संतुलित 480p" : "⚡ अल्ट्रा-स्मूद 360p")
+      : (kcConfEngine.profile === "balanced" ? "📶 संतुलित 360p/480p" : "⚡ अल्ट्रा-स्मूद लो-डेटा")
   );
   if (kcConfEngine.localStream) {
     kcConfEngine.localStream.getVideoTracks().forEach(function(trk) {
@@ -8820,9 +8825,9 @@ function kcTunePeerBitrate(pc, prof) {
     var params = sender.getParameters();
     if (!params.encodings || !params.encodings.length) params.encodings = [{}];
     if (sender.track.kind === "audio") {
-      params.encodings[0].maxBitrate = prof.maxAudioBitrate || 24000;
+      params.encodings[0].maxBitrate = prof.maxAudioBitrate || 20000;
     } else if (sender.track.kind === "video") {
-      params.encodings[0].maxBitrate = prof.maxVideoBitrate || 220000;
+      params.encodings[0].maxBitrate = prof.maxVideoBitrate || 160000;
       params.encodings[0].scaleResolutionDownBy = kcConfEngine.profile === "ultra_low" ? 1.5 : 1.0;
       params.degradationPreference = "maintain-framerate";
     }
@@ -8837,11 +8842,12 @@ function kcRenderRemoteTile(peerId, stream) {
   var tile = document.getElementById(tileId);
   if (!tile) {
     tile = document.createElement("div");
-    tile.className = "conf-tile";
+    tile.className = "conf-tile active-speaker";
     tile.id = tileId;
     tile.innerHTML =
-      "<div style=\"font-size:12px; font-weight:700; margin-bottom:6px;\">👤 प्रतिभागी (" + esc(peerId.slice(-6)) + ")</div>" +
-      "<video id=\"" + tileId + "-vid\" autoplay playsinline style=\"width:100%; height:150px; object-fit:cover; border-radius:12px; background:#0F080A;\"></video>";
+      "<div style=\"font-size:12px; font-weight:700; margin-bottom:6px; color:#86EFAC;\">🟢 जुड़ा: " + esc(peerId.slice(-8)) + "</div>" +
+      "<video id=\"" + tileId + "-vid\" autoplay playsinline style=\"width:100%; height:150px; object-fit:cover; border-radius:12px; background:#0F080A;\"></video>" +
+      "<button type=\"button\" class=\"sm-btn\" style=\"margin-top:6px; width:100%;\" onclick=\"kcForcePlayTile('" + esc(tileId + "-vid") + "')\">🔊 ऑडियो/वीडियो चालू करें</button>";
     grid.appendChild(tile);
   }
   var vid = document.getElementById(tileId + "-vid");
@@ -8852,9 +8858,22 @@ function kcRenderRemoteTile(peerId, stream) {
   }
 }
 
+function kcForcePlayTile(elId) {
+  var el = document.getElementById(elId);
+  if (!el) return;
+  el.muted = false;
+  try {
+    el.play().then(function() {
+      showToast("🔊 ऑडियो/वीडियो सक्रिय ✓");
+    }).catch(function() {});
+  } catch (e) {}
+}
+
 function kcRemoveRemoteTile(peerId) {
   var tile = document.getElementById("kc-peer-" + peerId);
   if (tile) tile.remove();
+  delete kcConfEngine.seenPeers[peerId];
+  delete kcConfEngine.pendingIce[peerId];
   if (kcConfEngine.peers[peerId]) {
     try { kcConfEngine.peers[peerId].close(); } catch (e) {}
     delete kcConfEngine.peers[peerId];
@@ -8867,20 +8886,37 @@ function kcSignalColRef() {
   return db.collection(ROOT_COL).doc("conf_rooms").collection(safeRoom);
 }
 
+function kcFlushIce(peerId, pc) {
+  var q = kcConfEngine.pendingIce[peerId];
+  if (!pc || !pc.remoteDescription || !Array.isArray(q) || !q.length) return;
+  kcConfEngine.pendingIce[peerId] = [];
+  q.forEach(function(cand) {
+    pc.addIceCandidate(new RTCIceCandidate(cand)).catch(function() {});
+  });
+}
+
 function kcCreatePeerConnection(remoteId, isCaller) {
+  if (!remoteId || remoteId === kcGetMyPeerId()) return null;
   if (kcConfEngine.peers[remoteId]) return kcConfEngine.peers[remoteId];
   var pc = new RTCPeerConnection(KC_RTC_CONFIG);
   kcConfEngine.peers[remoteId] = pc;
+  if (!kcConfEngine.pendingIce[remoteId]) kcConfEngine.pendingIce[remoteId] = [];
 
   if (kcConfEngine.localStream) {
     kcConfEngine.localStream.getTracks().forEach(function(track) {
-      pc.addTrack(track, kcConfEngine.localStream);
+      try { pc.addTrack(track, kcConfEngine.localStream); } catch (e) {}
     });
   }
   kcTunePeerBitrate(pc, KC_QUALITY_PROFILES[kcConfEngine.profile] || KC_QUALITY_PROFILES.ultra_low);
 
   pc.ontrack = function(ev) {
-    var rStream = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+    var rStream = (ev.streams && ev.streams[0]) || null;
+    if (!rStream) {
+      var tileVid = document.getElementById("kc-peer-" + remoteId + "-vid");
+      rStream = (tileVid && tileVid.srcObject) ? tileVid.srcObject : new MediaStream();
+      var exists = rStream.getTracks().some(function(t) { return t.id === ev.track.id; });
+      if (!exists) rStream.addTrack(ev.track);
+    }
     kcRenderRemoteTile(remoteId, rStream);
   };
 
@@ -8897,13 +8933,15 @@ function kcCreatePeerConnection(remoteId, isCaller) {
   };
 
   pc.onconnectionstatechange = function() {
-    if (pc.connectionState === "failed" || pc.connectionState === "disconnected" || pc.connectionState === "closed") {
+    if (pc.connectionState === "connected") {
+      kcUpdateBadge("🟢 लाइव जुड़ा (ऑडियो/वीडियो सक्रिय)");
+    } else if (pc.connectionState === "failed" || pc.connectionState === "closed") {
       kcRemoveRemoteTile(remoteId);
     }
   };
 
   if (isCaller) {
-    pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: kcConfEngine.mode === "video" })
+    pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true })
       .then(function(offer) { return pc.setLocalDescription(offer).then(function() { return offer; }); })
       .then(function(offer) {
         var col = kcSignalColRef();
@@ -8923,35 +8961,74 @@ function kcListenRoomSignals() {
   var col = kcSignalColRef();
   if (!col) return;
   var myId = kcGetMyPeerId();
-  var startedAt = Date.now() - 5000;
+  var startedAt = Date.now() - 12000;
 
   kcConfEngine.unsubSignal = col.where("ts", ">=", startedAt).onSnapshot(function(snap) {
     snap.docChanges().forEach(function(chg) {
       if (chg.type !== "added") return;
+      if (kcConfEngine.seenSignals[chg.doc.id]) return;
+      kcConfEngine.seenSignals[chg.doc.id] = true;
+
       var d = chg.doc.data() || {};
       if (!d.from || d.from === myId) return;
       if (d.to && d.to !== myId) return;
 
       if (d.kind === "join") {
+        // Deterministic tie-breaker so both sides never collide with duplicate offers
+        var shouldOffer = (myId < d.from);
+        kcCreatePeerConnection(d.from, shouldOffer);
+        if (!shouldOffer) {
+          col.add({ from: myId, to: d.from, kind: "ack", ts: Date.now() }).catch(function() {});
+        }
+      } else if (d.kind === "ack") {
         kcCreatePeerConnection(d.from, true);
       } else if (d.kind === "offer" && d.sdp) {
         var pc = kcCreatePeerConnection(d.from, false);
+        if (!pc) return;
         pc.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: d.sdp }))
-          .then(function() { return pc.createAnswer(); })
+          .then(function() {
+            kcFlushIce(d.from, pc);
+            return pc.createAnswer();
+          })
           .then(function(ans) { return pc.setLocalDescription(ans).then(function() { return ans; }); })
           .then(function(ans) {
             col.add({ from: myId, to: d.from, kind: "answer", sdp: ans.sdp, ts: Date.now() }).catch(function() {});
           })
           .catch(function() {});
       } else if (d.kind === "answer" && d.sdp && kcConfEngine.peers[d.from]) {
-        kcConfEngine.peers[d.from].setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: d.sdp })).catch(function() {});
-      } else if (d.kind === "candidate" && d.candidate && kcConfEngine.peers[d.from]) {
-        kcConfEngine.peers[d.from].addIceCandidate(new RTCIceCandidate(d.candidate)).catch(function() {});
+        var ansPc = kcConfEngine.peers[d.from];
+        ansPc.setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: d.sdp }))
+          .then(function() { kcFlushIce(d.from, ansPc); })
+          .catch(function() {});
+      } else if (d.kind === "candidate" && d.candidate) {
+        var cPc = kcConfEngine.peers[d.from] || kcCreatePeerConnection(d.from, false);
+        if (cPc && cPc.remoteDescription) {
+          cPc.addIceCandidate(new RTCIceCandidate(d.candidate)).catch(function() {});
+        } else {
+          if (!kcConfEngine.pendingIce[d.from]) kcConfEngine.pendingIce[d.from] = [];
+          kcConfEngine.pendingIce[d.from].push(d.candidate);
+        }
       } else if (d.kind === "leave") {
         kcRemoveRemoteTile(d.from);
       }
     });
   });
+}
+
+function kcAcquireStreamWithFallback(prof, wantVideo) {
+  var audioOpt = prof.audio || { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+  if (wantVideo && prof.video) {
+    return navigator.mediaDevices.getUserMedia({ audio: audioOpt, video: prof.video })
+      .catch(function() {
+        return navigator.mediaDevices.getUserMedia({ audio: audioOpt, video: { facingMode: "user" } });
+      })
+      .catch(function() {
+        kcConfEngine.mode = "audio";
+        showToast("कैमरा अनुपलब्ध — ऑडियो मोड में जुड़ा ✓");
+        return navigator.mediaDevices.getUserMedia({ audio: audioOpt, video: false });
+      });
+  }
+  return navigator.mediaDevices.getUserMedia({ audio: audioOpt, video: false });
 }
 
 function kcStartConference(callMode) {
@@ -8967,10 +9044,9 @@ function kcStartConference(callMode) {
   }
 
   kcEndConference(true);
-  navigator.mediaDevices.getUserMedia({
-    audio: prof.audio,
-    video: wantVideo ? prof.video : false
-  }).then(function(stream) {
+  kcUpdateBadge("⏳ कनेक्ट हो रहा है...");
+
+  kcAcquireStreamWithFallback(prof, wantVideo).then(function(stream) {
     kcConfEngine.localStream = stream;
     kcConfEngine.active = true;
     var localVid = document.getElementById("kc-local-video");
@@ -8981,15 +9057,25 @@ function kcStartConference(callMode) {
     }
     var lbl = document.getElementById("kc-conf-room-label");
     if (lbl) lbl.textContent = "लाइव कक्ष: " + kcConfEngine.roomId + (kcConfEngine.mode === "audio" ? " (ऑडियो)" : " (वीडियो)");
+    kcUpdateBadge("🟢 कक्ष सक्रिय");
 
     kcListenRoomSignals();
     var col = kcSignalColRef();
-    if (col) {
-      col.add({ from: kcGetMyPeerId(), kind: "join", mode: kcConfEngine.mode, ts: Date.now() }).catch(function() {});
-    }
-    showToast(kcConfEngine.mode === "audio" ? "🎙️ लो-नेटवर्क ऑडियो कॉन्फ्रेंस शुरू" : "🎥 स्मूद वीडियो कॉन्फ्रेंस शुरू");
+    var sendJoin = function() {
+      if (col && kcConfEngine.active) {
+        col.add({ from: kcGetMyPeerId(), kind: "join", mode: kcConfEngine.mode, ts: Date.now() }).catch(function() {});
+      }
+    };
+    sendJoin();
+    kcConfEngine.announceTimer = setInterval(function() {
+      if (kcConfEngine.active && Object.keys(kcConfEngine.peers).length === 0) {
+        sendJoin();
+      }
+    }, 3500);
+    showToast(kcConfEngine.mode === "audio" ? "🎙️ तुरन्त ऑडियो कॉन्फ्रेंस शुरू ✓" : "🎥 तुरन्त वीडियो कॉन्फ्रेंस शुरू ✓");
   }).catch(function() {
-    showToast("माइक/कैमरा अनुमति दें या 'केवल क्रिस्टल ऑडियो' चुनें");
+    kcUpdateBadge("⚠️ माइक अनुमति दें");
+    showToast("कृपया माइक्रोफ़ोन/कैमरा अनुमति दें और पुनः प्रयास करें");
   });
 }
 
@@ -9012,15 +9098,15 @@ function kcToggleCamera() {
 }
 
 function kcReconnectConference() {
-  if (!kcConfEngine.active) {
-    kcStartConference(kcConfEngine.mode || "video");
-    return;
-  }
-  showToast("🔄 कॉन्फ्रेंस रीकनेक्ट की जा रही है...");
-  kcStartConference(kcConfEngine.mode);
+  showToast("🔄 तुरन्त रीकनेक्ट किया जा रहा है...");
+  kcStartConference(kcConfEngine.mode || "video");
 }
 
 function kcEndConference(silent) {
+  if (kcConfEngine.announceTimer) {
+    clearInterval(kcConfEngine.announceTimer);
+    kcConfEngine.announceTimer = null;
+  }
   var col = kcSignalColRef();
   if (col && kcConfEngine.active) {
     col.add({ from: kcGetMyPeerId(), kind: "leave", ts: Date.now() }).catch(function() {});
@@ -9030,6 +9116,8 @@ function kcEndConference(silent) {
     kcConfEngine.unsubSignal = null;
   }
   Object.keys(kcConfEngine.peers).forEach(function(pid) { kcRemoveRemoteTile(pid); });
+  kcConfEngine.seenSignals = {};
+  kcConfEngine.pendingIce = {};
   if (kcConfEngine.localStream) {
     kcConfEngine.localStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
     kcConfEngine.localStream = null;
@@ -9039,6 +9127,7 @@ function kcEndConference(silent) {
   kcConfEngine.active = false;
   kcConfEngine.muted = false;
   kcConfEngine.camOff = false;
+  kcUpdateBadge("📶 क्वालिटी: ऑटो-स्मूद");
   if (!silent) showToast("📞 कॉन्फ्रेंस समाप्त की गई");
 }
 
@@ -9097,7 +9186,6 @@ function kcSyncLiteConferenceAfterRender() {
     try { localVid.play().catch(function() {}); } catch (e) {}
   }
 }
-
 
 function selectAllCallMembers(checkBool) {
   document.querySelectorAll(".soc-multi-call-cb").forEach(function(cb) { cb.checked = !!checkBool; });
