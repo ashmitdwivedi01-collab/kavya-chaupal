@@ -6539,6 +6539,46 @@ function safeLegDocId(legKey) {
   return String(legKey || "").replace(/[^a-zA-Z0-9_@.-]/g, "_");
 }
 
+// Attach local media to the already-negotiated audio/video m-lines. This avoids
+// adding a second m-line after an early offer and guarantees send/receive symmetry.
+function attachLocalTracksToPeer(pc, stream) {
+  if (!pc || !stream || !pc.getTransceivers) return Promise.resolve(false);
+  var jobs = [];
+  var needsNegotiation = false;
+  stream.getTracks().forEach(function(track) {
+    if (!track || track.readyState !== "live") return;
+    var transceivers = pc.getTransceivers();
+    var tx = transceivers.find(function(t) {
+      var kind = (t.sender && t.sender.track && t.sender.track.kind) ||
+                 (t.receiver && t.receiver.track && t.receiver.track.kind);
+      return kind === track.kind && t.sender && (!t.sender.track || t.sender.track.id === track.id);
+    }) || transceivers.find(function(t) {
+      var kind = (t.sender && t.sender.track && t.sender.track.kind) ||
+                 (t.receiver && t.receiver.track && t.receiver.track.kind);
+      return kind === track.kind && t.sender && !t.sender.track;
+    });
+    if (tx && tx.sender && typeof tx.sender.replaceTrack === "function") {
+      try {
+        if (tx.direction && tx.direction !== "sendrecv") tx.direction = "sendrecv";
+        jobs.push(Promise.resolve(tx.sender.replaceTrack(track)).catch(function(err) {
+          console.warn("Media sender replaceTrack failed:", track.kind, err);
+          try { pc.addTrack(track, stream); needsNegotiation = true; } catch (e) {}
+        }));
+      } catch (e) {
+        try { pc.addTrack(track, stream); needsNegotiation = true; } catch (e2) {}
+      }
+    } else {
+      var already = pc.getSenders && pc.getSenders().some(function(sender) {
+        return sender.track && sender.track.id === track.id;
+      });
+      if (!already) {
+        try { pc.addTrack(track, stream); needsNegotiation = true; } catch (e3) {}
+      }
+    }
+  });
+  return Promise.all(jobs).then(function() { return needsNegotiation; });
+}
+
 function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerToCreate) {
   var pEm = (peerEmail || "").toLowerCase().trim();
   if (!pEm || !window.RTCPeerConnection) return null;
@@ -6678,28 +6718,27 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   }
 
   var addedNewTrack = false;
-  if (chaupalSocialState.localStream) {
-    var existingSenders = pc.getSenders ? pc.getSenders() : [];
-    chaupalSocialState.localStream.getTracks().forEach(function(tr) {
-      var alreadySent = existingSenders.some(function(s) { return s.track && s.track.id === tr.id; });
-      if (!alreadySent) {
-        try {
-          pc.addTrack(tr, chaupalSocialState.localStream);
-          addedNewTrack = true;
-        } catch (e) {}
-      }
-    });
-    if (addedNewTrack) {
-      applyVideoSenderBitrateCap(pc);
-    }
-  } else if (isNewlyCreated && pc.addTransceiver) {
-    // Ensure SDP always includes audio/video recvonly m-lines even if local camera/mic is denied or delayed
+  if (isNewlyCreated && pc.addTransceiver) {
+    // Negotiate bidirectional m-lines from the first SDP, even when permission
+    // prompts/media acquisition are still pending. Later replaceTrack() is SDP-free.
     try {
-      pc.addTransceiver("audio", { direction: "recvonly" });
-      if (chaupalSocialState.callType === "video") {
-        pc.addTransceiver("video", { direction: "recvonly" });
+      if (!pc.getTransceivers().some(function(t) { return t.receiver && t.receiver.track && t.receiver.track.kind === "audio"; })) {
+        pc.addTransceiver("audio", { direction: "sendrecv" });
       }
-    } catch (e) {}
+      if (chaupalSocialState.callType === "video" &&
+          !pc.getTransceivers().some(function(t) { return t.receiver && t.receiver.track && t.receiver.track.kind === "video"; })) {
+        pc.addTransceiver("video", { direction: "sendrecv" });
+      }
+    } catch (e) { console.warn("Bidirectional transceiver setup:", e); }
+  }
+  if (chaupalSocialState.localStream) {
+    attachLocalTracksToPeer(pc, chaupalSocialState.localStream).then(function(needsNegotiation) {
+      if (needsNegotiation && pc.signalingState === "stable" && sigCol && isPoliteOfferer) {
+        if (chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
+        ensureMeshPeerConnection(callId, pEm, peerName, roleSide, true);
+      }
+      applyVideoSenderBitrateCap(pc);
+    });
   }
 
   var sigCol = getCallSignalsColRef(callId);
@@ -6709,9 +6748,11 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   if (sigCol && pc.signalingState === "stable") {
     if (offerToCreate) {
       shouldSendOfferNow = true;
-    } else if (addedNewTrack && (chaupalSocialState._sentOfferLegs[legKey] || isPoliteOfferer)) {
+    } else if (addedNewTrack && (chaupalSocialState._sentOfferLegs[legKey] || isPoliteOfferer) && roleSide !== "callee") {
       shouldSendOfferNow = true;
-    } else if (!chaupalSocialState._sentOfferLegs[legKey] && isPoliteOfferer) {
+    } else if (!chaupalSocialState._sentOfferLegs[legKey] && isPoliteOfferer && roleSide !== "callee") {
+      // A direct-call callee must answer the caller's initial offer, not race it
+      // with a second offer. Mesh participants may still negotiate their own leg.
       shouldSendOfferNow = true;
     }
   }
@@ -6719,7 +6760,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   if (shouldSendOfferNow) {
     var offerTsNow = Date.now();
     chaupalSocialState._sentOfferLegs[legKey] = offerTsNow;
-    pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true }).then(function(offer) {
+    pc.createOffer().then(function(offer) {
       if (pc.signalingState !== "stable") return;
       return pc.setLocalDescription(offer).then(function() {
         return sigCol.doc(legDocId).set({
@@ -6750,7 +6791,7 @@ function flushQueuedIceCandidates(peerEmail, pc) {
       candidate: c.candidate,
       sdpMid: c.sdpMid,
       sdpMLineIndex: c.sdpMLineIndex
-    })).catch(function() {});
+    })).catch(function(err) { console.warn("Queued ICE candidate rejected:", err && err.name, err && err.message); });
   });
 }
 
@@ -7520,6 +7561,7 @@ function cleanupWebRtcCall(keepCallDocAlive) {
     try { chaupalSocialState.callUnsubscribe(); } catch (e) {}
     chaupalSocialState.callUnsubscribe = null;
   }
+  chaupalSocialState._subscribedCallDocId = "";
   if (chaupalSocialState.signalsUnsubscribe) {
     try { chaupalSocialState.signalsUnsubscribe(); } catch (e) {}
     chaupalSocialState.signalsUnsubscribe = null;
@@ -7728,18 +7770,14 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
     prepPromise.then(function() {
       return pc.setRemoteDescription(new RTCSessionDescription(sig.offer));
     }).then(function() {
-      if (chaupalSocialState.localStream && pc.getSenders) {
-        var senders = pc.getSenders();
-        chaupalSocialState.localStream.getTracks().forEach(function(tr) {
-          var hasTr = senders.some(function(s) { return s.track && s.track.id === tr.id; });
-          if (!hasTr) {
-            try { pc.addTrack(tr, chaupalSocialState.localStream); } catch (e) {}
-          }
-        });
+      var mediaAttachPromise = chaupalSocialState.localStream
+        ? attachLocalTracksToPeer(pc, chaupalSocialState.localStream)
+        : Promise.resolve(false);
+      return mediaAttachPromise.then(function() {
         applyVideoSenderBitrateCap(pc);
-      }
-      flushQueuedIceCandidates(otherEm, pc);
-      return pc.createAnswer();
+        flushQueuedIceCandidates(otherEm, pc);
+        return pc.createAnswer();
+      });
     }).then(function(ans) {
       return pc.setLocalDescription(ans).then(function() {
         if (!sigCol) return;
@@ -7752,7 +7790,9 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
         }, { merge: true });
       });
     }).then(function() {
-      if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
+      if (chaupalSocialState.peerStatusMap && chaupalSocialState.peerStatusMap[otherEm] !== "connected") {
+        chaupalSocialState.peerStatusMap[otherEm] = "accepted";
+      }
       stopOutgoingRingTone();
       attachMediaToDom();
     }).catch(function() {
@@ -7792,6 +7832,11 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
 }
 
 function subscribeToActiveCallDoc(callId, isCaller) {
+  // Idempotent: acceptIncomingCall's fast path and its Firestore completion
+  // must not tear down/recreate listeners or replay SDP a second time.
+  if (callId && chaupalSocialState._subscribedCallDocId === callId &&
+      chaupalSocialState.callUnsubscribe && chaupalSocialState.signalsUnsubscribe &&
+      chaupalSocialState.candidatesUnsubscribe) return;
   if (chaupalSocialState.callUnsubscribe) {
     try { chaupalSocialState.callUnsubscribe(); } catch (e) {}
     chaupalSocialState.callUnsubscribe = null;
@@ -7813,6 +7858,7 @@ function subscribeToActiveCallDoc(callId, isCaller) {
   var sigCol = getCallSignalsColRef(callId);
   var candCol = getCallCandidatesColRef(callId);
   if (!ref) return;
+  chaupalSocialState._subscribedCallDocId = callId;
 
   chaupalSocialState.processedCandidatesMap = {};
   chaupalSocialState.pendingIceQueue = {};
@@ -7853,7 +7899,7 @@ function subscribeToActiveCallDoc(callId, isCaller) {
             candidate: c.candidate,
             sdpMid: c.sdpMid,
             sdpMLineIndex: c.sdpMLineIndex
-          })).catch(function() {});
+          })).catch(function(err) { console.warn("Remote ICE candidate rejected:", err && err.name, err && err.message); });
         } else {
           if (!chaupalSocialState.pendingIceQueue) chaupalSocialState.pendingIceQueue = {};
           if (!chaupalSocialState.pendingIceQueue[fromEm]) chaupalSocialState.pendingIceQueue[fromEm] = [];
@@ -15365,15 +15411,9 @@ window.addEventListener("beforeunload", function() {
         // If already connected/completed/checking or awaiting answer, do NOT wipe out the offer!
         if (ice === "connected" || ice === "completed" || ice === "checking" || sig !== "stable") {
           // Just attach any new local tracks cleanly without overwriting Firestore offer/answer
-          if (chaupalSocialState.localStream && existingPc.getSenders) {
-            var senders = existingPc.getSenders();
-            chaupalSocialState.localStream.getTracks().forEach(function(tr) {
-              var sameKindSender = senders.find(function(s) { return s.track && s.track.kind === tr.kind; });
-              if (sameKindSender && typeof sameKindSender.replaceTrack === "function") {
-                try { sameKindSender.replaceTrack(tr); } catch (e) {}
-              } else if (!senders.some(function(s) { return s.track && s.track.id === tr.id; })) {
-                try { existingPc.addTrack(tr, chaupalSocialState.localStream); } catch (e) {}
-              }
+          if (chaupalSocialState.localStream && typeof attachLocalTracksToPeer === "function") {
+            attachLocalTracksToPeer(existingPc, chaupalSocialState.localStream).then(function() {
+              applyVideoSenderBitrateCap(existingPc);
             });
           }
           window.attachMediaToDom();
