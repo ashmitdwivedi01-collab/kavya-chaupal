@@ -4846,7 +4846,13 @@ function renderActiveLiveBroadcastBanner() {
   });
 }
 
+var _renderAllTimer = null;
 function renderAll() {
+  if (_renderAllTimer) clearTimeout(_renderAllTimer);
+  _renderAllTimer = setTimeout(_renderAllNow, 60);
+}
+function _renderAllNow() {
+  _renderAllTimer = null;
   if (isUserTypingInForm()) return;
   reconcileAllPoetAdminLinks();
   var hdrTitle = document.getElementById("hdr-title");
@@ -17937,17 +17943,18 @@ function renderStudioPane() {
 
     var isVertStage = (st.orientation === "vertical");
     var manualRot = Number(st.manualRotDeg || 0) % 360;
+    var isPhoneLandscape = (window.innerWidth > window.innerHeight) || (getDeviceAngleDeg() === 90 || getDeviceAngleDeg() === 270);
+    // In horizontal mode on a phone held sideways, ensure upright natural framing unless user manually rotates
     var parts = [];
     if (isMirror) parts.push("scaleX(-1)");
     if (manualRot) parts.push("rotate(" + manualRot + "deg)");
-    // In horizontal mode when tilted sideways, avoid tight zoom cropping so wide view is preserved
-    var isPhoneLandscape = (window.innerWidth > window.innerHeight) || (getDeviceAngleDeg() === 90 || getDeviceAngleDeg() === 270);
     if (!isVertStage && isPhoneLandscape && manualRot % 180 !== 0) {
       parts.push("scale(0.62)");
     }
     pv.style.transform = parts.length ? parts.join(" ") : "none";
+    pv.style.transformOrigin = "center center";
 
-    // Both horizontal and vertical modes fill the frame cleanly by default unless fullCover === false
+    // In horizontal mode on mobile, default to clean contain/cover so nothing is cut off or distorted
     var useCover = (st.fullCover !== false);
     pv.style.objectFit = useCover ? "cover" : "contain";
 
@@ -18314,13 +18321,49 @@ function renderStudioPane() {
     var st = ensureStudioState();
     st.selectedVideoDeviceId = "";
     st.facingMode = (st.facingMode === "environment") ? "user" : "environment";
-    if (typeof window.openChaupalStudioNow === "function") {
-      window.openChaupalStudioNow();
-    }
-    startCameraPreview(st.facingMode, true).then(function(ok) {
-      if (ok && typeof window.openChaupalStudioNow === "function") {
-        window.openChaupalStudioNow();
+    stopCameraTracks(st);
+    var isVert = (st.orientation === "vertical");
+    var camLabel = (st.facingMode === "environment") ? "बैक कैमरा" : "फ़्रंट कैमरा";
+    st.mediaStatusText = camLabel + " बदल रहा है...";
+    var statusEl = document.getElementById("studio-live-media-status");
+    if (statusEl) statusEl.textContent = st.mediaStatusText;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    var vidOpts = {
+      facingMode: st.facingMode,
+      width: isVert ? { ideal: 720 } : { ideal: 1280 },
+      height: isVert ? { ideal: 1280 } : { ideal: 720 }
+    };
+    navigator.mediaDevices.getUserMedia({
+      video: vidOpts,
+      audio: !st.isMicMuted ? { echoCancellation: true, noiseSuppression: true } : false
+    }).catch(function() {
+      return navigator.mediaDevices.getUserMedia({ video: { facingMode: st.facingMode }, audio: false });
+    }).then(function(stream) {
+      if (!stream) return;
+      st.cameraStream = stream;
+      st.livePreviewStream = stream;
+      if (st.isMicMuted && stream.getAudioTracks) {
+        stream.getAudioTracks().forEach(function(tr) { tr.enabled = false; });
       }
+      attachVideoStream(st);
+      var phEl = document.getElementById("studio-stage-placeholder");
+      if (phEl) phEl.style.display = "none";
+      var gs = (stream.getVideoTracks && stream.getVideoTracks()[0] && stream.getVideoTracks()[0].getSettings)
+        ? stream.getVideoTracks()[0].getSettings() : {};
+      var resTag = (gs.width && gs.height) ? (" (" + gs.width + "×" + gs.height + ")") : "";
+      st.mediaStatusText = (isVert ? "📱 वर्टिकल 9:16" : "🖥️ होरिजेंटल 16:9") + resTag + " • " + camLabel + " चालू ✓";
+      if (statusEl) statusEl.textContent = st.mediaStatusText;
+      if (st.isLiveOnApp || st.isStudioRecording) {
+        connectMicToMasterMixer(stream);
+        startLiveRecording(stream);
+      }
+      if (st.isLiveOnApp) {
+        startBroadcasterWebRTC(st);
+      }
+      if (typeof showToast === "function") showToast("⚡ " + camLabel + " चालू");
+    }).catch(function() {
+      st.mediaStatusText = "कैमरा स्विच करने में समस्या आई — अनुमति जांचें";
+      if (statusEl) statusEl.textContent = st.mediaStatusText;
     });
   };
 
