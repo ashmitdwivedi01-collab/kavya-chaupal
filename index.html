@@ -7741,16 +7741,28 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
   }
 
   var ansTs = Number(sig.answeredAt || 0);
-  if (fromEm === myEm && sig.answer && ansTs && chaupalSocialState.lastAppliedAnswerTs[lk] !== ansTs && pc.signalingState === "have-local-offer") {
-    chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
-    pc.setRemoteDescription(new RTCSessionDescription(sig.answer)).then(function() {
-      flushQueuedIceCandidates(otherEm, pc);
+  if (sig.answer && ansTs && chaupalSocialState.lastAppliedAnswerTs[lk] !== ansTs) {
+    if (pc.signalingState === "have-local-offer") {
+      chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
+      pc.setRemoteDescription(new RTCSessionDescription(sig.answer)).then(function() {
+        flushQueuedIceCandidates(otherEm, pc);
+        if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
+        if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
+        stopOutgoingRingTone();
+        attachMediaToDom();
+        if (state.activeTab === "social" && chaupalSocialState.subTab === "call" && typeof renderChaupalSocial === "function") {
+          renderChaupalSocial();
+        }
+      }).catch(function() {
+        chaupalSocialState.lastAppliedAnswerTs[lk] = 0;
+      });
+    } else if (pc.signalingState === "stable" && pc.remoteDescription) {
+      chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
       if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
+      if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
       stopOutgoingRingTone();
       attachMediaToDom();
-    }).catch(function() {
-      chaupalSocialState.lastAppliedAnswerTs[lk] = 0;
-    });
+    }
   }
 }
 
@@ -7867,7 +7879,10 @@ function subscribeToActiveCallDoc(callId, isCaller) {
     });
     chaupalSocialState.activeParticipantCount = activeCount;
 
-    var anyConnected = Object.keys(pMap).some(function(k) { return pMap[k] === "connected" || pMap[k] === "accepted"; });
+    var anyConnected = parts.some(function(px) {
+      var pxEm = (px.email || "").toLowerCase().trim();
+      return pxEm && pxEm !== myEm && (px.status === "connected" || px.status === "accepted");
+    }) || Object.keys(pMap).some(function(k) { return pMap[k] === "connected" || pMap[k] === "accepted"; });
     if (anyConnected) {
       stopOutgoingRingTone();
       if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
@@ -7891,7 +7906,7 @@ function subscribeToActiveCallDoc(callId, isCaller) {
           }
         });
       }
-      if (isCallScreenOpen) {
+      if (state.activeTab === "social" && typeof renderChaupalSocial === "function") {
         renderChaupalSocial();
       }
     }
