@@ -6344,18 +6344,33 @@ function acceptIncomingCall(explicitCallId, ev) {
           ensureMeshPeerConnection(callId, pEm, p.name || pEm, "callee", false);
         }
       });
-      return acquireCallMediaStream((latest.callType) || tType).then(function(stream) {
+      var activeCallType = (latest.callType) || tType;
+      if (chaupalSocialState.activeCallSession) {
+        chaupalSocialState.activeCallSession.type = activeCallType;
+      }
+      chaupalSocialState.callType = activeCallType;
+      parts.forEach(function(p) {
+        var pEm = (p.email || "").toLowerCase().trim();
+        if (pEm && pEm !== me.email && p.status !== "left" && p.status !== "declined") {
+          var shouldCreateOffer = (me.email > pEm);
+          ensureMeshPeerConnection(callId, pEm, p.name || pEm, shouldCreateOffer ? "caller" : "callee", shouldCreateOffer);
+        }
+      });
+      return acquireCallMediaStream(activeCallType).then(function(stream) {
         if (chaupalSocialState.activeCallDocId !== callId) {
           if (stream) {
             try { stream.getTracks().forEach(function(tr) { tr.stop(); }); } catch (e) {}
           }
           return;
         }
-        chaupalSocialState.localStream = stream;
+        if (stream) {
+          chaupalSocialState.localStream = stream;
+        }
         parts.forEach(function(p) {
           var pEm = (p.email || "").toLowerCase().trim();
           if (pEm && pEm !== me.email && p.status !== "left" && p.status !== "declined") {
-            ensureMeshPeerConnection(callId, pEm, p.name || pEm, "callee", false);
+            var shouldCreateOffer = (me.email > pEm);
+            ensureMeshPeerConnection(callId, pEm, p.name || pEm, shouldCreateOffer ? "caller" : "callee", shouldCreateOffer);
           }
         });
         attachMediaToDom();
@@ -7843,6 +7858,9 @@ function subscribeToActiveCallDoc(callId, isCaller) {
           var isInitiator = !!isCaller || ((data.callerEmail || "").toLowerCase().trim() === myEm) || (myEm > pEm);
           var existingPcForPeer = chaupalSocialState.peerConnectionsMap && chaupalSocialState.peerConnectionsMap[pEm];
           var needOfferSync = !existingPcForPeer || (isInitiator && existingPcForPeer.iceConnectionState === "new" && existingPcForPeer.signalingState === "stable");
+          if (needOfferSync && chaupalSocialState._sentOfferLegs && typeof getLegKey === "function") {
+            delete chaupalSocialState._sentOfferLegs[getLegKey(myEm, pEm)];
+          }
           ensureMeshPeerConnection(callId, pEm, p.name || pEm, isInitiator ? "caller" : "callee", needOfferSync);
         }
       }
