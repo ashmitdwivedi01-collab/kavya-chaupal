@@ -17036,25 +17036,31 @@ function renderStudioPane() {
       lpf.frequency.value = mode === "tanpura" ? 950 : (mode === "flute" ? 1400 : 1100);
       lpf.connect(_musicGain);
 
+      lpf.type = "lowpass";
+      lpf.frequency.value = mode === "tanpura" ? 520 : (mode === "flute" ? 780 : 620);
+      lpf.Q.value = 0.6;
+
       var lfo = ctx.createOscillator();
       var lfoGain = ctx.createGain();
-      lfo.frequency.value = mode === "tanpura" ? 0.35 : 0.25;
-      lfoGain.gain.value = 0.08;
+      lfo.type = "sine";
+      lfo.frequency.value = mode === "tanpura" ? 0.14 : 0.18;
+      lfoGain.gain.value = 0.03;
       lfo.connect(lfoGain);
       lfo.start();
       _musicNodes.push(lfo);
 
-      var freqs = mode === "tanpura" ? [130.81, 196.0, 261.63, 261.63]
-                : mode === "flute" ? [261.63, 329.63, 392.0, 523.25]
-                : [174.61, 220.0, 261.63, 329.63];
-      var waveType = mode === "tanpura" ? "sawtooth" : "sine";
+      var freqs = mode === "tanpura" ? [130.81, 196.0, 261.63]
+                : mode === "flute" ? [196.0, 293.66, 392.0]
+                : [146.83, 220.0, 293.66];
 
       freqs.forEach(function(hz, idx) {
         var osc = ctx.createOscillator();
         var subGain = ctx.createGain();
-        osc.type = (mode === "tanpura" && idx > 1) ? "triangle" : waveType;
+        osc.type = "sine";
         osc.frequency.value = hz;
-        subGain.gain.value = idx === 0 ? 0.38 : 0.22;
+        var baseAmp = (idx === 0 ? 0.24 : (idx === 1 ? 0.11 : 0.07)) * 0.45;
+        subGain.gain.setValueAtTime(0.001, ctx.currentTime);
+        subGain.gain.exponentialRampToValueAtTime(Math.max(0.002, baseAmp), ctx.currentTime + 1.2);
         lfoGain.connect(subGain.gain);
         osc.connect(subGain);
         subGain.connect(lpf);
@@ -17408,10 +17414,8 @@ function renderStudioPane() {
           _compRafId = null;
           return;
         }
-        if (!ts || (ts - _compLastDrawMs >= 32)) {
-          _compLastDrawMs = ts || Date.now();
-          drawCompositorFrame();
-        }
+        _compLastDrawMs = ts || Date.now();
+        drawCompositorFrame();
         _compRafId = requestAnimationFrame(loop);
       };
       _compRafId = requestAnimationFrame(loop);
@@ -17808,16 +17812,30 @@ function renderStudioPane() {
     // Keep camera upright naturally (no 90deg twist that turns face sideways/upside-down);
     // only mirror front camera horizontally.
     var pvDeg = 0;
-    if (pv.videoWidth > 0 && pv.videoHeight > 0) {
-      var stageLand = (!isVertStage) || (window.innerWidth > window.innerHeight);
-      var vidPort = pv.videoHeight > pv.videoWidth;
-      if (stageLand && vidPort) {
-        var ang = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === "number")
-          ? (((window.screen.orientation.angle % 360) + 360) % 360) : 0;
+    var swapScale = 1;
+    var stBox = document.getElementById("studio-live-stage-box");
+    var boxW = (stBox && stBox.clientWidth) ? stBox.clientWidth : window.innerWidth;
+    var boxH = (stBox && stBox.clientHeight) ? stBox.clientHeight : window.innerHeight;
+    if (pv.videoWidth > 0 && pv.videoHeight > 0 && boxW > 0 && boxH > 0) {
+      var boxIsLand = boxW > boxH;
+      var vidIsPort = pv.videoHeight > pv.videoWidth;
+      var ang = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === "number")
+        ? (((window.screen.orientation.angle % 360) + 360) % 360)
+        : ((typeof window.orientation === "number") ? (((window.orientation % 360) + 360) % 360) : 0);
+      if (boxIsLand && vidIsPort) {
         pvDeg = (ang === 270) ? 90 : -90;
+        swapScale = Math.max(boxW / boxH, boxH / boxW);
+      } else if (!boxIsLand && !vidIsPort && !isVertStage) {
+        pvDeg = (ang === 90) ? -90 : 90;
+        swapScale = Math.max(boxW / boxH, boxH / boxW);
       }
     }
-    pv.style.transform = (pvDeg !== 0 ? ("rotate(" + pvDeg + "deg) ") : "") + (isMirror ? "scaleX(-1)" : "");
+    var parts = [];
+    if (pvDeg !== 0) parts.push("rotate(" + pvDeg + "deg)");
+    if (swapScale > 1) parts.push("scale(" + swapScale.toFixed(3) + ")");
+    if (isMirror) parts.push("scaleX(-1)");
+    pv.style.transform = parts.length ? parts.join(" ") : "none";
+    pv.style.transformOrigin = "center center";
 
     // Vertical mode: rich full-frame cover by default (no empty grey/black top/bottom bars)
     // unless user explicitly switches to fit (`st.fullCover === false`).
@@ -18177,11 +18195,27 @@ function renderStudioPane() {
   }
   window.startCameraPreview = startCameraPreview;
 
+  var _camSwitchSeq = 0;
   window.switchStudioCameraNow = function() {
     var st = ensureStudioState();
+    var seq = ++_camSwitchSeq;
     st.facingMode = (st.facingMode === "environment") ? "user" : "environment";
-    startCameraPreview(st.facingMode, false).then(function() {
-      window.openChaupalStudioNow();
+    var camLabelShort = (st.facingMode === "environment") ? "बैक कैमरा" : "फ्रंट कैमरा";
+    st.mediaStatusText = "⚡ " + camLabelShort + " स्विच हो रहा है...";
+    var statusEl = document.getElementById("studio-live-media-status");
+    if (statusEl) statusEl.textContent = st.mediaStatusText;
+    startCameraPreview(st.facingMode, true).then(function() {
+      if (seq !== _camSwitchSeq) return;
+      var pv = document.getElementById("studio-live-preview-video");
+      if (pv && st.cameraStream) {
+        pv.srcObject = st.cameraStream;
+        pv.style.display = "block";
+        pv.play().catch(function() {});
+        applySmartStudioVideoFit(pv, st);
+      }
+      var ph = document.getElementById("studio-stage-placeholder");
+      if (ph && st.cameraStream) ph.style.display = "none";
+      if (typeof showToast === "function") showToast("⚡ " + camLabelShort + " चालू ✓");
     });
   };
 
