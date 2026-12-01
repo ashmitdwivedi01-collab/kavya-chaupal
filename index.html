@@ -6711,13 +6711,10 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   }
 
   var sigCol = getCallSignalsColRef(callId);
-  // Deterministic initiator: either explicitly requested (caller/renegotiation) or polite/impolite rule (myEm > pEm)
   var isPoliteOfferer = (roleSide === "caller") || (myEm > pEm);
   var shouldSendOfferNow = false;
   if (sigCol && pc.signalingState === "stable") {
-    if (offerToCreate) {
-      shouldSendOfferNow = true;
-    } else if (addedNewTrack && (chaupalSocialState._sentOfferLegs[legKey] || isPoliteOfferer)) {
+    if (offerToCreate || addedNewTrack) {
       shouldSendOfferNow = true;
     } else if (!chaupalSocialState._sentOfferLegs[legKey] && isPoliteOfferer) {
       shouldSendOfferNow = true;
@@ -7440,7 +7437,11 @@ function listenForIncomingCalls(myEmail) {
               if (p.status) pMap[pEm] = p.status;
               else if (!pMap[pEm]) pMap[pEm] = "ringing";
               if (p.status === "accepted" || p.status === "connected") {
+                pMap[pEm] = "connected";
+                stopOutgoingRingTone();
+                chaupalSocialState.activeCallSession.status = "connected";
                 ensureMeshPeerConnection(d.id, pEm, p.name || pEm, "member", em > pEm);
+                if (typeof updateCallParticipantsStatusDomOnly === "function") updateCallParticipantsStatusDomOnly();
               }
             }
           });
@@ -7721,7 +7722,11 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
     }).then(function() {
       if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
       stopOutgoingRingTone();
+      stopIncomingRingTone();
+      if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
       attachMediaToDom();
+      if (typeof updateCallParticipantsStatusDomOnly === "function") updateCallParticipantsStatusDomOnly();
+      if (typeof renderChaupalSocial === "function") renderChaupalSocial();
     }).catch(function() {
       chaupalSocialState.lastAppliedOfferTs[lk] = 0;
     });
@@ -7734,7 +7739,11 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
       flushQueuedIceCandidates(otherEm, pc);
       if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
       stopOutgoingRingTone();
+      stopIncomingRingTone();
+      if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
       attachMediaToDom();
+      if (typeof updateCallParticipantsStatusDomOnly === "function") updateCallParticipantsStatusDomOnly();
+      if (typeof renderChaupalSocial === "function") renderChaupalSocial();
     }).catch(function() {
       chaupalSocialState.lastAppliedAnswerTs[lk] = 0;
     });
