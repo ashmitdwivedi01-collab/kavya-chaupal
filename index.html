@@ -6078,18 +6078,12 @@ var chaupalSocialState = {
   fullScreenMode: false
 };
 
-// WebRTC call ICE. Configure authenticated TURN credentials in Admin/Conference
-// settings (turnServers/custom TURN); never ship long-lived credentials in HTML.
-// Restore TURN endpoints from the user's original call configuration.
-// These credentials are visible in client HTML; rotate them and use short-lived
-// TURN credentials from a token endpoint for production.
 var RTC_ICE_CONFIG = {
-  iceCandidatePoolSize: 8,
+  iceCandidatePoolSize: 16,
   iceTransportPolicy: "all",
   bundlePolicy: "max-bundle",
   rtcpMuxPolicy: "require",
   iceServers: [
-
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun2.l.google.com:19302" },
@@ -6138,7 +6132,6 @@ function getCallCandidatesColRef(callId) {
 }
 
 function startChaupalCallSession(modeType, targetLabel, calleeEmailArg, calleeNameArg) {
-  unlockChaupalCallPlayback();
   var me = getCurrentMemberIdentity();
   if (!me) {
     showToast("कॉल शुरू करने के लिए कृपया पहले लॉगिन करें 🔐");
@@ -6171,8 +6164,6 @@ function startChaupalCallSession(modeType, targetLabel, calleeEmailArg, calleeNa
   chaupalSocialState.isCamOff = false;
   chaupalSocialState.peerConnectionsMap = {};
   chaupalSocialState.remoteStreamsMap = {};
-  chaupalSocialState.remoteAudioStreamsMap = {};
-  chaupalSocialState.forceRelayPeers = {};
   chaupalSocialState.peerStatusMap = {};
   chaupalSocialState._sentOfferLegs = {};
   if (tEmail) chaupalSocialState.peerStatusMap[tEmail] = "ringing";
@@ -6250,7 +6241,6 @@ function startChaupalCallSession(modeType, targetLabel, calleeEmailArg, calleeNa
 
 function acceptIncomingCall(explicitCallId, ev) {
   if (ev && ev.stopPropagation) ev.stopPropagation();
-  unlockChaupalCallPlayback();
   var inc = chaupalSocialState.incomingCallDoc || chaupalSocialState.ongoingConferenceDoc || null;
   var me = getCurrentMemberIdentity();
   if (!me) {
@@ -6294,8 +6284,6 @@ function acceptIncomingCall(explicitCallId, ev) {
   chaupalSocialState.isCamOff = false;
   chaupalSocialState.peerConnectionsMap = {};
   chaupalSocialState.remoteStreamsMap = {};
-  chaupalSocialState.remoteAudioStreamsMap = {};
-  chaupalSocialState.forceRelayPeers = {};
   chaupalSocialState.peerStatusMap = {};
   chaupalSocialState._sentOfferLegs = {};
   initParts.forEach(function(p) {
@@ -6572,46 +6560,6 @@ function safeLegDocId(legKey) {
   return String(legKey || "").replace(/[^a-zA-Z0-9_@.-]/g, "_");
 }
 
-// Attach local media to the already-negotiated audio/video m-lines. This avoids
-// adding a second m-line after an early offer and guarantees send/receive symmetry.
-function attachLocalTracksToPeer(pc, stream) {
-  if (!pc || !stream || !pc.getTransceivers) return Promise.resolve(false);
-  var jobs = [];
-  var needsNegotiation = false;
-  stream.getTracks().forEach(function(track) {
-    if (!track || track.readyState !== "live") return;
-    var transceivers = pc.getTransceivers();
-    var tx = transceivers.find(function(t) {
-      var kind = (t.sender && t.sender.track && t.sender.track.kind) ||
-                 (t.receiver && t.receiver.track && t.receiver.track.kind);
-      return kind === track.kind && t.sender && (!t.sender.track || t.sender.track.id === track.id);
-    }) || transceivers.find(function(t) {
-      var kind = (t.sender && t.sender.track && t.sender.track.kind) ||
-                 (t.receiver && t.receiver.track && t.receiver.track.kind);
-      return kind === track.kind && t.sender && !t.sender.track;
-    });
-    if (tx && tx.sender && typeof tx.sender.replaceTrack === "function") {
-      try {
-        if (tx.direction && tx.direction !== "sendrecv") tx.direction = "sendrecv";
-        jobs.push(Promise.resolve(tx.sender.replaceTrack(track)).catch(function(err) {
-          console.warn("Media sender replaceTrack failed:", track.kind, err);
-          try { pc.addTrack(track, stream); needsNegotiation = true; } catch (e) {}
-        }));
-      } catch (e) {
-        try { pc.addTrack(track, stream); needsNegotiation = true; } catch (e2) {}
-      }
-    } else {
-      var already = pc.getSenders && pc.getSenders().some(function(sender) {
-        return sender.track && sender.track.id === track.id;
-      });
-      if (!already) {
-        try { pc.addTrack(track, stream); needsNegotiation = true; } catch (e3) {}
-      }
-    }
-  });
-  return Promise.all(jobs).then(function() { return needsNegotiation; });
-}
-
 function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerToCreate) {
   var pEm = (peerEmail || "").toLowerCase().trim();
   if (!pEm || !window.RTCPeerConnection) return null;
@@ -6639,7 +6587,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   var isNewlyCreated = false;
   if (!pc) {
     isNewlyCreated = true;
-    pc = new RTCPeerConnection(getEffectiveRtcIceConfig(Boolean(chaupalSocialState.forceRelayPeers && chaupalSocialState.forceRelayPeers[pEm])));
+    pc = new RTCPeerConnection(getEffectiveRtcIceConfig());
     chaupalSocialState.peerConnectionsMap[pEm] = pc;
     var remStream = new MediaStream();
     chaupalSocialState.remoteStreamsMap[pEm] = { stream: remStream, name: peerName || pEm };
@@ -6680,43 +6628,10 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
     pc.oniceconnectionstatechange = function() {
       var st = pc.iceConnectionState;
       if (st === "connected" || st === "completed") {
-        if (chaupalSocialState._iceCheckingTimers && chaupalSocialState._iceCheckingTimers[pEm]) {
-          clearTimeout(chaupalSocialState._iceCheckingTimers[pEm]);
-          delete chaupalSocialState._iceCheckingTimers[pEm];
-        }
         chaupalSocialState.peerStatusMap[pEm] = "connected";
         chaupalSocialState._iceBadSinceMap = chaupalSocialState._iceBadSinceMap || {};
         delete chaupalSocialState._iceBadSinceMap[pEm];
         stopOutgoingRingTone();
-        attachMediaToDom();
-      } else if (st === "checking") {
-        // "checking" can persist forever on restrictive mobile NATs when
-        // no usable direct candidate pair exists. Try one relay-only rebuild.
-        chaupalSocialState._iceCheckingTimers = chaupalSocialState._iceCheckingTimers || {};
-        if (chaupalSocialState._iceCheckingTimers[pEm]) {
-          clearTimeout(chaupalSocialState._iceCheckingTimers[pEm]);
-        }
-        chaupalSocialState._iceCheckingTimers[pEm] = setTimeout(function() {
-          if (!chaupalSocialState.activeCallSession ||
-              chaupalSocialState.activeCallDocId !== callId ||
-              chaupalSocialState.peerConnectionsMap[pEm] !== pc ||
-              pc.iceConnectionState !== "checking") return;
-          chaupalSocialState.forceRelayPeers = chaupalSocialState.forceRelayPeers || {};
-          if (chaupalSocialState.forceRelayPeers[pEm]) {
-            console.warn("WebRTC ICE still checking after relay retry:", pEm);
-            return;
-          }
-          console.warn("WebRTC ICE checking timeout; retrying with TURN relay:", pEm);
-          chaupalSocialState.forceRelayPeers[pEm] = true;
-          try { pc.close(); } catch (e) {}
-          delete chaupalSocialState.peerConnectionsMap[pEm];
-          if (chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
-          var relayOffer = (roleSide === "caller") || (myEm > pEm);
-          ensureMeshPeerConnection(callId, pEm, peerName, roleSide, relayOffer);
-        }, 9000);
-        if (chaupalSocialState.peerStatusMap[pEm] !== "connected") {
-          chaupalSocialState.peerStatusMap[pEm] = "connecting";
-        }
         attachMediaToDom();
       } else if (st === "failed" || st === "disconnected") {
         chaupalSocialState._iceBadSinceMap = chaupalSocialState._iceBadSinceMap || {};
@@ -6726,27 +6641,14 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
         try { if (typeof pc.restartIce === "function") pc.restartIce(); } catch (err) {
           console.warn("ICE restart error:", err);
         }
-        var waitMs = (st === "failed") ? 900 : 2600;
+        var waitMs = (st === "failed") ? 600 : 1800;
         setTimeout(function() {
           if (!chaupalSocialState.activeCallSession || chaupalSocialState.activeCallDocId !== callId) return;
-          if (pc.iceConnectionState === "failed") {
-            // A failed direct ICE path is rebuilt once using TURN relay candidates.
-            chaupalSocialState.forceRelayPeers = chaupalSocialState.forceRelayPeers || {};
-            if (!chaupalSocialState.forceRelayPeers[pEm]) {
-              chaupalSocialState.forceRelayPeers[pEm] = true;
-              try { pc.close(); } catch (e) {}
-              delete chaupalSocialState.peerConnectionsMap[pEm];
-              if (chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
-              var shouldOfferRelay = (roleSide === "caller") || (myEm > pEm);
-              ensureMeshPeerConnection(callId, pEm, peerName, roleSide, shouldOfferRelay);
-            } else if (pc.signalingState === "stable") {
-              var shouldOffer = (roleSide === "caller") || (myEm > pEm);
-              if (shouldOffer && chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
-              ensureMeshPeerConnection(callId, pEm, peerName, roleSide, shouldOffer);
-            }
-          } else if (pc.iceConnectionState === "disconnected" && pc.signalingState === "stable") {
+          if ((pc.iceConnectionState === "disconnected" || pc.iceConnectionState === "failed") && pc.signalingState === "stable") {
             var shouldOffer = (roleSide === "caller") || (myEm > pEm);
-            if (shouldOffer && chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
+            if (shouldOffer && chaupalSocialState._sentOfferLegs) {
+              delete chaupalSocialState._sentOfferLegs[legKey];
+            }
             ensureMeshPeerConnection(callId, pEm, peerName, roleSide, shouldOffer);
           }
         }, waitMs);
@@ -6758,7 +6660,6 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
 
     pc.onconnectionstatechange = function() {
       var cst = pc.connectionState;
-      console.info("CALL PEER CONNECTION STATE", {callId: callId, peer: pEm, connection: cst, ice: pc.iceConnectionState, signaling: pc.signalingState, localTracks: pc.getSenders().map(function(x){return x.track ? x.track.kind + ":" + x.track.readyState + ":" + x.track.enabled : "sender-empty";}), remoteTracks: pc.getReceivers().map(function(x){return x.track ? x.track.kind + ":" + x.track.readyState + ":muted=" + x.track.muted : "receiver-empty";})});
       if (cst === "connected") {
         chaupalSocialState.peerStatusMap[pEm] = "connected";
         stopOutgoingRingTone();
@@ -6779,40 +6680,34 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
         candidate: ev.candidate.candidate,
         sdpMid: ev.candidate.sdpMid,
         sdpMLineIndex: ev.candidate.sdpMLineIndex,
-        usernameFragment: ev.candidate.usernameFragment || null,
         createdAt: Date.now()
-      }).catch(function(err) {
-        console.error("CALL ICE CANDIDATE WRITE FAILED", {callId: callId, peer: pEm, code: err && err.code, message: err && err.message});
-        if (typeof showToast === "function") showToast("कॉल नेटवर्क सिग्नल नहीं भेज सका: " + ((err && err.code) || "Firestore अनुमति/नेटवर्क"));
-      });
-    };
-    pc.onicecandidateerror = function(ev) {
-      console.error("CALL ICE SERVER ERROR", {peer: pEm, url: ev.url, code: ev.errorCode, text: ev.errorText, address: ev.address, port: ev.port});
+      }).catch(function() {});
     };
   }
 
   var addedNewTrack = false;
-  if (isNewlyCreated && pc.addTransceiver) {
-    // Negotiate bidirectional m-lines from the first SDP, even when permission
-    // prompts/media acquisition are still pending. Later replaceTrack() is SDP-free.
-    try {
-      if (!pc.getTransceivers().some(function(t) { return t.receiver && t.receiver.track && t.receiver.track.kind === "audio"; })) {
-        pc.addTransceiver("audio", { direction: "sendrecv" });
-      }
-      if (chaupalSocialState.callType === "video" &&
-          !pc.getTransceivers().some(function(t) { return t.receiver && t.receiver.track && t.receiver.track.kind === "video"; })) {
-        pc.addTransceiver("video", { direction: "sendrecv" });
-      }
-    } catch (e) { console.warn("Bidirectional transceiver setup:", e); }
-  }
   if (chaupalSocialState.localStream) {
-    attachLocalTracksToPeer(pc, chaupalSocialState.localStream).then(function(needsNegotiation) {
-      if (needsNegotiation && pc.signalingState === "stable" && sigCol && isPoliteOfferer) {
-        if (chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
-        ensureMeshPeerConnection(callId, pEm, peerName, roleSide, true);
+    var existingSenders = pc.getSenders ? pc.getSenders() : [];
+    chaupalSocialState.localStream.getTracks().forEach(function(tr) {
+      var alreadySent = existingSenders.some(function(s) { return s.track && s.track.id === tr.id; });
+      if (!alreadySent) {
+        try {
+          pc.addTrack(tr, chaupalSocialState.localStream);
+          addedNewTrack = true;
+        } catch (e) {}
       }
-      applyVideoSenderBitrateCap(pc);
     });
+    if (addedNewTrack) {
+      applyVideoSenderBitrateCap(pc);
+    }
+  } else if (isNewlyCreated && pc.addTransceiver) {
+    // Ensure SDP always includes audio/video recvonly m-lines even if local camera/mic is denied or delayed
+    try {
+      pc.addTransceiver("audio", { direction: "recvonly" });
+      if (chaupalSocialState.callType === "video") {
+        pc.addTransceiver("video", { direction: "recvonly" });
+      }
+    } catch (e) {}
   }
 
   var sigCol = getCallSignalsColRef(callId);
@@ -6822,11 +6717,9 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   if (sigCol && pc.signalingState === "stable") {
     if (offerToCreate) {
       shouldSendOfferNow = true;
-    } else if (addedNewTrack && (chaupalSocialState._sentOfferLegs[legKey] || isPoliteOfferer) && roleSide !== "callee") {
+    } else if (addedNewTrack && (chaupalSocialState._sentOfferLegs[legKey] || isPoliteOfferer)) {
       shouldSendOfferNow = true;
-    } else if (!chaupalSocialState._sentOfferLegs[legKey] && isPoliteOfferer && roleSide !== "callee") {
-      // A direct-call callee must answer the caller's initial offer, not race it
-      // with a second offer. Mesh participants may still negotiate their own leg.
+    } else if (!chaupalSocialState._sentOfferLegs[legKey] && isPoliteOfferer) {
       shouldSendOfferNow = true;
     }
   }
@@ -6834,7 +6727,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   if (shouldSendOfferNow) {
     var offerTsNow = Date.now();
     chaupalSocialState._sentOfferLegs[legKey] = offerTsNow;
-    pc.createOffer().then(function(offer) {
+    pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true }).then(function(offer) {
       if (pc.signalingState !== "stable") return;
       return pc.setLocalDescription(offer).then(function() {
         return sigCol.doc(legDocId).set({
@@ -6864,9 +6757,8 @@ function flushQueuedIceCandidates(peerEmail, pc) {
     pc.addIceCandidate(new RTCIceCandidate({
       candidate: c.candidate,
       sdpMid: c.sdpMid,
-      sdpMLineIndex: c.sdpMLineIndex,
-      usernameFragment: c.usernameFragment || undefined
-    })).catch(function(err) { console.warn("Queued ICE candidate rejected:", err && err.name, err && err.message); });
+      sdpMLineIndex: c.sdpMLineIndex
+    })).catch(function() {});
   });
 }
 
@@ -6958,31 +6850,14 @@ function attachMediaToDom() {
         audEl = document.createElement("audio");
         audEl.id = audId;
         audEl.autoplay = true;
-        audEl.setAttribute("autoplay", "");
-        audEl.setAttribute("playsinline", "");
         audEl.playsInline = true;
         audEl.style.display = "none";
         document.body.appendChild(audEl);
       }
-      // Keep a stable audio MediaStream/element. Replacing srcObject on every
-      // UI refresh restarts playback and causes audible gaps/stutter.
-      chaupalSocialState.remoteAudioStreamsMap = chaupalSocialState.remoteAudioStreamsMap || {};
-      var audOnlyStream = chaupalSocialState.remoteAudioStreamsMap[emKey];
-      if (!audOnlyStream) {
-        audOnlyStream = new MediaStream();
-        chaupalSocialState.remoteAudioStreamsMap[emKey] = audOnlyStream;
+      var audOnlyStream = new MediaStream(audList);
+      if (audEl.srcObject !== audOnlyStream) {
+        audEl.srcObject = audOnlyStream;
       }
-      audList.forEach(function(track) {
-        if (audOnlyStream.getTracks().indexOf(track) === -1) {
-          try { audOnlyStream.addTrack(track); } catch (e) {}
-        }
-      });
-      audOnlyStream.getTracks().forEach(function(track) {
-        if (track.readyState === "ended") {
-          try { audOnlyStream.removeTrack(track); } catch (e) {}
-        }
-      });
-      if (audEl.srcObject !== audOnlyStream) audEl.srcObject = audOnlyStream;
       audEl.muted = false;
       audEl.volume = 1.0;
       try { audEl.play().catch(function() {}); } catch (e) {}
@@ -7009,22 +6884,30 @@ function attachMediaToDom() {
         el.muted = false;
         el.volume = 1.0;
       } else if (el.tagName === "VIDEO") {
-        // Audio is played by the dedicated per-peer audio element above.
-        // Muting the video tile prevents doubled/phasey audio and echo.
-        el.muted = true;
-        el.volume = 0; 
-      }
-      // Retry play() after every render/track event. Mobile browsers can reject
-      // autoplay until a real user gesture; retain a diagnostic rather than hide it.
-      try {
-        var playAttempt = el.play();
-        if (playAttempt && playAttempt.catch) {
-          playAttempt.catch(function(playErr) {
-            console.warn("Remote media playback was blocked:", el.id, playErr && playErr.name);
-          });
+        // Keep video unmuted when audio track is present so voice plays seamlessly alongside video
+        if (aCnt > 0) {
+          el.muted = false;
+          el.volume = 1.0;
         }
-      } catch (playErr) {
-        console.warn("Remote media play() failed:", el.id, playErr && playErr.name);
+      }
+      if (el.paused) {
+        try {
+          var p = el.play();
+          if (p && p.catch) {
+            p.catch(function() {
+              if (el.tagName === "VIDEO") {
+                el.muted = true;
+                el.play().then(function() {
+                  if (aCnt > 0) {
+                    setTimeout(function() {
+                      try { el.muted = false; el.volume = 1.0; } catch (e) {}
+                    }, 250);
+                  }
+                }).catch(function() {});
+              }
+            });
+          }
+        } catch (e) {}
       }
     }
   });
@@ -7056,7 +6939,6 @@ function toggleCallFullScreen() {
 }
 
 function forceRefreshRemoteMedia() {
-  unlockChaupalCallPlayback();
   var callId = chaupalSocialState.activeCallDocId;
   var me = getCurrentMemberIdentity();
   var myEm = (me && me.email) || "";
@@ -7186,8 +7068,7 @@ function getChaupalNetworkProfile(participantCount) {
       width: 256,
       height: 144,
       fps: 10,
-      // Keep camera track alive; sender bitrate/resolution adapt instead of disabling video.
-      disableVideoForAudioPriority: false
+      disableVideoForAudioPriority: (pCount > 2 || eff === "slow-2g" || eff === "2g" || saveData)
     };
   }
 
@@ -7237,20 +7118,6 @@ function autoTuneChaupalCallSession() {
   if (!chaupalSocialState || !chaupalSocialState.activeCallSession) return;
   syncChaupalMediaQualityAcrossPeers();
   if (typeof attachMediaToDom === "function") attachMediaToDom();
-}
-if (!window._chaupalCallNetworkEventsBound) {
-  window._chaupalCallNetworkEventsBound = true;
-  var _chaupalNetworkTune = function() {
-    if (chaupalSocialState && chaupalSocialState.activeCallSession) {
-      syncChaupalMediaQualityAcrossPeers();
-      if (typeof triggerChaupalIceRecovery === "function") triggerChaupalIceRecovery();
-    }
-  };
-  try {
-    var _callConn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-    if (_callConn && _callConn.addEventListener) _callConn.addEventListener("change", _chaupalNetworkTune);
-    window.addEventListener("online", _chaupalNetworkTune);
-  } catch (e) {}
 }
 
 function syncChaupalMediaQualityAcrossPeers() {
@@ -7326,8 +7193,9 @@ function applyVideoSenderBitrateCap(pc) {
         params.encodings[0].maxBitrate = maxBitrate;
         params.encodings[0].maxFramerate = maxFps;
         params.degradationPreference = "maintain-framerate";
-        // Do not disable the camera based only on an estimated connection type.
-        // WebRTC congestion control + low bitrate keeps video present when possible.
+        if (isVerySlowNet && net === "auto" && !chaupalSocialState.isCamOff) {
+          sender.track.enabled = false;
+        }
         sender.setParameters(params).catch(function(err) {
           console.warn("Video sender parameter update warning:", err);
         });
@@ -7390,19 +7258,6 @@ if (typeof window !== "undefined") {
   });
 }
 
-function unlockChaupalCallPlayback() {
-  try {
-    var Ctx = window.AudioContext || window.webkitAudioContext;
-    if (Ctx) {
-      if (!window.__chaupalCallAudioContext) window.__chaupalCallAudioContext = new Ctx();
-      if (window.__chaupalCallAudioContext.state === "suspended") window.__chaupalCallAudioContext.resume().catch(function(e){console.warn("Call AudioContext resume blocked", e);});
-    }
-  } catch (e) { console.warn("Call audio unlock failed", e); }
-  document.querySelectorAll("audio[id^='soc-rem-aud-'], video[id^='soc-rem-vid-']").forEach(function(el) {
-    try { var p = el.play(); if (p && p.catch) p.catch(function(e){console.warn("Call playback still blocked after user gesture", el.id, e && e.name);}); } catch(e) {}
-  });
-}
-
 function acquireCallMediaStream(modeType) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     return Promise.resolve(null);
@@ -7415,13 +7270,13 @@ function acquireCallMediaStream(modeType) {
     if (net === "uhd" && !isSlowNet) {
       videoConstraint = { width: { ideal: 960, max: 1280 }, height: { ideal: 540, max: 720 }, frameRate: { ideal: 24, max: 24 }, facingMode: "user" };
     } else if (net === "low_data" || isSlowNet) {
-      videoConstraint = { width: { ideal: 320, max: 426 }, height: { ideal: 180, max: 240 }, frameRate: { ideal: 12, max: 15 }, facingMode: "user" };
+      videoConstraint = { width: { ideal: 320, max: 426 }, height: { ideal: 240, max: 240 }, frameRate: { ideal: 12, max: 15 }, facingMode: "user" };
     } else {
       videoConstraint = { width: { ideal: 480, max: 640 }, height: { ideal: 360, max: 480 }, frameRate: { ideal: 15, max: 20 }, facingMode: "user" };
     }
   }
   var constraints = {
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: { ideal: 1 } },
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 24000 },
     video: videoConstraint
   };
   return navigator.mediaDevices.getUserMedia(constraints).catch(function() {
@@ -7645,7 +7500,6 @@ function cleanupWebRtcCall(keepCallDocAlive) {
     try { chaupalSocialState.callUnsubscribe(); } catch (e) {}
     chaupalSocialState.callUnsubscribe = null;
   }
-  chaupalSocialState._subscribedCallDocId = "";
   if (chaupalSocialState.signalsUnsubscribe) {
     try { chaupalSocialState.signalsUnsubscribe(); } catch (e) {}
     chaupalSocialState.signalsUnsubscribe = null;
@@ -7681,27 +7535,14 @@ function cleanupWebRtcCall(keepCallDocAlive) {
       }
     });
   }
-  if (chaupalSocialState.remoteAudioStreamsMap) {
-    Object.keys(chaupalSocialState.remoteAudioStreamsMap).forEach(function(k) {
-      var audioStream = chaupalSocialState.remoteAudioStreamsMap[k];
-      if (audioStream && audioStream.getTracks) {
-        try { audioStream.getTracks().forEach(function(track) { track.stop(); }); } catch (e) {}
-      }
-      var audioEl = document.getElementById("soc-rem-aud-" + k.replace(/[^a-zA-Z0-9]/g, "_"));
-      if (audioEl) { audioEl.pause(); audioEl.srcObject = null; audioEl.remove(); }
-    });
-  }
   if (chaupalSocialState.localStream && chaupalSocialState.localStream.getTracks) {
     try { chaupalSocialState.localStream.getTracks().forEach(function(tr) { tr.stop(); }); } catch (e) {}
   }
-  chaupalSocialState.remoteAudioStreamsMap = {};
   chaupalSocialState.localStream = null;
   chaupalSocialState.remoteStream = null;
   chaupalSocialState.peerConnection = null;
   chaupalSocialState.peerConnectionsMap = {};
   chaupalSocialState.remoteStreamsMap = {};
-  chaupalSocialState.remoteAudioStreamsMap = {};
-  chaupalSocialState.forceRelayPeers = {};
   chaupalSocialState.peerStatusMap = {};
   chaupalSocialState.processedCandidatesMap = {};
   chaupalSocialState.pendingIceQueue = {};
@@ -7854,14 +7695,18 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
     prepPromise.then(function() {
       return pc.setRemoteDescription(new RTCSessionDescription(sig.offer));
     }).then(function() {
-      var mediaAttachPromise = chaupalSocialState.localStream
-        ? attachLocalTracksToPeer(pc, chaupalSocialState.localStream)
-        : Promise.resolve(false);
-      return mediaAttachPromise.then(function() {
+      if (chaupalSocialState.localStream && pc.getSenders) {
+        var senders = pc.getSenders();
+        chaupalSocialState.localStream.getTracks().forEach(function(tr) {
+          var hasTr = senders.some(function(s) { return s.track && s.track.id === tr.id; });
+          if (!hasTr) {
+            try { pc.addTrack(tr, chaupalSocialState.localStream); } catch (e) {}
+          }
+        });
         applyVideoSenderBitrateCap(pc);
-        flushQueuedIceCandidates(otherEm, pc);
-        return pc.createAnswer();
-      });
+      }
+      flushQueuedIceCandidates(otherEm, pc);
+      return pc.createAnswer();
     }).then(function(ans) {
       return pc.setLocalDescription(ans).then(function() {
         if (!sigCol) return;
@@ -7874,9 +7719,7 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
         }, { merge: true });
       });
     }).then(function() {
-      if (chaupalSocialState.peerStatusMap && chaupalSocialState.peerStatusMap[otherEm] !== "connected") {
-        chaupalSocialState.peerStatusMap[otherEm] = "accepted";
-      }
+      if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
       stopOutgoingRingTone();
       attachMediaToDom();
     }).catch(function() {
@@ -7890,8 +7733,8 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
       chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
       pc.setRemoteDescription(new RTCSessionDescription(sig.answer)).then(function() {
         flushQueuedIceCandidates(otherEm, pc);
-        if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "accepted";
-        if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connecting";
+        if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
+        if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
         stopOutgoingRingTone();
         updateCallParticipantsStatusDomOnly();
         attachMediaToDom();
@@ -7900,8 +7743,8 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
       });
     } else if (pc.signalingState === "stable" && pc.remoteDescription) {
       chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
-      if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "accepted";
-      if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connecting";
+      if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
+      if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
       stopOutgoingRingTone();
       updateCallParticipantsStatusDomOnly();
       attachMediaToDom();
@@ -7916,11 +7759,6 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
 }
 
 function subscribeToActiveCallDoc(callId, isCaller) {
-  // Idempotent: acceptIncomingCall's fast path and its Firestore completion
-  // must not tear down/recreate listeners or replay SDP a second time.
-  if (callId && chaupalSocialState._subscribedCallDocId === callId &&
-      chaupalSocialState.callUnsubscribe && chaupalSocialState.signalsUnsubscribe &&
-      chaupalSocialState.candidatesUnsubscribe) return;
   if (chaupalSocialState.callUnsubscribe) {
     try { chaupalSocialState.callUnsubscribe(); } catch (e) {}
     chaupalSocialState.callUnsubscribe = null;
@@ -7942,7 +7780,6 @@ function subscribeToActiveCallDoc(callId, isCaller) {
   var sigCol = getCallSignalsColRef(callId);
   var candCol = getCallCandidatesColRef(callId);
   if (!ref) return;
-  chaupalSocialState._subscribedCallDocId = callId;
 
   chaupalSocialState.processedCandidatesMap = {};
   chaupalSocialState.pendingIceQueue = {};
@@ -7955,10 +7792,7 @@ function subscribeToActiveCallDoc(callId, isCaller) {
       snap.forEach(function(doc) {
         handleIncomingSignalDoc(callId, doc.data() || {}, isCaller);
       });
-    }, function(err) {
-      console.error("CALL SDP SIGNAL LISTENER FAILED", {callId: callId, code: err && err.code, message: err && err.message});
-      if (typeof showToast === "function") showToast("कॉल का SDP सिग्नल नहीं मिल रहा: " + ((err && err.code) || "Firestore"));
-    });
+    }, function() {});
   }
 
   // 2. Dedicated subcollection listener for ICE Candidates (fixes arrayUnion failure & ensures instant NAT traversal)
@@ -7973,11 +7807,6 @@ function subscribeToActiveCallDoc(callId, isCaller) {
         var toEm = (c.toEmail || "").toLowerCase().trim();
         var fromEm = (c.fromEmail || "").toLowerCase().trim();
         if (toEm !== myEm || !fromEm) return;
-        var expectedLeg = getLegKey(myEm, fromEm);
-        if (c.legKey && c.legKey !== expectedLeg) {
-          console.warn("Ignoring ICE candidate for another peer leg", c.legKey, expectedLeg);
-          return;
-        }
         var cid = c.id || chg.doc.id;
         if (chaupalSocialState.processedCandidatesMap[cid]) return;
         chaupalSocialState.processedCandidatesMap[cid] = true;
@@ -7990,21 +7819,15 @@ function subscribeToActiveCallDoc(callId, isCaller) {
           pc.addIceCandidate(new RTCIceCandidate({
             candidate: c.candidate,
             sdpMid: c.sdpMid,
-            sdpMLineIndex: c.sdpMLineIndex,
-            usernameFragment: c.usernameFragment || undefined
-          })).catch(function(err) {
-            console.error("CALL REMOTE ICE CANDIDATE REJECTED", {callId: callId, from: fromEm, code: err && err.name, message: err && err.message, candidate: c.candidate});
-          });
+            sdpMLineIndex: c.sdpMLineIndex
+          })).catch(function() {});
         } else {
           if (!chaupalSocialState.pendingIceQueue) chaupalSocialState.pendingIceQueue = {};
           if (!chaupalSocialState.pendingIceQueue[fromEm]) chaupalSocialState.pendingIceQueue[fromEm] = [];
           chaupalSocialState.pendingIceQueue[fromEm].push(c);
         }
       });
-    }, function(err) {
-      console.error("CALL ICE CANDIDATE LISTENER FAILED", {callId: callId, code: err && err.code, message: err && err.message});
-      if (typeof showToast === "function") showToast("कॉल के नेटवर्क candidates नहीं मिल रहे: " + ((err && err.code) || "Firestore"));
-    });
+    }, function() {});
   }
 
   // 3. Main call document listener for participant state & legacy fallback
@@ -8912,7 +8735,369 @@ function renderChaupalSocial() {
   if (chaupalSocialState.activeCallSession) {
     setTimeout(attachMediaToDom, 30);
   }
+  kcSyncLiteConferenceAfterRender();
 }
+
+
+/* ================= LOW-BANDWIDTH 1-TO-1 & GROUP CONFERENCE ENGINE ================= */
+var kcConfEngine = {
+  localStream: null,
+  peers: {}, // peerId -> RTCPeerConnection
+  roomId: "kavya-chaupal-mehfil",
+  mode: "video",
+  profile: "ultra_low",
+  muted: false,
+  camOff: false,
+  active: false,
+  unsubSignal: null
+};
+
+var KC_QUALITY_PROFILES = {
+  ultra_low: {
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    video: { width: { ideal: 640, max: 640 }, height: { ideal: 360, max: 360 }, frameRate: { ideal: 18, max: 20 }, facingMode: "user" },
+    maxAudioBitrate: 24000,
+    maxVideoBitrate: 220000
+  },
+  balanced: {
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    video: { width: { ideal: 854, max: 854 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 24, max: 24 }, facingMode: "user" },
+    maxAudioBitrate: 32000,
+    maxVideoBitrate: 450000
+  },
+  audio_only: {
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    video: false,
+    maxAudioBitrate: 20000,
+    maxVideoBitrate: 0
+  }
+};
+
+var KC_RTC_CONFIG = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" }
+  ],
+  iceCandidatePoolSize: 4
+};
+
+function kcGetMyPeerId() {
+  var u = (typeof state !== "undefined" && state.currentUser && state.currentUser.email) || "";
+  if (u) return "u_" + u.replace(/[^a-zA-Z0-9]/g, "_").slice(-18);
+  if (!sessionStorage.getItem("kc_guest_peer_id")) {
+    sessionStorage.setItem("kc_guest_peer_id", "g_" + Math.random().toString(36).slice(2, 10));
+  }
+  return sessionStorage.getItem("kc_guest_peer_id");
+}
+
+function kcUpdateBadge(txt) {
+  var el = document.getElementById("kc-net-quality-badge");
+  if (el) el.textContent = txt;
+}
+
+function kcApplyQualityProfile(profKey) {
+  kcConfEngine.profile = KC_QUALITY_PROFILES[profKey] ? profKey : "ultra_low";
+  var prof = KC_QUALITY_PROFILES[kcConfEngine.profile];
+  kcUpdateBadge(
+    kcConfEngine.profile === "audio_only"
+      ? "🎧 केवल ऑडियो (मिनिमल डेटा)"
+      : (kcConfEngine.profile === "balanced" ? "📶 संतुलित 480p" : "⚡ अल्ट्रा-स्मूद 360p")
+  );
+  if (kcConfEngine.localStream) {
+    kcConfEngine.localStream.getVideoTracks().forEach(function(trk) {
+      trk.enabled = (kcConfEngine.mode === "video" && kcConfEngine.profile !== "audio_only" && !kcConfEngine.camOff);
+    });
+  }
+  Object.keys(kcConfEngine.peers).forEach(function(pid) {
+    kcTunePeerBitrate(kcConfEngine.peers[pid], prof);
+  });
+}
+
+function kcTunePeerBitrate(pc, prof) {
+  if (!pc || !pc.getSenders) return;
+  pc.getSenders().forEach(function(sender) {
+    if (!sender.track || !sender.getParameters || !sender.setParameters) return;
+    var params = sender.getParameters();
+    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+    if (sender.track.kind === "audio") {
+      params.encodings[0].maxBitrate = prof.maxAudioBitrate || 24000;
+    } else if (sender.track.kind === "video") {
+      params.encodings[0].maxBitrate = prof.maxVideoBitrate || 220000;
+      params.encodings[0].scaleResolutionDownBy = kcConfEngine.profile === "ultra_low" ? 1.5 : 1.0;
+      params.degradationPreference = "maintain-framerate";
+    }
+    sender.setParameters(params).catch(function() {});
+  });
+}
+
+function kcRenderRemoteTile(peerId, stream) {
+  var grid = document.getElementById("kc-conf-grid");
+  if (!grid) return;
+  var tileId = "kc-peer-" + peerId;
+  var tile = document.getElementById(tileId);
+  if (!tile) {
+    tile = document.createElement("div");
+    tile.className = "conf-tile";
+    tile.id = tileId;
+    tile.innerHTML =
+      "<div style=\"font-size:12px; font-weight:700; margin-bottom:6px;\">👤 प्रतिभागी (" + esc(peerId.slice(-6)) + ")</div>" +
+      "<video id=\"" + tileId + "-vid\" autoplay playsinline style=\"width:100%; height:150px; object-fit:cover; border-radius:12px; background:#0F080A;\"></video>";
+    grid.appendChild(tile);
+  }
+  var vid = document.getElementById(tileId + "-vid");
+  if (vid && stream) {
+    if (vid.srcObject !== stream) vid.srcObject = stream;
+    vid.muted = false;
+    try { vid.play().catch(function() {}); } catch (e) {}
+  }
+}
+
+function kcRemoveRemoteTile(peerId) {
+  var tile = document.getElementById("kc-peer-" + peerId);
+  if (tile) tile.remove();
+  if (kcConfEngine.peers[peerId]) {
+    try { kcConfEngine.peers[peerId].close(); } catch (e) {}
+    delete kcConfEngine.peers[peerId];
+  }
+}
+
+function kcSignalColRef() {
+  if (!db) return null;
+  var safeRoom = (kcConfEngine.roomId || "kavya-chaupal-mehfil").replace(/[^a-zA-Z0-9_-]/g, "_");
+  return db.collection(ROOT_COL).doc("conf_rooms").collection(safeRoom);
+}
+
+function kcCreatePeerConnection(remoteId, isCaller) {
+  if (kcConfEngine.peers[remoteId]) return kcConfEngine.peers[remoteId];
+  var pc = new RTCPeerConnection(KC_RTC_CONFIG);
+  kcConfEngine.peers[remoteId] = pc;
+
+  if (kcConfEngine.localStream) {
+    kcConfEngine.localStream.getTracks().forEach(function(track) {
+      pc.addTrack(track, kcConfEngine.localStream);
+    });
+  }
+  kcTunePeerBitrate(pc, KC_QUALITY_PROFILES[kcConfEngine.profile] || KC_QUALITY_PROFILES.ultra_low);
+
+  pc.ontrack = function(ev) {
+    var rStream = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+    kcRenderRemoteTile(remoteId, rStream);
+  };
+
+  pc.onicecandidate = function(ev) {
+    var col = kcSignalColRef();
+    if (!ev.candidate || !col) return;
+    col.add({
+      from: kcGetMyPeerId(),
+      to: remoteId,
+      kind: "candidate",
+      candidate: ev.candidate.toJSON(),
+      ts: Date.now()
+    }).catch(function() {});
+  };
+
+  pc.onconnectionstatechange = function() {
+    if (pc.connectionState === "failed" || pc.connectionState === "disconnected" || pc.connectionState === "closed") {
+      kcRemoveRemoteTile(remoteId);
+    }
+  };
+
+  if (isCaller) {
+    pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: kcConfEngine.mode === "video" })
+      .then(function(offer) { return pc.setLocalDescription(offer).then(function() { return offer; }); })
+      .then(function(offer) {
+        var col = kcSignalColRef();
+        if (!col) return;
+        col.add({ from: kcGetMyPeerId(), to: remoteId, kind: "offer", sdp: offer.sdp, ts: Date.now() }).catch(function() {});
+      })
+      .catch(function() {});
+  }
+  return pc;
+}
+
+function kcListenRoomSignals() {
+  if (kcConfEngine.unsubSignal) {
+    try { kcConfEngine.unsubSignal(); } catch (e) {}
+    kcConfEngine.unsubSignal = null;
+  }
+  var col = kcSignalColRef();
+  if (!col) return;
+  var myId = kcGetMyPeerId();
+  var startedAt = Date.now() - 5000;
+
+  kcConfEngine.unsubSignal = col.where("ts", ">=", startedAt).onSnapshot(function(snap) {
+    snap.docChanges().forEach(function(chg) {
+      if (chg.type !== "added") return;
+      var d = chg.doc.data() || {};
+      if (!d.from || d.from === myId) return;
+      if (d.to && d.to !== myId) return;
+
+      if (d.kind === "join") {
+        kcCreatePeerConnection(d.from, true);
+      } else if (d.kind === "offer" && d.sdp) {
+        var pc = kcCreatePeerConnection(d.from, false);
+        pc.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: d.sdp }))
+          .then(function() { return pc.createAnswer(); })
+          .then(function(ans) { return pc.setLocalDescription(ans).then(function() { return ans; }); })
+          .then(function(ans) {
+            col.add({ from: myId, to: d.from, kind: "answer", sdp: ans.sdp, ts: Date.now() }).catch(function() {});
+          })
+          .catch(function() {});
+      } else if (d.kind === "answer" && d.sdp && kcConfEngine.peers[d.from]) {
+        kcConfEngine.peers[d.from].setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: d.sdp })).catch(function() {});
+      } else if (d.kind === "candidate" && d.candidate && kcConfEngine.peers[d.from]) {
+        kcConfEngine.peers[d.from].addIceCandidate(new RTCIceCandidate(d.candidate)).catch(function() {});
+      } else if (d.kind === "leave") {
+        kcRemoveRemoteTile(d.from);
+      }
+    });
+  });
+}
+
+function kcStartConference(callMode) {
+  var roomInp = document.getElementById("kc-conf-room-input");
+  kcConfEngine.roomId = ((roomInp && roomInp.value) || "kavya-chaupal-mehfil").trim() || "kavya-chaupal-mehfil";
+  kcConfEngine.mode = callMode === "audio" ? "audio" : "video";
+  var prof = KC_QUALITY_PROFILES[kcConfEngine.profile] || KC_QUALITY_PROFILES.ultra_low;
+  var wantVideo = (kcConfEngine.mode === "video" && prof.video !== false && !kcConfEngine.camOff);
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast("इस ब्राउज़र में मीडिया अनुमति समर्थित नहीं है");
+    return;
+  }
+
+  kcEndConference(true);
+  navigator.mediaDevices.getUserMedia({
+    audio: prof.audio,
+    video: wantVideo ? prof.video : false
+  }).then(function(stream) {
+    kcConfEngine.localStream = stream;
+    kcConfEngine.active = true;
+    var localVid = document.getElementById("kc-local-video");
+    if (localVid) {
+      localVid.srcObject = stream;
+      localVid.muted = true;
+      try { localVid.play().catch(function() {}); } catch (e) {}
+    }
+    var lbl = document.getElementById("kc-conf-room-label");
+    if (lbl) lbl.textContent = "लाइव कक्ष: " + kcConfEngine.roomId + (kcConfEngine.mode === "audio" ? " (ऑडियो)" : " (वीडियो)");
+
+    kcListenRoomSignals();
+    var col = kcSignalColRef();
+    if (col) {
+      col.add({ from: kcGetMyPeerId(), kind: "join", mode: kcConfEngine.mode, ts: Date.now() }).catch(function() {});
+    }
+    showToast(kcConfEngine.mode === "audio" ? "🎙️ लो-नेटवर्क ऑडियो कॉन्फ्रेंस शुरू" : "🎥 स्मूद वीडियो कॉन्फ्रेंस शुरू");
+  }).catch(function() {
+    showToast("माइक/कैमरा अनुमति दें या 'केवल क्रिस्टल ऑडियो' चुनें");
+  });
+}
+
+function kcToggleMute() {
+  kcConfEngine.muted = !kcConfEngine.muted;
+  if (kcConfEngine.localStream) {
+    kcConfEngine.localStream.getAudioTracks().forEach(function(t) { t.enabled = !kcConfEngine.muted; });
+  }
+  var btn = document.getElementById("kc-mute-btn");
+  if (btn) btn.textContent = kcConfEngine.muted ? "🔇 अनम्यूट करें" : "🎤 म्यूट करें";
+}
+
+function kcToggleCamera() {
+  kcConfEngine.camOff = !kcConfEngine.camOff;
+  if (kcConfEngine.localStream) {
+    kcConfEngine.localStream.getVideoTracks().forEach(function(t) { t.enabled = !kcConfEngine.camOff; });
+  }
+  var btn = document.getElementById("kc-cam-btn");
+  if (btn) btn.textContent = kcConfEngine.camOff ? "📷 कैमरा चालू करें" : "📷 कैमरा बंद/चालू";
+}
+
+function kcReconnectConference() {
+  if (!kcConfEngine.active) {
+    kcStartConference(kcConfEngine.mode || "video");
+    return;
+  }
+  showToast("🔄 कॉन्फ्रेंस रीकनेक्ट की जा रही है...");
+  kcStartConference(kcConfEngine.mode);
+}
+
+function kcEndConference(silent) {
+  var col = kcSignalColRef();
+  if (col && kcConfEngine.active) {
+    col.add({ from: kcGetMyPeerId(), kind: "leave", ts: Date.now() }).catch(function() {});
+  }
+  if (kcConfEngine.unsubSignal) {
+    try { kcConfEngine.unsubSignal(); } catch (e) {}
+    kcConfEngine.unsubSignal = null;
+  }
+  Object.keys(kcConfEngine.peers).forEach(function(pid) { kcRemoveRemoteTile(pid); });
+  if (kcConfEngine.localStream) {
+    kcConfEngine.localStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
+    kcConfEngine.localStream = null;
+  }
+  var localVid = document.getElementById("kc-local-video");
+  if (localVid) localVid.srcObject = null;
+  kcConfEngine.active = false;
+  kcConfEngine.muted = false;
+  kcConfEngine.camOff = false;
+  if (!silent) showToast("📞 कॉन्फ्रेंस समाप्त की गई");
+}
+
+function kcLiteConferenceHtml() {
+  return (
+    "<div id=\"kc-lite-conference-root\" class=\"call-stage-card\" style=\"margin-top:14px;\">" +
+      "<div style=\"display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;\">" +
+        "<div>" +
+          "<div style=\"font-size:11.5px; color:#FCE49C; font-weight:700;\">⚡ लो-नेटवर्क HD कॉन्फ्रेंस (1-टू-1 व ग्रुप)</div>" +
+          "<div id=\"kc-conf-room-label\" class=\"font-royal\" style=\"font-size:19px; color:#F7DC8B;\">कक्ष तैयार • नेटवर्क अनुकूलित</div>" +
+        "</div>" +
+        "<span id=\"kc-net-quality-badge\" class=\"mini-badge\" style=\"background:rgba(34,197,94,0.18); color:#86EFAC; border:1px solid rgba(34,197,94,0.45);\">" +
+          "📶 क्वालिटी: ऑटो-स्मूद" +
+        "</span>" +
+      "</div>" +
+      "<div class=\"two-fields\" style=\"margin-top:10px;\">" +
+        "<div class=\"field\" style=\"margin-bottom:0;\">" +
+          "<label style=\"color:#FCE49C;\">कॉन्फ्रेंस रूम / ग्रुप नाम</label>" +
+          "<input id=\"kc-conf-room-input\" type=\"text\" value=\"" + esc(kcConfEngine.roomId || "kavya-chaupal-mehfil") + "\" placeholder=\"रूम आईडी या नाम लिखें\" />" +
+        "</div>" +
+        "<div class=\"field\" style=\"margin-bottom:0;\">" +
+          "<label style=\"color:#FCE49C;\">वीडियो प्रोफ़ाइल (कम डेटा हेतु)</label>" +
+          "<select id=\"kc-conf-quality-select\" onchange=\"kcApplyQualityProfile(this.value)\">" +
+            "<option value=\"ultra_low\" " + (kcConfEngine.profile === "ultra_low" ? "selected" : "") + ">अल्ट्रा-स्मूद (360p • कम से कम डेटा)</option>" +
+            "<option value=\"balanced\" " + (kcConfEngine.profile === "balanced" ? "selected" : "") + ">संतुलित HD (480p • सामान्य नेटवर्क)</option>" +
+            "<option value=\"audio_only\" " + (kcConfEngine.profile === "audio_only" ? "selected" : "") + ">केवल क्रिस्टल ऑडियो (मिनिमल नेटवर्क)</option>" +
+          "</select>" +
+        "</div>" +
+      "</div>" +
+      "<div id=\"kc-conf-grid\" class=\"conf-grid\" style=\"margin-top:12px;\">" +
+        "<div class=\"conf-tile active-speaker\" id=\"kc-local-tile\">" +
+          "<div style=\"font-size:12px; font-weight:700; margin-bottom:6px;\">🎙️ आप (स्थानीय फ़ीड)</div>" +
+          "<video id=\"kc-local-video\" autoplay playsinline muted style=\"width:100%; height:150px; object-fit:cover; border-radius:12px; background:#0F080A;\"></video>" +
+        "</div>" +
+      "</div>" +
+      "<div style=\"display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;\">" +
+        "<button type=\"button\" class=\"action-btn gold\" onclick=\"kcStartConference('video')\">🎥 वीडियो कॉन्फ्रेंस शुरू करें</button>" +
+        "<button type=\"button\" class=\"action-btn primary\" onclick=\"kcStartConference('audio')\">🎙️ ऑडियो कॉन्फ्रेंस शुरू करें</button>" +
+        "<button type=\"button\" class=\"action-btn\" id=\"kc-mute-btn\" onclick=\"kcToggleMute()\">" + (kcConfEngine.muted ? "🔇 अनम्यूट करें" : "🎤 म्यूट करें") + "</button>" +
+        "<button type=\"button\" class=\"action-btn\" id=\"kc-cam-btn\" onclick=\"kcToggleCamera()\">" + (kcConfEngine.camOff ? "📷 कैमरा चालू करें" : "📷 कैमरा बंद/चालू") + "</button>" +
+        "<button type=\"button\" class=\"action-btn\" onclick=\"kcReconnectConference()\">🔄 रीकनेक्ट</button>" +
+        "<button type=\"button\" class=\"action-btn danger\" onclick=\"kcEndConference()\">📞 कॉल समाप्त करें</button>" +
+      "</div>" +
+    "</div>"
+  );
+}
+
+function kcSyncLiteConferenceAfterRender() {
+  var box = document.getElementById("chaupal-social-body");
+  if (!box || document.getElementById("kc-lite-conference-root")) return;
+  box.insertAdjacentHTML("beforeend", kcLiteConferenceHtml());
+  var localVid = document.getElementById("kc-local-video");
+  if (localVid && kcConfEngine.localStream && localVid.srcObject !== kcConfEngine.localStream) {
+    localVid.srcObject = kcConfEngine.localStream;
+    localVid.muted = true;
+    try { localVid.play().catch(function() {}); } catch (e) {}
+  }
+}
+
 
 function selectAllCallMembers(checkBool) {
   document.querySelectorAll(".soc-multi-call-cb").forEach(function(cb) { cb.checked = !!checkBool; });
@@ -13039,8 +13224,8 @@ window.addEventListener("beforeunload", function() {
       "<div style='font-weight:700; font-size:14.5px; color:#F7DC8B; margin-bottom:4px;'>🔔 फ़ोन रिंग व कॉल नोटिफिकेशन चालू करें</div>" +
       "<div style='font-size:12.5px; line-height:1.5; margin-bottom:10px;'>आने वाली कॉल की रिंग व अलर्ट सीधे आपके फ़ोन पर पाने के लिए नोटिफिकेशन अनुमति ऑन करें।</div>" +
       "<div style='display:flex; gap:8px; justify-content:flex-end;'>" +
-        "<button type='button' class='sm-btn' onclick='var el=document.getElementById(\"kc-ring-perm-popup\"); if(el)el.remove();'>बाद में</button>" +
-        "<button type='button' class='action-btn gold' style='padding:7px 14px; font-size:12.5px;' onclick='if(typeof enableDevicePushNotifications===\"function\"){enableDevicePushNotifications();} var el=document.getElementById(\"kc-ring-perm-popup\"); if(el)el.remove();'>🔔 अभी ऑन करें</button>" +
+        "<button type='button' class='sm-btn' onclick='var el=document.getElementById("kc-ring-perm-popup"); if(el)el.remove();'>बाद में</button>" +
+        "<button type='button' class='action-btn gold' style='padding:7px 14px; font-size:12.5px;' onclick='if(typeof enableDevicePushNotifications==="function"){enableDevicePushNotifications();} var el=document.getElementById("kc-ring-perm-popup"); if(el)el.remove();'>🔔 अभी ऑन करें</button>" +
       "</div>";
     document.body.appendChild(div);
   };
@@ -13138,7 +13323,7 @@ window.addEventListener("beforeunload", function() {
         ringBar.style.cssText = "margin-bottom:10px; padding:10px 13px; border-radius:14px; background:var(--gold-soft); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;";
         ringBar.innerHTML =
           "<span style='font-size:12.5px; font-weight:700;'>🔔 फ़ोन पर सीधे रिंग व कॉल अलर्ट पाने के लिए नोटिफिकेशन चालू करें</span>" +
-          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications===\"function\")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
+          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications==="function")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
         body.insertBefore(ringBar, body.firstChild);
       }
 
@@ -13152,7 +13337,7 @@ window.addEventListener("beforeunload", function() {
           rejoinDiv.style.cssText = "margin-bottom:12px; padding:13px 15px; border-radius:16px; background:var(--bg-elevated); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;";
           rejoinDiv.innerHTML =
             "<div><div style='font-weight:700; font-size:14px;'>आप इस कॉल से लेफ्ट हुए थे</div><div style='font-size:12px; color:var(--text-muted);'>" + (og.targetLabel || "सक्रिय कॉन्फ्रेंस कॉल") + "</div></div>" +
-            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='rejoinConferenceCall(this.dataset.callId,false)' data-call-id='" + og.id + "'>🔄 दोबारा कॉल से जुड़ें</button>";
+            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='if(typeof rejoinConferenceCall==="function")rejoinConferenceCall("" + og.id + "", false)'>🔄 दोबारा कॉल से जुड़ें</button>";
           body.insertBefore(rejoinDiv, body.firstChild);
         }
       }
@@ -14166,7 +14351,7 @@ window.addEventListener("beforeunload", function() {
         ringBar.style.cssText = "margin-bottom:10px; padding:10px 13px; border-radius:14px; background:var(--gold-soft); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;";
         ringBar.innerHTML =
           "<span style='font-size:12.5px; font-weight:700;'>🔔 फ़ोन पर सीधे रिंग व कॉल अलर्ट पाने के लिए नोटिफिकेशन चालू करें</span>" +
-          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications===\"function\")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
+          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications==="function")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
         body.insertBefore(ringBar, body.firstChild);
       }
 
@@ -14180,7 +14365,7 @@ window.addEventListener("beforeunload", function() {
           rejoinDiv.style.cssText = "margin-bottom:12px; padding:13px 15px; border-radius:16px; background:var(--bg-elevated); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;";
           rejoinDiv.innerHTML =
             "<div><div style='font-weight:700; font-size:14px;'>आप इस कॉल से लेफ्ट हुए थे</div><div style='font-size:12px; color:var(--text-muted);'>" + (og.targetLabel || "सक्रिय कॉन्फ्रेंस कॉल") + "</div></div>" +
-            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='rejoinConferenceCall(this.dataset.callId,false)' data-call-id='" + og.id + "'>🔄 दोबारा कॉल से जुड़ें</button>";
+            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='if(typeof rejoinConferenceCall==="function")rejoinConferenceCall("" + og.id + "", false)'>🔄 दोबारा कॉल से जुड़ें</button>";
           body.insertBefore(rejoinDiv, body.firstChild);
         }
       }
@@ -15509,9 +15694,15 @@ window.addEventListener("beforeunload", function() {
         // If already connected/completed/checking or awaiting answer, do NOT wipe out the offer!
         if (ice === "connected" || ice === "completed" || ice === "checking" || sig !== "stable") {
           // Just attach any new local tracks cleanly without overwriting Firestore offer/answer
-          if (chaupalSocialState.localStream && typeof attachLocalTracksToPeer === "function") {
-            attachLocalTracksToPeer(existingPc, chaupalSocialState.localStream).then(function() {
-              applyVideoSenderBitrateCap(existingPc);
+          if (chaupalSocialState.localStream && existingPc.getSenders) {
+            var senders = existingPc.getSenders();
+            chaupalSocialState.localStream.getTracks().forEach(function(tr) {
+              var sameKindSender = senders.find(function(s) { return s.track && s.track.kind === tr.kind; });
+              if (sameKindSender && typeof sameKindSender.replaceTrack === "function") {
+                try { sameKindSender.replaceTrack(tr); } catch (e) {}
+              } else if (!senders.some(function(s) { return s.track && s.track.id === tr.id; })) {
+                try { existingPc.addTrack(tr, chaupalSocialState.localStream); } catch (e) {}
+              }
             });
           }
           window.attachMediaToDom();
@@ -15959,7 +16150,9 @@ window.addEventListener("beforeunload", function() {
     if (!sdp || typeof sdp !== "string") return sdp;
     var kbps = maxKbps || 6500;
     try {
-      return sdp.replace(/(m=video[^\r\n]*\r\n)/g, function(match) {
+      return sdp.replace(/(m=video[^
+]*
+)/g, function(match) {
         return match + "b=AS:" + kbps + "\r\n";
       });
     } catch (e) {
@@ -16311,7 +16504,7 @@ window.addEventListener("beforeunload", function() {
             "<div style='font-size:14px; font-weight:800; color:#FFFDF7;'>" + String(st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण").replace(/</g,"&lt;") + "</div>" +
             "<div style='font-size:11.5px; color:#F7DC8B; margin-top:3px;'>प्लेटफ़ॉर्म: " + String(st.platform || "काव्य चौपाल ऐप लाइव").replace(/</g,"&lt;") + "</div>" +
             "<div style='font-size:11px; color:rgba(255,249,236,0.82); margin-top:6px; max-width:300px;'>" + st.mediaStatusText.replace(/</g,"&lt;") + "</div>" +
-            "<button type='button' class='sm-btn' style='margin-top:8px;' onclick='startChaupalStudioLive(false);'>🔄 कैमरा पुनः प्रयास करें</button>";
+            "<button type='button' class='sm-btn' style='margin-top:8px;' onclick='if(typeof startChaupalStudioLive==="function")startChaupalStudioLive(false);'>🔄 कैमरा पुनः प्रयास करें</button>";
           stBox.appendChild(fc);
         }
       });
@@ -19580,7 +19773,7 @@ function renderStudioPane() {
           "<p style=\"font-size:13px; color:var(--text-muted); margin:0 0 12px;\">स्टूडियो कक्ष खोलने में अस्थायी बाधा आई — नीचे बटन दबाकर स्टूडियो या लाइव तुरंत शुरू करें:</p>" +
           "<div style=\"display:flex; gap:8px; flex-wrap:wrap;\">" +
             "<button type=\"button\" class=\"action-btn gold\" onclick=\"window.openChaupalStudioNow()\">🔄 स्टूडियो फिर खोलें</button>" +
-            "<button type='button' class='sm-btn' style='margin-top:8px;' onclick='startChaupalStudioLive(false);'>🔄 कैमरा पुनः प्रयास करें</button>";
+            "<button type=\"button\" class=\"action-btn primary\" onclick=\"if(typeof window.startChaupalStudioLive==='function')window.startChaupalStudioLive();\">🔴 लाइव शुरू करें</button>" +
             "<button type=\"button\" class=\"action-btn\" onclick=\"if(typeof window.restoreManchGridAndTabs==='function')window.restoreManchGridAndTabs(); if(typeof setManchSub==='function')setManchSub('events');\">← मंच पर लौटें</button>" +
           "</div>" +
         "</div>";
