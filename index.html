@@ -6814,14 +6814,14 @@ function attachMediaToDom() {
     var isPeerAcceptedOrConnected = (peerSt === "connected" || peerSt === "accepted");
     var hasRemoteReceivedTrack = !!(entry && entry.hasRemoteTrack);
 
-    // Only pull remote tracks into stream when peer has actually answered/connected or delivered a remote track
-    if (pcObj && pcObj.getReceivers && (isPeerAcceptedOrConnected || hasRemoteReceivedTrack)) {
+    // Pull remote audio & video tracks as soon as receivers are present or call is accepted/connected
+    if (pcObj && pcObj.getReceivers) {
       if (!st) {
         st = new MediaStream();
         remMap[emKey] = { stream: st, name: (entry && entry.name) || emKey, hasRemoteTrack: false };
       }
       pcObj.getReceivers().forEach(function(rcv) {
-        if (rcv && rcv.track && rcv.track.readyState === "live" && !rcv.track.muted) {
+        if (rcv && rcv.track && rcv.track.readyState === "live") {
           rcv.track.enabled = true;
           remMap[emKey].hasRemoteTrack = true;
           if (st.getTracks().indexOf(rcv.track) === -1) {
@@ -6841,9 +6841,6 @@ function attachMediaToDom() {
       : (rawIce === "connected" || rawIce === "completed" ? "checking" : rawIce);
 
     var audList = (st && st.getAudioTracks) ? st.getAudioTracks().filter(function(t) { return t.readyState === "live"; }) : [];
-    audList.forEach(function(at) {
-      try { at.enabled = true; } catch (e) {}
-    });
     if (audList.length > 0 && (isPeerAcceptedOrConnected || hasRemoteReceivedTrack)) {
       var audId = "soc-rem-aud-" + emKey.replace(/[^a-zA-Z0-9]/g, "_");
       var audEl = document.getElementById(audId);
@@ -7277,13 +7274,7 @@ function acquireCallMediaStream(modeType) {
     }
   }
   var constraints = {
-    audio: {
-      echoCancellation: { ideal: true },
-      noiseSuppression: { ideal: true },
-      autoGainControl: { ideal: true },
-      channelCount: { ideal: 1 },
-      sampleRate: { ideal: 48000 }
-    },
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     video: videoConstraint
   };
   return navigator.mediaDevices.getUserMedia(constraints).catch(function() {
@@ -17088,21 +17079,14 @@ function renderStudioPane() {
     }
     if (_compCtx) {
       try {
-        _compCtx.filter = (cssVal && cssVal !== "none") ? cssVal.replace(/drop-shadow\([^)]*\)/g, "").trim() || "none" : "none";
+        var cleanCtxFilter = (cssVal && cssVal !== "none") ? cssVal.replace(/drop-shadow\([^)]*\)/g, "").trim() : "none";
+        _compCtx.filter = cleanCtxFilter || "none";
       } catch (e) {
         try { _compCtx.filter = "none"; } catch (e2) {}
       }
     }
-    // Keep active recording & compositor alive across filter changes
-    if ((st.isStudioRecording || st.isLiveOnApp) && st.cameraStream) {
-      try {
-        if (!_compStream || !_compStream.active) {
-          ensureCinemaCompositor(st);
-        }
-        if (typeof startContinuousMediaRecorder === "function") {
-          startContinuousMediaRecorder(_compStream || st.cameraStream);
-        }
-      } catch (eRec) {}
+    if (st.isStudioRecording && (!_mediaRecorder || _mediaRecorder.state === "inactive") && st.cameraStream) {
+      try { startLiveRecording(st.cameraStream); } catch (e) {}
     }
     var drawer = document.getElementById("studio-filter-drawer");
     if (drawer) {
@@ -17633,8 +17617,13 @@ function renderStudioPane() {
   function startLiveRecording(camStream) {
     if (typeof MediaRecorder === "undefined") return;
     var st = ensureStudioState();
-    connectMicToMasterMixer(camStream);
-    if (_mediaRecorder && _mediaRecorder.state === "recording") return;
+    if (camStream) connectMicToMasterMixer(camStream);
+    if (_mediaRecorder && (_mediaRecorder.state === "recording" || _mediaRecorder.state === "paused")) {
+      if (_mediaRecorder.state === "paused" && _mediaRecorder.resume) {
+        try { _mediaRecorder.resume(); } catch (e) {}
+      }
+      return;
+    }
 
     _recordedChunks = [];
     _lastRecordedBlob = null;
