@@ -6588,28 +6588,6 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   if (!pc) {
     isNewlyCreated = true;
     pc = new RTCPeerConnection(getEffectiveRtcIceConfig());
-    try {
-      var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-      var eff = (conn && conn.effectiveType) ? String(conn.effectiveType) : "";
-      var isLow = (eff === "slow-2g" || eff === "2g" || eff === "3g");
-      setTimeout(function() {
-        if (!pc || !pc.getSenders) return;
-        pc.getSenders().forEach(function(sender) {
-          if (!sender || !sender.track || !sender.getParameters) return;
-          var prm = sender.getParameters();
-          if (!prm) return;
-          prm.encodings = prm.encodings && prm.encodings.length ? prm.encodings : [{}];
-          if (sender.track.kind === "audio") {
-            prm.encodings[0].maxBitrate = isLow ? 32000 : 96000;
-            prm.encodings[0].priority = "high";
-          } else if (sender.track.kind === "video") {
-            prm.encodings[0].maxBitrate = isLow ? 160000 : 850000;
-            prm.encodings[0].maxFramerate = isLow ? 15 : 24;
-          }
-          if (sender.setParameters) sender.setParameters(prm).catch(function() {});
-        });
-      }, 600);
-    } catch (eTune) {}
     chaupalSocialState.peerConnectionsMap[pEm] = pc;
     var remStream = new MediaStream();
     chaupalSocialState.remoteStreamsMap[pEm] = { stream: remStream, name: peerName || pEm };
@@ -6843,7 +6821,7 @@ function attachMediaToDom() {
         remMap[emKey] = { stream: st, name: (entry && entry.name) || emKey, hasRemoteTrack: false };
       }
       pcObj.getReceivers().forEach(function(rcv) {
-        if (rcv && rcv.track && rcv.track.readyState === "live" && !rcv.track.muted) {
+        if (rcv && rcv.track && rcv.track.readyState === "live") {
           rcv.track.enabled = true;
           remMap[emKey].hasRemoteTrack = true;
           if (st.getTracks().indexOf(rcv.track) === -1) {
@@ -17118,6 +17096,14 @@ function renderStudioPane() {
     if (chipBtn) {
       chipBtn.style.background = (st.showFilterBar || st.activeFilter !== "none") ? "#8E4B0A" : "rgba(20,10,13,0.88)";
       chipBtn.innerHTML = "🎨 फ़िल्टर" + (st.activeFilter !== "none" ? " ✓" : "");
+    }
+    document.querySelectorAll("[data-filter-id]").forEach(function(btn) {
+      var isAct = btn.getAttribute("data-filter-id") === st.activeFilter;
+      btn.style.borderColor = isAct ? "#F7DC8B" : "rgba(255,255,255,0.25)";
+      btn.style.background = isAct ? "#8E4B0A" : "rgba(255,255,255,0.08)";
+    });
+    if (typeof _mediaRecorder !== "undefined" && _mediaRecorder && _mediaRecorder.state === "paused") {
+      try { _mediaRecorder.resume(); } catch (e) {}
     }
     if (typeof showToast === "function") {
       var fObj = STUDIO_FILTERS.find(function(x) { return x.id === st.activeFilter; });
