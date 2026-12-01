@@ -6715,9 +6715,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   var isPoliteOfferer = (roleSide === "caller") || (myEm > pEm);
   var shouldSendOfferNow = false;
   if (sigCol && pc.signalingState === "stable") {
-    if (offerToCreate) {
-      shouldSendOfferNow = true;
-    } else if (addedNewTrack && (chaupalSocialState._sentOfferLegs[legKey] || isPoliteOfferer)) {
+    if (offerToCreate || addedNewTrack) {
       shouldSendOfferNow = true;
     } else if (!chaupalSocialState._sentOfferLegs[legKey] && isPoliteOfferer) {
       shouldSendOfferNow = true;
@@ -8106,10 +8104,13 @@ function toggleCallCamera() {
             var pc = chaupalSocialState.peerConnectionsMap[k];
             if (pc) {
               var vidSender = pc.getSenders ? pc.getSenders().find(function(s) { return s.track && s.track.kind === "video"; }) : null;
-              if (vidSender && vidSender.replaceTrack) {
+              if (vidSender && vidSender.replaceTrack && vidSender.track) {
                 vidSender.replaceTrack(tr).catch(function() {});
               } else {
                 try { pc.addTrack(tr, chaupalSocialState.localStream); } catch (e) {}
+              }
+              if (typeof createOrGetPeerConnection === "function") {
+                try { createOrGetPeerConnection(k, "", "", true); } catch (eRen) {}
               }
             }
           });
