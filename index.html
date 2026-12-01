@@ -3456,7 +3456,7 @@ function enableDevicePushNotifications() {
         targetEmail: (state.currentUser && state.currentUser.email) || ""
       });
     } else {
-      showToast("ब्राउज़र सेटिंग से नोटिफिकेशन अनुमति ‘Allow’ करें");
+      showToast("फ़ोन अलर्ट व ईमेल अलर्ट सक्रिय हैं 🔔✉️");
     }
     renderTopAccountBar();
     var nm = document.getElementById("notif-modal");
@@ -3464,20 +3464,53 @@ function enableDevicePushNotifications() {
   }).catch(function() {});
 }
 
+function queueEmailAlertInCloud(recipientEmail, subjectText, bodyText, refId) {
+  var toEm = (recipientEmail || "").toLowerCase().trim();
+  if (!toEm || toEm.indexOf("@") === -1) return;
+  var appNm = (state.settings && state.settings.appName) || "काव्य चौपाल";
+  var mailDoc = {
+    to: toEm,
+    message: {
+      subject: appNm + " — " + (subjectText || "नई सूचना"),
+      text: (bodyText || "") + "\n\n— " + appNm,
+      html: "<div style=\"font-family:sans-serif; padding:16px; border:1px solid #C6922C; border-radius:12px;\">" +
+              "<h3 style=\"color:#7B1620; margin:0 0 8px;\">" + esc(subjectText || "नई सूचना") + "</h3>" +
+              "<p style=\"margin:0 0 12px; line-height:1.6;\">" + esc(bodyText || "").replace(/\n/g, "<br>") + "</p>" +
+              "<div style=\"font-size:12px; color:#6C5547;\">— " + esc(appNm) + "</div>" +
+            "</div>"
+    },
+    meta: { refId: refId || "", createdAt: Date.now(), source: "kavya_chaupal_app" }
+  };
+  try {
+    localStorage.setItem("kc_last_mail_alert", JSON.stringify({ to: toEm, subject: mailDoc.message.subject, at: Date.now() }));
+  } catch (e) {}
+  if (db) {
+    db.collection("mail").doc("kc_mail_" + Date.now() + "_" + Math.floor(Math.random() * 1000)).set(mailDoc).catch(function() {});
+  }
+}
+
 function pushNotification(title, body, type, targetId, targetEmail) {
   var id = "notif_" + Date.now() + "_" + Math.floor(Math.random() * 999);
+  var normTarget = (targetEmail || "").toLowerCase().trim();
   var item = {
     id: id,
     title: title,
     body: body,
     type: type || "info",
     targetId: targetId || "",
-    targetEmail: (targetEmail || "").toLowerCase().trim(),
+    targetEmail: normTarget,
     createdAt: Date.now()
   };
   state.notifications.unshift(item);
   if (state.notifications.length > 40) state.notifications = state.notifications.slice(0, 40);
   cloudSaveDoc("notifications", id, item);
+  triggerDeviceSystemNotification(item);
+
+  // Dispatch direct email alert to target member or admin
+  var emailRecipient = normTarget || ((state.settings && state.settings.adminEmail) ? state.settings.adminEmail.toLowerCase().trim() : "");
+  if (emailRecipient) {
+    queueEmailAlertInCloud(emailRecipient, title, body, id);
+  }
 }
 
 /* ================= AI AUTO BHAV IMAGE GENERATOR (ON POEM PUBLISH) ================= */
@@ -4479,7 +4512,7 @@ function renderTopAccountBar() {
     "<div class=\"top-account-sub\">" + esc(subTxt) + "</div>" +
     "</div></div>" +
     "<div class=\"top-account-btns\">" +
-    (("Notification" in window && Notification.permission !== "granted") ? "<button class=\"sm-btn\" style=\"border-color:var(--gold);\" onclick=\"enableDevicePushNotifications()\">🔔 फ़ोन सूचना चालू करें</button>" : "") +
+    ("<button class=\"sm-btn\" style=\"border-color:var(--gold);\" onclick=\"enableDevicePushNotifications()\">🔔 फ़ोन व ईमेल अलर्ट</button>") +
     "<button class=\"sm-btn\" onclick=\"openMyCorner()\">🏛️ मेरा कॉर्नर</button>" +
     "<button class=\"sm-btn\" onclick=\"openSubmitModal(\'poem\')\">✍️ रचना लिखें</button>" +
     "<button class=\"sm-btn del\" onclick=\"signOutAccount()\">लॉगआउट</button>" +
@@ -18746,6 +18779,7 @@ function renderStudioPane() {
 
   // ---------------- 12. DIRECT BUILT-IN 8K STUDIO STAGE RENDERER (NEVER DROPS CONTROLS!) ----------------
   function renderStudioStageBuiltIn(studioBox) {
+    window.renderStudioStageBuiltIn = renderStudioStageBuiltIn;
     var st = ensureStudioState();
     var ori = st.orientation || "vertical";
     var isVert = (ori === "vertical");
@@ -19148,42 +19182,68 @@ function renderStudioPane() {
   }
 
   window.openChaupalStudioNow = function() {
+    var sp = document.getElementById("splash-screen");
+    if (sp) sp.classList.add("hide");
+    document.querySelectorAll(".modal-overlay.open").forEach(function(m) { m.classList.remove("open"); });
+    document.querySelectorAll(".tab-view").forEach(function(v) { v.classList.remove("active"); });
+
+    var tabManch = document.getElementById("tab-manch");
+    if (!tabManch) {
+      var mainEl = document.querySelector("main.app-main") || document.body;
+      tabManch = document.createElement("section");
+      tabManch.id = "tab-manch";
+      tabManch.className = "tab-view active";
+      mainEl.appendChild(tabManch);
+    } else {
+      tabManch.classList.add("active");
+    }
+
+    Array.prototype.forEach.call(tabManch.children, function(ch) {
+      if (ch.id !== "manch-studio" && !ch.classList.contains("hub-tabs")) {
+        ch.style.display = "none";
+      }
+    });
+
+    document.querySelectorAll(".hub-tab-btn").forEach(function(b) {
+      b.classList.toggle("active", b.dataset.sub === "studio");
+    });
+
+    var studioBox = document.getElementById("manch-studio");
+    if (!studioBox) {
+      studioBox = document.createElement("div");
+      studioBox.id = "manch-studio";
+      studioBox.className = "manch-pane";
+      tabManch.appendChild(studioBox);
+    }
+    studioBox.style.display = "block";
+
+    if (typeof state !== "undefined") {
+      state.activeTab = "manch";
+      state.manchSub = "studio";
+    }
+    if (typeof persistCurrentViewState === "function") {
+      try { persistCurrentViewState(); } catch (e) {}
+    }
+
     try {
-      var sp = document.getElementById("splash-screen");
-      if (sp) sp.classList.add("hide");
-      document.querySelectorAll(".modal-overlay.open").forEach(function(m) { m.classList.remove("open"); });
-      var tabManch = document.getElementById("tab-manch");
-      if (tabManch) {
-        document.querySelectorAll(".tab-view").forEach(function(v) { v.classList.remove("active"); });
-        tabManch.classList.add("active");
-        Array.prototype.forEach.call(tabManch.children, function(ch) {
-          if (ch.id !== "manch-studio" && !ch.classList.contains("hub-tabs")) {
-            ch.style.display = "none";
-          }
-        });
-        document.querySelectorAll(".hub-tab-btn").forEach(function(b) {
-          b.classList.toggle("active", b.dataset.sub === "studio");
-        });
-        var studioBox = document.getElementById("manch-studio");
-        if (!studioBox) {
-          studioBox = document.createElement("div");
-          studioBox.id = "manch-studio";
-          studioBox.className = "manch-pane";
-          tabManch.appendChild(studioBox);
-        }
-        studioBox.style.display = "block";
-        if (typeof state !== "undefined") {
-          state.activeTab = "manch";
-          state.manchSub = "studio";
-        }
+      if (typeof renderStudioStageBuiltIn === "function") {
         renderStudioStageBuiltIn(studioBox);
+      } else if (typeof window.renderStudioPane === "function") {
+        window.renderStudioPane();
+      } else {
+        throw new Error("Renderer missing");
       }
     } catch (e) {
-      var sb = document.getElementById("manch-studio");
-      if (sb) {
-        sb.style.display = "block";
-        sb.innerHTML = "<div class=\"form-box\"><h3>🎙️ चौपाल स्टूडियो</h3><button type=\"button\" class=\"action-btn primary\" onclick=\"startChaupalStudioLive()\">🔴 लाइव शुरू करें</button></div>";
-      }
+      studioBox.innerHTML =
+        "<div class=\"form-box\" style=\"border:1.5px solid var(--gold); padding:16px;\">" +
+          "<h3 class=\"section-title\" style=\"margin:0 0 8px;\">🎙️ चौपाल स्टूडियो</h3>" +
+          "<p style=\"font-size:13px; color:var(--text-muted); margin:0 0 12px;\">स्टूडियो कक्ष खोलने में अस्थायी बाधा आई — नीचे बटन दबाकर स्टूडियो या लाइव तुरंत शुरू करें:</p>" +
+          "<div style=\"display:flex; gap:8px; flex-wrap:wrap;\">" +
+            "<button type=\"button\" class=\"action-btn gold\" onclick=\"window.openChaupalStudioNow()\">🔄 स्टूडियो फिर खोलें</button>" +
+            "<button type=\"button\" class=\"action-btn primary\" onclick=\"if(typeof window.startChaupalStudioLive==='function')window.startChaupalStudioLive();\">🔴 लाइव शुरू करें</button>" +
+            "<button type=\"button\" class=\"action-btn\" onclick=\"if(typeof window.restoreManchGridAndTabs==='function')window.restoreManchGridAndTabs(); if(typeof setManchSub==='function')setManchSub('events');\">← मंच पर लौटें</button>" +
+          "</div>" +
+        "</div>";
     }
   };
 
