@@ -17049,54 +17049,59 @@ function renderStudioPane() {
   // Rich expressive WebAudio instrument engine:
   // Combines warm harmonic overtones, gentle vibrato/glide, soft breath/pluck envelope,
   // and lyrical Indian classical / poetic phrases (no flat buzz or monotonous drone).
-  function playSoothingVoice(ctx, bus, opts) {
+  function playMelodicNote(ctx, bus, opts) {
     if (!ctx || !bus || !opts || !opts.freq) return;
     try {
       var now = ctx.currentTime;
-      var dur = Math.max(0.45, opts.dur || 1.4);
+      var dur = Math.max(0.5, opts.dur || 1.5);
       var freq = opts.freq;
-      var peak = Math.max(0.01, Math.min(0.18, opts.gain || 0.11));
+      var peak = Math.max(0.02, Math.min(0.24, opts.gain || 0.14));
 
-      var noteGain = ctx.createGain();
-      var att = Math.min(opts.attack || 0.28, dur * 0.4);
-      var rel = Math.max(0.28, opts.release || dur * 0.45);
-      noteGain.gain.setValueAtTime(0.0002, now);
-      noteGain.gain.linearRampToValueAtTime(peak, now + att);
-      noteGain.gain.setValueAtTime(peak * 0.92, Math.max(now + att + 0.05, now + dur - rel));
-      noteGain.gain.exponentialRampToValueAtTime(0.0002, now + dur);
+      var env = ctx.createGain();
+      var att = Math.min(opts.attack || 0.18, dur * 0.35);
+      var rel = Math.max(0.25, opts.release || dur * 0.4);
+      env.gain.setValueAtTime(0.0005, now);
+      env.gain.linearRampToValueAtTime(peak, now + att);
+      env.gain.setValueAtTime(peak * 0.88, Math.max(now + att + 0.04, now + dur - rel));
+      env.gain.exponentialRampToValueAtTime(0.0005, now + dur);
 
-      var lp = ctx.createBiquadFilter();
-      lp.type = "lowpass";
-      lp.frequency.setValueAtTime(opts.cutoff || 1350, now);
-      lp.Q.value = 0.6;
+      var filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(opts.cutoff || 1800, now);
+      filter.Q.value = 0.8;
 
-      lp.connect(noteGain);
-      noteGain.connect(bus);
+      filter.connect(env);
+      env.connect(bus);
 
-      var osc1 = ctx.createOscillator();
-      osc1.type = "sine";
-      osc1.frequency.setValueAtTime(freq, now);
-      osc1.connect(lp);
-      osc1.start(now);
-      osc1.stop(now + dur + 0.05);
+      var oscMain = ctx.createOscillator();
+      oscMain.type = opts.wave || "sine";
+      if (opts.glideFrom && opts.glideFrom !== freq) {
+        oscMain.frequency.setValueAtTime(opts.glideFrom, now);
+        oscMain.frequency.exponentialRampToValueAtTime(freq, now + Math.min(0.25, dur * 0.3));
+      } else {
+        oscMain.frequency.setValueAtTime(freq, now);
+      }
+      oscMain.connect(filter);
+      oscMain.start(now);
+      oscMain.stop(now + dur + 0.05);
 
-      var osc2 = ctx.createOscillator();
-      var g2 = ctx.createGain();
-      osc2.type = "triangle";
-      osc2.frequency.setValueAtTime(freq * 2, now);
-      g2.gain.setValueAtTime(0.025, now);
-      osc2.connect(g2);
-      g2.connect(lp);
-      osc2.start(now);
-      osc2.stop(now + dur + 0.05);
+      var oscHarm = ctx.createOscillator();
+      var harmGain = ctx.createGain();
+      oscHarm.type = "triangle";
+      oscHarm.frequency.setValueAtTime(freq * 1.5, now);
+      harmGain.gain.setValueAtTime(0.035, now);
+      oscHarm.connect(harmGain);
+      harmGain.connect(filter);
+      oscHarm.start(now);
+      oscHarm.stop(now + dur + 0.05);
 
       setTimeout(function() {
         try {
-          osc1.disconnect();
-          osc2.disconnect();
-          g2.disconnect();
-          lp.disconnect();
-          noteGain.disconnect();
+          oscMain.disconnect();
+          oscHarm.disconnect();
+          harmGain.disconnect();
+          filter.disconnect();
+          env.disconnect();
         } catch (e) {}
       }, Math.ceil((dur + 0.12) * 1000));
     } catch (e) {}
@@ -17109,94 +17114,134 @@ function renderStudioPane() {
       var ctx = ensureAudioMixer();
       if (!ctx) return;
       if (ctx.state === "suspended") ctx.resume().catch(function() {});
-      var vol = Math.max(0.05, Math.min(1, Number(volume || 0.35)));
-      if (_musicGain) _musicGain.gain.setTargetAtTime(vol * 0.36, ctx.currentTime, 0.22);
 
-      // Pure, calming, high-grade melodies (C major / pentatonic / peaceful lullaby & meditative chords)
-      var melodies = {
+      // Ensure _musicGain routes to speaker output AND recording/broadcast master stream
+      if (_musicGain) {
+        try { _musicGain.disconnect(); } catch (ed) {}
+        _musicGain.connect(ctx.destination);
+        if (_masterAudioDest) {
+          try { _musicGain.connect(_masterAudioDest); } catch (em) {}
+        }
+        var vol = Math.max(0.15, Math.min(1, Number(volume || 0.55)));
+        _musicGain.gain.setTargetAtTime(vol * 0.72, ctx.currentTime, 0.15);
+      }
+
+      // Soft warm harmonic drone (Sa - Pa) for rich mehfil ambience
+      try {
+        var droneGain = ctx.createGain();
+        droneGain.gain.setValueAtTime(0.045, ctx.currentTime);
+        droneGain.connect(_musicGain || ctx.destination);
+
+        var saOsc = ctx.createOscillator();
+        saOsc.type = "sine";
+        saOsc.frequency.setValueAtTime(130.81, ctx.currentTime); // C3
+        saOsc.connect(droneGain);
+        saOsc.start(ctx.currentTime);
+
+        var paOsc = ctx.createOscillator();
+        paOsc.type = "sine";
+        paOsc.frequency.setValueAtTime(196.00, ctx.currentTime); // G3
+        paOsc.connect(droneGain);
+        paOsc.start(ctx.currentTime);
+
+        _musicNodes.push(saOsc, paOsc, droneGain);
+      } catch (edr) {}
+
+      var presets = {
         bansuri: {
-          stepMs: 780,
-          cutoff: 1350,
-          attack: 0.30,
+          stepMs: 620,
+          wave: "sine",
+          cutoff: 1950,
+          attack: 0.16,
           notes: [
-            { n: 261.63, d: 1.55, g: 0.12 }, // C4
-            { n: 329.63, d: 1.50, g: 0.11 }, // E4
-            { n: 392.00, d: 1.65, g: 0.12 }, // G4
-            { n: 523.25, d: 1.75, g: 0.10 }, // C5
-            { n: 392.00, d: 1.50, g: 0.11 }, // G4
-            { n: 329.63, d: 1.70, g: 0.11 }  // E4
+            { n: 261.63, g: 0.15, d: 1.25 }, // सा (C4)
+            { n: 293.66, g: 0.14, d: 1.20 }, // रे (D4)
+            { n: 329.63, g: 0.16, d: 1.30 }, // ग (E4)
+            { n: 392.00, g: 0.16, d: 1.35 }, // प (G4)
+            { n: 440.00, g: 0.15, d: 1.30 }, // ध (A4)
+            { n: 523.25, g: 0.15, d: 1.45 }, // सा' (C5)
+            { n: 440.00, g: 0.14, d: 1.20 }, // ध (A4)
+            { n: 392.00, g: 0.15, d: 1.40 }  // प (G4)
           ]
         },
         santoor: {
-          stepMs: 720,
-          cutoff: 1500,
-          attack: 0.18,
+          stepMs: 560,
+          wave: "triangle",
+          cutoff: 2200,
+          attack: 0.08,
           notes: [
-            { n: 261.63, d: 1.35, g: 0.11 }, // C4
-            { n: 293.66, d: 1.35, g: 0.10 }, // D4
-            { n: 329.63, d: 1.45, g: 0.11 }, // E4
-            { n: 440.00, d: 1.50, g: 0.10 }, // A4
-            { n: 392.00, d: 1.45, g: 0.11 }, // G4
-            { n: 329.63, d: 1.60, g: 0.11 }  // E4
+            { n: 261.63, g: 0.15, d: 1.15 },
+            { n: 329.63, g: 0.14, d: 1.10 },
+            { n: 392.00, g: 0.16, d: 1.20 },
+            { n: 493.88, g: 0.14, d: 1.15 },
+            { n: 523.25, g: 0.15, d: 1.30 },
+            { n: 392.00, g: 0.14, d: 1.25 }
           ]
         },
         piano: {
-          stepMs: 840,
-          cutoff: 1400,
-          attack: 0.12,
+          stepMs: 660,
+          wave: "triangle",
+          cutoff: 1850,
+          attack: 0.07,
           notes: [
-            { n: 261.63, d: 1.70, g: 0.12 }, // C4
-            { n: 329.63, d: 1.65, g: 0.11 }, // E4
-            { n: 392.00, d: 1.75, g: 0.12 }, // G4
-            { n: 493.88, d: 1.60, g: 0.09 }, // B4
-            { n: 440.00, d: 1.65, g: 0.10 }, // A4
-            { n: 392.00, d: 1.85, g: 0.11 }  // G4
+            { n: 261.63, g: 0.15, d: 1.35 },
+            { n: 329.63, g: 0.14, d: 1.30 },
+            { n: 392.00, g: 0.15, d: 1.35 },
+            { n: 440.00, g: 0.14, d: 1.30 },
+            { n: 392.00, g: 0.14, d: 1.30 },
+            { n: 329.63, g: 0.15, d: 1.45 }
           ]
         },
         ojasvi: {
-          stepMs: 680,
-          cutoff: 1550,
-          attack: 0.16,
+          stepMs: 520,
+          wave: "triangle",
+          cutoff: 2300,
+          attack: 0.09,
           notes: [
-            { n: 261.63, d: 1.35, g: 0.12 }, // C4
-            { n: 329.63, d: 1.35, g: 0.12 }, // E4
-            { n: 392.00, d: 1.45, g: 0.13 }, // G4
-            { n: 523.25, d: 1.60, g: 0.12 }, // C5
-            { n: 659.25, d: 1.55, g: 0.10 }, // E5
-            { n: 523.25, d: 1.70, g: 0.11 }  // C5
+            { n: 261.63, g: 0.16, d: 1.05 },
+            { n: 329.63, g: 0.16, d: 1.05 },
+            { n: 392.00, g: 0.17, d: 1.15 },
+            { n: 523.25, g: 0.17, d: 1.25 },
+            { n: 587.33, g: 0.15, d: 1.15 },
+            { n: 523.25, g: 0.16, d: 1.30 }
           ]
         },
         dhyan: {
-          stepMs: 960,
-          cutoff: 1150,
-          attack: 0.36,
+          stepMs: 780,
+          wave: "sine",
+          cutoff: 1550,
+          attack: 0.25,
           notes: [
-            { n: 261.63, d: 2.10, g: 0.11 }, // C4
-            { n: 392.00, d: 2.10, g: 0.10 }, // G4
-            { n: 329.63, d: 2.10, g: 0.10 }, // E4
-            { n: 261.63, d: 2.25, g: 0.11 }  // C4
+            { n: 261.63, g: 0.14, d: 1.65 },
+            { n: 392.00, g: 0.13, d: 1.65 },
+            { n: 329.63, g: 0.14, d: 1.65 },
+            { n: 261.63, g: 0.14, d: 1.85 }
           ]
         }
       };
 
-      var spec = melodies[mode] || melodies.bansuri;
+      var spec = presets[mode] || presets.bansuri;
       var step = 0;
+      var prevFreq = spec.notes[0].n;
 
-      var runNote = function() {
+      var tickNote = function() {
         var item = spec.notes[step % spec.notes.length];
-        playSoothingVoice(ctx, _musicGain || ctx.destination, {
+        playMelodicNote(ctx, _musicGain || ctx.destination, {
           freq: item.n,
+          glideFrom: prevFreq,
           dur: item.d,
           gain: item.g,
+          wave: spec.wave,
           cutoff: spec.cutoff,
           attack: spec.attack,
-          release: Math.max(0.35, item.d * 0.45)
+          release: Math.max(0.28, item.d * 0.42)
         });
+        prevFreq = item.n;
         step++;
       };
 
-      runNote();
-      _musicSeqTimer = setInterval(runNote, spec.stepMs);
+      tickNote();
+      _musicSeqTimer = setInterval(tickNote, spec.stepMs);
     } catch (e) {}
   }
 
@@ -17443,8 +17488,14 @@ function renderStudioPane() {
       var fCss = getFilterCss(stNow.activeFilter);
 
       var isHorizMode = (stNow.orientation !== "vertical");
-      var rotDeg = Number(stNow.manualRotDeg || 0) % 360;
-      var swapDims = (Math.abs(rotDeg) === 90 || Math.abs(rotDeg) === 270);
+      var devAng = (typeof getDeviceAngleDeg === "function") ? getDeviceAngleDeg() : 0;
+      var isLandscapeNow = (window.innerWidth > window.innerHeight) || (devAng === 90 || devAng === 270);
+      var autoHorizRot = 0;
+      if (isHorizMode && isLandscapeNow && vh > vw && !Number(stNow.manualRotDeg || 0)) {
+        autoHorizRot = (devAng === 270) ? 90 : -90;
+      }
+      var rotDeg = ((Number(stNow.manualRotDeg || 0) + autoHorizRot) % 360 + 360) % 360;
+      var swapDims = (rotDeg === 90 || rotDeg === 270);
       var effW = swapDims ? vh : vw;
       var effH = swapDims ? vw : vh;
       var useFitContain = isHorizMode ? (stNow.fullCover === false) : (stNow.fullCover === false && ratioDiff > 1.08);
@@ -17942,14 +17993,18 @@ function renderStudioPane() {
     pv.style.filter = fCss;
 
     var isVertStage = (st.orientation === "vertical");
-    var manualRot = Number(st.manualRotDeg || 0) % 360;
-    var isPhoneLandscape = (window.innerWidth > window.innerHeight) || (getDeviceAngleDeg() === 90 || getDeviceAngleDeg() === 270);
-    // In horizontal mode on a phone held sideways, ensure upright natural framing unless user manually rotates
+    var devAng = getDeviceAngleDeg();
+    var isPhoneLandscape = (window.innerWidth > window.innerHeight) || (devAng === 90 || devAng === 270);
+    var autoRot = 0;
+    if (!isVertStage && isPhoneLandscape && pv.videoHeight > pv.videoWidth && !Number(st.manualRotDeg || 0)) {
+      autoRot = (devAng === 270) ? 90 : -90;
+    }
+    var effectiveRot = ((Number(st.manualRotDeg || 0) + autoRot) % 360 + 360) % 360;
     var parts = [];
     if (isMirror) parts.push("scaleX(-1)");
-    if (manualRot) parts.push("rotate(" + manualRot + "deg)");
-    if (!isVertStage && isPhoneLandscape && manualRot % 180 !== 0) {
-      parts.push("scale(0.62)");
+    if (effectiveRot) parts.push("rotate(" + effectiveRot + "deg)");
+    if (!isVertStage && isPhoneLandscape && effectiveRot % 180 !== 0) {
+      parts.push("scale(0.68)");
     }
     pv.style.transform = parts.length ? parts.join(" ") : "none";
     pv.style.transformOrigin = "center center";
