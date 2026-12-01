@@ -17512,10 +17512,20 @@ function renderStudioPane() {
       var isMirror = (!stNow.selectedVideoDeviceId && (stNow.facingMode || "user") === "user");
       var fCss = getFilterCss(stNow.activeFilter);
 
-      var rotDeg = Number(stNow.manualRotDeg || 0) % 360;
       var isHorizMode = (stNow.orientation !== "vertical");
+      var devAngle = (typeof getDeviceAngleDeg === "function") ? getDeviceAngleDeg() : 0;
+      var autoAlignDeg = 0;
+      // If recording in horizontal mode on a rotated phone (90 or 270 deg) and the video stream dimensions
+      // are still in raw sensor orientation, correct the rotation automatically so the subject is upright.
+      if (isHorizMode && (devAngle === 90 || devAngle === 270) && vh > vw && Number(stNow.manualRotDeg || 0) === 0) {
+        autoAlignDeg = (devAngle === 90) ? -90 : 90;
+      }
+      var rotDeg = (Number(stNow.manualRotDeg || 0) + autoAlignDeg) % 360;
+      var swapDims = (Math.abs(rotDeg) === 90 || Math.abs(rotDeg) === 270);
+      var effW = swapDims ? vh : vw;
+      var effH = swapDims ? vw : vh;
       var useFitContain = isHorizMode ? (stNow.fullCover === false) : (stNow.fullCover === false && ratioDiff > 1.08);
-      var scale = useFitContain ? Math.min(cw / vw, ch / vh) : Math.max(cw / vw, ch / vh);
+      var scale = useFitContain ? Math.min(cw / effW, ch / effH) : Math.max(cw / effW, ch / effH);
       var dw = vw * scale, dh = vh * scale;
       _compCtx.save();
       _compCtx.translate(cw / 2, ch / 2);
@@ -18385,9 +18395,15 @@ function renderStudioPane() {
 
   window.switchStudioCameraNow = function() {
     var st = ensureStudioState();
+    st.selectedVideoDeviceId = "";
     st.facingMode = (st.facingMode === "environment") ? "user" : "environment";
-    startCameraPreview(st.facingMode, false).then(function() {
-      window.openChaupalStudioNow();
+    if (typeof showToast === "function") {
+      showToast(st.facingMode === "environment" ? "📷 बैक कैमरा चालू किया जा रहा है..." : "🤳 फ़्रंट कैमरा चालू किया जा रहा है...");
+    }
+    startCameraPreview(st.facingMode, false).then(function(ok) {
+      if (ok && typeof window.openChaupalStudioNow === "function") {
+        window.openChaupalStudioNow();
+      }
     });
   };
 
@@ -19097,7 +19113,7 @@ function renderStudioPane() {
                 (st.isLiveOnApp ? "<span style=\"display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border-radius:999px; background:rgba(18,9,12,0.75); border:1px solid rgba(247,220,139,0.5); font-size:11px; font-weight:700; color:#FCE49C;\">👁️ <span id='studio-live-viewer-count'>0</span></span>" : "") +
               "</div>" +
               "<div style=\"display:flex; gap:5px; align-items:center;\">" +
-                "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(18,9,12,0.78); color:#FCE49C; border:1px solid rgba(247,220,139,0.6);\" onclick=\"switchStudioCameraNow();\" title=\"कैमरा बदलें\">🔄</button>" +
+                "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 10px; font-size:11px; background:rgba(142,75,10,0.92); color:#FFFDF7; border:1px solid #F7DC8B; font-weight:800;\" onclick=\"switchStudioCameraNow();\" title=\"फ़्रंट / बैक कैमरा बदलें\">🔄 कैमरा</button>" +
                 "<button type=\"button\" class=\"sm-btn\" style=\"padding:4px 9px; font-size:11px; background:rgba(18,9,12,0.78); color:#FCE49C; border:1px solid rgba(247,220,139,0.6);\" onclick=\"toggleFallbackStageFullscreen();\" title=\"पूरी स्क्रीन\">" + (isStageFs ? "↙ सामान्य" : "⛶") + "</button>" +
                 (st.isLiveOnApp ? "<button type=\"button\" class=\"action-btn danger\" style=\"padding:4px 9px; font-size:11px;\" onclick=\"requestEndLiveChoice();\">⏹️ रोकें</button>" : "") +
               "</div>" +
