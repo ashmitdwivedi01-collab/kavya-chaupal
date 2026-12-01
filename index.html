@@ -6878,13 +6878,33 @@ function attachMediaToDom() {
                   if (aCnt > 0) {
                     setTimeout(function() {
                       try { el.muted = false; el.volume = 1.0; } catch (e) {}
-                    }, 250);
+                    }, 200);
                   }
                 }).catch(function() {});
               }
             });
           }
         } catch (e) {}
+      }
+
+      if (liveAudTracks.length > 0 && (isPeerAcceptedOrConnected || (entry && entry.hasRemoteTrack))) {
+        var audId = "soc-rem-aud-" + emKey.replace(/[^a-zA-Z0-9]/g, "_");
+        var audSink = document.getElementById(audId);
+        if (!audSink) {
+          audSink = document.createElement("audio");
+          audSink.id = audId;
+          audSink.autoplay = true;
+          audSink.playsInline = true;
+          audSink.style.display = "none";
+          document.body.appendChild(audSink);
+        }
+        var aOnlyStream = new MediaStream(liveAudTracks);
+        if (audSink.srcObject !== aOnlyStream) audSink.srcObject = aOnlyStream;
+        audSink.muted = false;
+        audSink.volume = 1.0;
+        if (audSink.paused) {
+          try { audSink.play().catch(function() {}); } catch (eA) {}
+        }
       }
     }
   });
@@ -8107,6 +8127,11 @@ function toggleCallCamera() {
 }
 
 function stopChaupalCallSession() {
+  try {
+    document.querySelectorAll("audio[id^='soc-rem-aud-']").forEach(function(aEl) {
+      try { aEl.pause(); aEl.srcObject = null; aEl.remove(); } catch (e) {}
+    });
+  } catch (e) {}
   cleanupWebRtcCall(false);
   renderGlobalIncomingCallOverlay();
   renderChaupalSocial();
@@ -16968,7 +16993,8 @@ function renderStudioPane() {
 
   // ---------------- 4. 8K CINEMATIC FILTERS ----------------
   var STUDIO_FILTERS = [
-    { id: "beauty8k", label: "✨ 8K ब्यूटी ग्लो", css: "contrast(1.12) saturate(1.22) brightness(1.11) drop-shadow(0 0 8px rgba(255,225,165,0.22))" },
+    { id: "beauty8k", label: "✨ 8K ब्यूटी ग्लो", css: "contrast(1.14) saturate(1.26) brightness(1.14) drop-shadow(0 0 10px rgba(255,228,175,0.28))" },
+    { id: "nightvision8k", label: "🌙 अंधेरा नाइट विज़न", css: "brightness(1.36) contrast(1.22) saturate(1.24)" },
     { id: "cinema8k", label: "🎬 Ultra HD स्टूडियो", css: "contrast(1.16) saturate(1.18) brightness(1.06)" },
     { id: "none", label: "सामान्य", css: "contrast(1.04) brightness(1.02)" },
     { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.14) saturate(1.18) contrast(1.10) brightness(1.05)" },
@@ -17432,9 +17458,15 @@ function renderStudioPane() {
       _compCtx.translate(cw / 2, ch / 2);
       if (rotRad !== 0) _compCtx.rotate(rotRad);
       if (isMirror) _compCtx.scale(-1, 1);
+      var activeFilterCss = (typeof getFilterCss === "function") ? getFilterCss(stNow.activeFilter || "beauty8k") : "none";
+      if (activeFilterCss && activeFilterCss !== "none") {
+        try { _compCtx.filter = activeFilterCss; } catch (eF) {}
+      }
       var drawW = swapDims ? dh : dw;
       var drawH = swapDims ? dw : dh;
-      _compCtx.drawImage(pv, -drawW / 2, -drawH / 2, drawW, drawH);
+      try {
+        _compCtx.drawImage(pv, -drawW / 2, -drawH / 2, drawW, drawH);
+      } catch (eD) {}
       _compCtx.restore();
     }
     _compCtx.restore();
@@ -18259,6 +18291,13 @@ function renderStudioPane() {
         attachVideoStream(st);
         var pvEl = document.getElementById("studio-live-preview-video");
         if (pvEl) {
+          var vTrk = stream.getVideoTracks && stream.getVideoTracks()[0];
+          if (vTrk && typeof vTrk.applyConstraints === "function") {
+            try {
+              var expVal = (st.activeFilter === "nightvision8k") ? 1.5 : 0;
+              vTrk.applyConstraints({ advanced: [{ exposureCompensation: expVal }] }).catch(function() {});
+            } catch (eExp) {}
+          }
           pvEl.onloadedmetadata = function() {
             var vw = pvEl.videoWidth || 0;
             var vh = pvEl.videoHeight || 0;
@@ -18640,10 +18679,21 @@ function renderStudioPane() {
       if (st.cameraStream) startLiveRecording(st.cameraStream);
       startBroadcasterWebRTC(st);
       startRelayFrames(st);
+      var pvLive = document.getElementById("studio-live-preview-video");
+      if (pvLive && st.cameraStream) {
+        if (pvLive.srcObject !== st.cameraStream) pvLive.srcObject = st.cameraStream;
+        pvLive.muted = true;
+        pvLive.playsInline = true;
+        pvLive.style.display = "block";
+        if (typeof applySmartStudioVideoFit === "function") applySmartStudioVideoFit(pvLive, st);
+        var pLive = pvLive.play();
+        if (pLive && typeof pLive.catch === "function") pLive.catch(function() {});
+      }
+      var phLive = document.getElementById("studio-stage-placeholder");
+      if (phLive) phLive.style.display = "none";
       if (typeof showToast === "function") {
         showToast("🔴 8K सजीव प्रसारण शुरू! Home व मंच पर लाइव बैनर सक्रिय है");
       }
-      window.openChaupalStudioNow();
     });
   }
 
@@ -18689,8 +18739,31 @@ function renderStudioPane() {
           if (typeof showToast === "function") showToast("🎥 8K स्टूडियो वीडियो रिकॉर्डिंग शुरू!");
           window.openChaupalStudioNow();
         };
-        if (st.cameraStream) goRec();
-        else startCameraPreview(st.facingMode, true).then(goRec);
+        var ensureLivePreviewRunning = function() {
+          var pvEl = document.getElementById("studio-live-preview-video");
+          if (pvEl && st.cameraStream) {
+            if (pvEl.srcObject !== st.cameraStream) pvEl.srcObject = st.cameraStream;
+            pvEl.muted = true;
+            pvEl.playsInline = true;
+            pvEl.style.display = "block";
+            if (typeof applySmartStudioVideoFit === "function") applySmartStudioVideoFit(pvEl, st);
+            var pr = pvEl.play();
+            if (pr && typeof pr.catch === "function") pr.catch(function() {});
+          }
+          var phEl = document.getElementById("studio-stage-placeholder");
+          if (phEl) phEl.style.display = "none";
+        };
+        var afterRecReady = function() {
+          ensureLivePreviewRunning();
+          goRec();
+          var stLbl = document.querySelector("#manch-studio span[style*='REC जारी']") || document.querySelector("#manch-studio span[style*='स्टूडियो तैयार']");
+          if (stLbl) stLbl.textContent = "🎥 REC जारी";
+        };
+        if (st.cameraStream) {
+          afterRecReady();
+        } else {
+          startCameraPreview(st.facingMode, true).then(afterRecReady);
+        }
       });
     } else {
       clearInterval(_standaloneRecTimer);
