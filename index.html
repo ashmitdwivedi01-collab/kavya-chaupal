@@ -6808,6 +6808,9 @@ function syncLocalCallTracksToPeers(stream) {
       } catch (eC) {}
     }
   });
+  try {
+    if (typeof attachMediaToDom === "function") attachMediaToDom();
+  } catch (eAtt) {}
 }
 
 function flushQueuedIceCandidates(peerEmail, pc) {
@@ -17517,6 +17520,9 @@ function renderStudioPane() {
     _compCtx.fillStyle = "#080305";
     _compCtx.fillRect(0, 0, cw, ch);
 
+    if (pv && pv.paused && stNow.cameraStream) {
+      try { var _kp = pv.play(); if (_kp && typeof _kp.catch === "function") _kp.catch(function() {}); } catch (eKp) {}
+    }
     if (pv && pv.readyState >= 2 && pv.videoWidth > 0 && pv.videoHeight > 0) {
       var soDeg = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === "number")
         ? window.screen.orientation.angle
@@ -18836,10 +18842,19 @@ function renderStudioPane() {
         if (pvLive.srcObject !== st.cameraStream) pvLive.srcObject = st.cameraStream;
         pvLive.muted = true;
         pvLive.playsInline = true;
+        pvLive.autoplay = true;
         pvLive.style.display = "block";
         if (typeof applySmartStudioVideoFit === "function") applySmartStudioVideoFit(pvLive, st);
-        var pLive = pvLive.play();
-        if (pLive && typeof pLive.catch === "function") pLive.catch(function() {});
+        var ensurePvPlay = function() {
+          if (pvLive.paused) {
+            var pr = pvLive.play();
+            if (pr && typeof pr.catch === "function") pr.catch(function() {});
+          }
+          if (typeof drawCompositorFrame === "function") drawCompositorFrame();
+        };
+        pvLive.onloadedmetadata = ensurePvPlay;
+        pvLive.oncanplay = ensurePvPlay;
+        ensurePvPlay();
       }
       var phLive = document.getElementById("studio-stage-placeholder");
       if (phLive) phLive.style.display = "none";
