@@ -6831,18 +6831,8 @@ function attachMediaToDom() {
       });
     }
 
-    if (st && el && el.srcObject !== st) {
-      try {
-        el.srcObject = st;
-        el.playsInline = true;
-        el.autoplay = true;
-        if (el.tagName === "AUDIO") el.muted = false;
-        var playProm = el.play && el.play();
-        if (playProm && typeof playProm.catch === "function") playProm.catch(function() {});
-      } catch (e) {}
-    }
-    var liveAudTracks = (st && st.getAudioTracks) ? st.getAudioTracks().filter(function(t) { return t.readyState === "live"; }) : [];
-    var liveVidTracks = (st && st.getVideoTracks) ? st.getVideoTracks().filter(function(t) { return t.readyState === "live"; }) : [];
+    var liveAudTracks = (st && st.getAudioTracks) ? st.getAudioTracks().filter(function(t) { return t.readyState === "live" && !t.muted; }) : [];
+    var liveVidTracks = (st && st.getVideoTracks) ? st.getVideoTracks().filter(function(t) { return t.readyState === "live" && !t.muted; }) : [];
     var aCnt = (isPeerAcceptedOrConnected || (entry && entry.hasRemoteTrack)) ? liveAudTracks.length : 0;
     var vCnt = (isPeerAcceptedOrConnected || (entry && entry.hasRemoteTrack)) ? liveVidTracks.length : 0;
     var rawIce = (pcObj && (pcObj.iceConnectionState || pcObj.connectionState)) || "new";
@@ -7441,25 +7431,31 @@ function listenForIncomingCalls(myEmail) {
 
         if (chaupalSocialState.activeCallSession && chaupalSocialState.activeCallDocId === d.id) {
           chaupalSocialState.activeCallSession.participants = parts;
-          var anyPeerJoined = parts.some(function(px) {
-            var pxEm = (px.email || "").toLowerCase().trim();
-            return pxEm && pxEm !== em && (px.status === "accepted" || px.status === "connected");
-          });
-          if (anyPeerJoined || d.status === "connected") {
-            chaupalSocialState.activeCallSession.status = "connected";
-            if (typeof stopOutgoingRingTone === "function") stopOutgoingRingTone();
-          }
           var pMap = chaupalSocialState.peerStatusMap || {};
+          var statusChanged = false;
           parts.forEach(function(p) {
             var pEm = (p.email || "").toLowerCase().trim();
             if (pEm && pEm !== em) {
-              if (p.status) pMap[pEm] = p.status;
-              else if (!pMap[pEm]) pMap[pEm] = "ringing";
-              if (p.status === "accepted" || p.status === "connected") {
-                ensureMeshPeerConnection(d.id, pEm, p.name || pEm, "member", em > pEm);
+              var nextSt = (d.status === "connected" && (!p.status || p.status === "ringing")) ? "connected" : (p.status || pMap[pEm] || "ringing");
+              if (pMap[pEm] !== nextSt) {
+                pMap[pEm] = nextSt;
+                statusChanged = true;
+              }
+              if (nextSt === "accepted" || nextSt === "connected") {
+                stopOutgoingRingTone();
+                var createdOrExisting = ensureMeshPeerConnection(d.id, pEm, p.name || pEm, "member", em > pEm);
+                if (createdOrExisting && createdOrExisting.signalingState === "stable" && (em > pEm)) {
+                  // Make sure offer/tracks are active
+                  try {
+                    if (typeof attachMediaToDom === "function") attachMediaToDom();
+                  } catch (e) {}
+                }
               }
             }
           });
+          if (statusChanged && state.activeTab === "social" && chaupalSocialState.subTab === "call") {
+            try { renderChaupalSocial(); } catch (e) {}
+          }
           if (d.status === "ended") {
             cleanupWebRtcCall(true);
             renderChaupalSocial();
@@ -17566,8 +17562,8 @@ function renderStudioPane() {
       _compCtx = _compCanvas.getContext("2d", { alpha: false });
     }
     var isVert = (st.orientation === "vertical");
-    var targetW = isVert ? 720 : 1280;
-    var targetH = isVert ? 1280 : 720;
+    var targetW = isVert ? 480 : 854;
+    var targetH = isVert ? 854 : 480;
     if ((!_mediaRecorder || _mediaRecorder.state !== "recording") && (_compCanvas.width !== targetW || _compCanvas.height !== targetH)) {
       _compCanvas.width = targetW;
       _compCanvas.height = targetH;
@@ -17586,7 +17582,7 @@ function renderStudioPane() {
           return;
         }
         var nowMs = ts || performance.now();
-        if (!_compLastDrawMs || (nowMs - _compLastDrawMs) >= (_frameIntervalMs * 0.85)) {
+        if (!_compLastDrawMs || (nowMs - _compLastDrawMs) >= (_frameIntervalMs * 0.65)) {
           _compLastDrawMs = nowMs;
           try { drawCompositorFrame(); } catch (e) {}
         }
@@ -17668,7 +17664,7 @@ function renderStudioPane() {
       }
       _recordedMimeType = mime ? mime.split(";")[0] : "video/webm";
       _mediaRecorder = mime
-        ? new MediaRecorder(recStream, { mimeType: mime, videoBitsPerSecond: 2500000, audioBitsPerSecond: 128000 })
+        ? new MediaRecorder(recStream, { mimeType: mime, videoBitsPerSecond: 950000, audioBitsPerSecond: 96000 })
         : new MediaRecorder(recStream);
       _mediaRecorder.ondataavailable = function(e) {
         if (e.data && e.data.size > 0) _recordedChunks.push(e.data);
@@ -18234,8 +18230,8 @@ function renderStudioPane() {
 
   function startCameraPreview(customFacing, silentToast) {
     var st = ensureStudioState();
-    var prevStream = st.cameraStream || null;
     if (customFacing) st.facingMode = customFacing;
+    stopCameraTracks(st);
 
     var ori = st.orientation || "vertical";
     var isVert = (ori === "vertical");
@@ -18295,9 +18291,6 @@ function renderStudioPane() {
         return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       })
       .then(function(stream) {
-        if (prevStream && prevStream !== stream && prevStream.getTracks) {
-          try { prevStream.getTracks().forEach(function(t) { t.stop(); }); } catch (e) {}
-        }
         st.cameraStream = stream;
         if (st.isMicMuted && stream.getAudioTracks) {
           stream.getAudioTracks().forEach(function(tr) { tr.enabled = false; });
