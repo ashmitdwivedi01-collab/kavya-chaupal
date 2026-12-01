@@ -6728,13 +6728,15 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
     var offerTsNow = Date.now();
     chaupalSocialState._sentOfferLegs[legKey] = offerTsNow;
     pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true }).then(function(offer) {
-      if (pc.signalingState !== "stable") return;
+      if (!offer || pc.signalingState === "closed") return;
       return pc.setLocalDescription(offer).then(function() {
+        var ld = pc.localDescription || offer;
+        if (!sigCol) return;
         return sigCol.doc(legDocId).set({
           legKey: legKey,
           fromEmail: myEm,
           toEmail: pEm,
-          offer: { type: offer.type, sdp: offer.sdp },
+          offer: { type: ld.type, sdp: ld.sdp },
           offerTs: offerTsNow,
           answer: null,
           answeredAt: 0
@@ -7706,13 +7708,15 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
       flushQueuedIceCandidates(otherEm, pc);
       return pc.createAnswer();
     }).then(function(ans) {
+      if (!ans || pc.signalingState === "closed") return;
       return pc.setLocalDescription(ans).then(function() {
+        var ld = pc.localDescription || ans;
         if (!sigCol) return;
         return sigCol.doc(legDocId).set({
           legKey: lk,
           fromEmail: fromEm,
           toEmail: toEm,
-          answer: { type: ans.type, sdp: ans.sdp },
+          answer: { type: ld.type, sdp: ld.sdp },
           answeredAt: Date.now()
         }, { merge: true });
       });
@@ -7843,7 +7847,10 @@ function subscribeToActiveCallDoc(callId, isCaller) {
           var isInitiator = !!isCaller || ((data.callerEmail || "").toLowerCase().trim() === myEm) || (myEm > pEm);
           var existingPcForPeer = chaupalSocialState.peerConnectionsMap && chaupalSocialState.peerConnectionsMap[pEm];
           var needOfferSync = !existingPcForPeer || (isInitiator && existingPcForPeer.iceConnectionState === "new" && existingPcForPeer.signalingState === "stable");
-          ensureMeshPeerConnection(callId, pEm, p.name || pEm, isInitiator ? "caller" : "callee", needOfferSync);
+          if (isInitiator && (!existingPcForPeer || existingPcForPeer.iceConnectionState === "new")) {
+            if (chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[getLegKey(myEm, pEm)];
+          }
+          ensureMeshPeerConnection(callId, pEm, p.name || pEm, isInitiator ? "caller" : "callee", needOfferSync || isInitiator);
         }
       }
     });
