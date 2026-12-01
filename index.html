@@ -18290,29 +18290,62 @@ function renderStudioPane() {
     st.tpScrolling = false;
   };
 
+  function syncTeleprompterButtonsInPlace() {
+    var st = ensureStudioState();
+    var sb = document.getElementById("studio-tp-scroll-btn");
+    if (sb) sb.textContent = st.tpScrolling ? "⏸️ रोकें" : "▶️ स्क्रॉल";
+    var spb = document.getElementById("studio-tp-speed-btn");
+    if (spb) spb.textContent = "⚡" + (st.tpSpeed || 2) + "x";
+    var area = document.getElementById("studio-tp-scroll-area");
+    if (area) area.style.fontSize = (st.tpFontSize || 15) + "px";
+  }
+
   window.toggleTeleprompterScroll = function() {
     var st = ensureStudioState();
     if (st.tpScrolling) {
       window.stopTeleprompterScroll();
     } else {
       st.tpScrolling = true;
+      if (_tpScrollInterval) { clearInterval(_tpScrollInterval); _tpScrollInterval = null; }
       var delay = st.tpSpeed === 3 ? 35 : (st.tpSpeed === 1 ? 105 : 65);
       _tpScrollInterval = setInterval(function() {
         var box = document.getElementById("studio-tp-scroll-area");
         if (box) box.scrollTop += 1;
       }, delay);
     }
-    window.openChaupalStudioNow();
+    syncTeleprompterButtonsInPlace();
   };
 
   window.cycleTeleprompterSpeed = function() {
     var st = ensureStudioState();
     st.tpSpeed = (st.tpSpeed % 3) + 1;
     if (st.tpScrolling) {
-      window.stopTeleprompterScroll();
-      window.toggleTeleprompterScroll();
-    } else {
-      window.openChaupalStudioNow();
+      if (_tpScrollInterval) { clearInterval(_tpScrollInterval); _tpScrollInterval = null; }
+      var delay = st.tpSpeed === 3 ? 35 : (st.tpSpeed === 1 ? 105 : 65);
+      _tpScrollInterval = setInterval(function() {
+        var box = document.getElementById("studio-tp-scroll-area");
+        if (box) box.scrollTop += 1;
+      }, delay);
+    }
+    syncTeleprompterButtonsInPlace();
+  };
+
+  window.adjustTeleprompterFont = function(delta) {
+    var st = ensureStudioState();
+    st.tpFontSize = Math.max(12, Math.min(28, (st.tpFontSize || 15) + Number(delta || 0)));
+    syncTeleprompterButtonsInPlace();
+  };
+
+  window.toggleTeleprompterBoxInPlace = function(forceVal) {
+    var st = ensureStudioState();
+    st.showTeleprompter = (typeof forceVal === "boolean") ? forceVal : !st.showTeleprompter;
+    if (!st.showTeleprompter) window.stopTeleprompterScroll();
+    var box = document.getElementById("studio-teleprompter-box");
+    if (box) box.style.display = st.showTeleprompter ? "flex" : "none";
+    var chip = document.getElementById("studio-chip-tp-btn");
+    if (chip) {
+      chip.style.background = st.showTeleprompter ? "#8E4B0A" : "rgba(20,10,13,0.88)";
+      chip.innerHTML = "📜 प्रॉम्प्टर" + (st.showTeleprompter ? " ✓" : "");
     }
   };
 
@@ -18762,22 +18795,22 @@ function renderStudioPane() {
     var teleprompterHtml = "";
     if (st.showTeleprompter) {
       teleprompterHtml =
-        "<div id=\"studio-teleprompter-box\" style=\"position:absolute; top:48px; left:10px; right:10px; max-height:38%; z-index:10076; border-radius:14px; background:rgba(14,5,8,0.80); backdrop-filter:blur(6px); border:1.5px solid rgba(247,220,139,0.75); color:#FFFDF7; padding:8px 10px; display:flex; flex-direction:column; gap:5px; box-shadow:0 8px 24px rgba(0,0,0,0.5);\">" +
+        "<div id=\"studio-teleprompter-box\" style=\"position:absolute; top:48px; left:10px; right:10px; max-height:38%; z-index:10076; border-radius:14px; background:rgba(14,5,8,0.82); backdrop-filter:blur(6px); border:1.5px solid rgba(247,220,139,0.75); color:#FFFDF7; padding:8px 10px; display:flex; flex-direction:column; gap:5px; box-shadow:0 8px 24px rgba(0,0,0,0.5);\">" +
           "<div style=\"display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;\">" +
             "<span style=\"font-size:11px; font-weight:800; color:#F7DC8B;\">📜 काव्य टेलीप्रॉम्प्टर</span>" +
             "<div style=\"display:flex; gap:4px; align-items:center;\">" +
-              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 7px; font-size:10px;\" onclick=\"toggleTeleprompterScroll()\">" + (st.tpScrolling ? "⏸️ रोकें" : "▶️ स्क्रॉल") + "</button>" +
-              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"cycleTeleprompterSpeed()\">⚡" + st.tpSpeed + "x</button>" +
-              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"window.chaupalStudioState.tpFontSize=Math.max(12,(window.chaupalStudioState.tpFontSize||15)-2); openChaupalStudioNow();\">A-</button>" +
-              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"window.chaupalStudioState.tpFontSize=Math.min(24,(window.chaupalStudioState.tpFontSize||15)+2); openChaupalStudioNow();\">A+</button>" +
-              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 7px; font-size:10px;\" onclick=\"editTeleprompterText()\">✏️</button>" +
-              "<button type=\"button\" class=\"sm-btn del\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"window.chaupalStudioState.showTeleprompter=false; stopTeleprompterScroll(); openChaupalStudioNow();\">✕</button>" +
+              "<button type=\"button\" id=\"studio-tp-scroll-btn\" class=\"sm-btn\" style=\"padding:2px 7px; font-size:10px;\" onclick=\"toggleTeleprompterScroll()\">" + (st.tpScrolling ? "⏸️ रोकें" : "▶️ स्क्रॉल") + "</button>" +
+              "<button type=\"button\" id=\"studio-tp-speed-btn\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"cycleTeleprompterSpeed()\">⚡" + st.tpSpeed + "x</button>" +
+              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"adjustTeleprompterFont(-2)\">A-</button>" +
+              "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"adjustTeleprompterFont(2)\">A+</button>" +
+              "<button type=\"button\" class=\"sm-btn del\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"toggleTeleprompterBoxInPlace(false)\">✕</button>" +
             "</div>" +
           "</div>" +
           "<div id=\"studio-tp-scroll-area\" style=\"overflow-y:auto; max-height:145px; font-size:" + (st.tpFontSize || 15) + "px; line-height:1.75; white-space:pre-line; font-family:'Noto Serif Devanagari',serif; padding-right:4px;\">" +
             e(st.teleprompterText) +
           "</div>" +
         "</div>";
+    }";
     }
 
     // Guest / Co-Host Tile
