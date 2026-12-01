@@ -7109,14 +7109,26 @@ function getChaupalNetworkProfile(participantCount) {
 }
 
 function getEffectiveRtcIceConfig(forceRelayOnly) {
-  syncConferenceConfigFromSettings();
-  var base = (typeof RTC_ICE_CONFIG !== "undefined" && RTC_ICE_CONFIG) ? RTC_ICE_CONFIG : { iceServers: [] };
-  var extraTurn = Array.isArray(CHAUPAL_CONFERENCE_CONFIG.turnServers) ? CHAUPAL_CONFERENCE_CONFIG.turnServers.filter(Boolean) : [];
-  var servers = extraTurn.concat(base.iceServers || []);
+  try { if (typeof syncConferenceConfigFromSettings === "function") syncConferenceConfigFromSettings(); } catch (e) {}
+  var defaultStun = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun2.l.google.com:19302" },
+    { urls: "stun:stun3.l.google.com:19302" },
+    { urls: "stun:stun4.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" }
+  ];
+  var base = (typeof RTC_ICE_CONFIG !== "undefined" && RTC_ICE_CONFIG) ? RTC_ICE_CONFIG : { iceServers: defaultStun };
+  var extraTurn = (typeof CHAUPAL_CONFERENCE_CONFIG !== "undefined" && Array.isArray(CHAUPAL_CONFERENCE_CONFIG.turnServers))
+    ? CHAUPAL_CONFERENCE_CONFIG.turnServers.filter(Boolean)
+    : [];
+  var baseServers = (Array.isArray(base.iceServers) && base.iceServers.length) ? base.iceServers : defaultStun;
+  var servers = extraTurn.concat(baseServers);
   var stForce = Boolean(typeof state !== "undefined" && state.settings && state.settings.forceTurnRelay);
   return Object.assign({}, base, {
+    iceCandidatePoolSize: Math.max(12, Number(base.iceCandidatePoolSize || 16)),
     iceServers: servers,
-    iceTransportPolicy: (forceRelayOnly || stForce) ? "relay" : (base.iceTransportPolicy || "all")
+    iceTransportPolicy: (forceRelayOnly || stForce) ? "relay" : "all"
   });
 }
 
@@ -17341,17 +17353,19 @@ function renderStudioPane() {
           numEl.textContent = String(st.countdownValue);
           numEl.style.animation = "none";
           void numEl.offsetWidth;
-          numEl.style.animation = "kcCountdownPop 0.55s ease";
+          numEl.style.animation = "kcCountdownPop 0.45s ease";
         }
       } else {
         clearInterval(_countdownTimer);
         _countdownTimer = null;
         st.isCountingDown = false;
         st.countdownValue = 0;
+        var ovEl = document.getElementById("kc-countdown-overlay");
+        if (ovEl && ovEl.parentNode) ovEl.parentNode.removeChild(ovEl);
         playCountdownTone(true);
         if (typeof onComplete === "function") onComplete();
       }
-    }, 950);
+    }, 750);
   }
 
   window.cancelRoyalCountdown = function() {
@@ -18983,15 +18997,13 @@ function renderStudioPane() {
     var countdownHtml = "";
     if (st.isCountingDown) {
       countdownHtml =
-        "<div style=\"position:absolute; inset:0; z-index:10095; background:radial-gradient(circle, rgba(91,17,24,0.92) 0%, rgba(12,4,6,0.97) 100%); display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:18px; color:#FFFDF7;\">" +
-          "<div style=\"position:relative; width:132px; height:132px; display:flex; align-items:center; justify-content:center; margin-bottom:14px;\">" +
-            "<div style=\"position:absolute; inset:0; border-radius:50%; border:3px dashed #F7DC8B; animation:kcSpinMandala 4s linear infinite;\"></div>" +
-            "<div style=\"position:absolute; inset:10px; border-radius:50%; border:2px solid rgba(247,220,139,0.55); box-shadow:0 0 28px rgba(247,220,139,0.35);\"></div>" +
-            "<div id=\"kc-countdown-num\" class=\"font-royal\" style=\"font-size:62px; color:#F7DC8B; text-shadow:0 4px 20px rgba(247,220,139,0.55); animation:kcCountdownPop 0.55s ease;\">" + (st.countdownValue || 3) + "</div>" +
+        "<div id=\"kc-countdown-overlay\" style=\"position:absolute; inset:0; z-index:10095; background:rgba(12,4,6,0.34); backdrop-filter:blur(1.5px); display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:16px; color:#FFFDF7; pointer-events:auto;\">" +
+          "<div style=\"position:relative; width:116px; height:116px; display:flex; align-items:center; justify-content:center; margin-bottom:10px; background:rgba(36,8,13,0.72); border-radius:50%;\">" +
+            "<div style=\"position:absolute; inset:0; border-radius:50%; border:3px dashed #F7DC8B; animation:kcSpinMandala 3s linear infinite;\"></div>" +
+            "<div id=\"kc-countdown-num\" class=\"font-royal\" style=\"font-size:56px; color:#FFE599; text-shadow:0 4px 18px rgba(0,0,0,0.85); animation:kcCountdownPop 0.45s ease;\">" + (st.countdownValue || 3) + "</div>" +
           "</div>" +
-          "<div class=\"font-royal\" style=\"font-size:19px; color:#F7DC8B; margin-bottom:4px;\">👑 काव्य चौपाल • 8K STUDIO</div>" +
-          "<div style=\"font-size:12.5px; color:#FCE49C; margin-bottom:14px;\">" + e(st.countdownLabel || "प्रसारण शुरू हो रहा है…") + "</div>" +
-          "<button type=\"button\" class=\"sm-btn\" style=\"padding:6px 14px; font-size:12px;\" onclick=\"cancelRoyalCountdown()\">✕ रद्द करें</button>" +
+          "<div style=\"padding:6px 14px; border-radius:999px; background:rgba(24,6,10,0.82); border:1px solid rgba(247,220,139,0.65); font-size:12.5px; color:#FCE49C; margin-bottom:10px;\">" + e(st.countdownLabel || "प्रसारण शुरू हो रहा है…") + "</div>" +
+          "<button type=\"button\" class=\"sm-btn\" style=\"padding:6px 14px; font-size:12px; background:rgba(24,6,10,0.88); color:#FCE49C; border-color:#F7DC8B;\" onclick=\"cancelRoyalCountdown()\">✕ रद्द करें</button>" +
         "</div>";
     }
 
