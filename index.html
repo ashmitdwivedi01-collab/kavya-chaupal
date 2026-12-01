@@ -17064,11 +17064,25 @@ function renderStudioPane() {
     var vid = document.getElementById("studio-live-preview-video");
     var bgv = document.getElementById("studio-live-preview-bg");
     if (vid) {
+      vid.style.willChange = "filter, transform";
       vid.style.filter = cssVal;
-      if (vid.paused && st.cameraStream && vid.play) vid.play().catch(function() {});
+      if (st.cameraStream && vid.srcObject !== st.cameraStream) {
+        try { vid.srcObject = st.cameraStream; } catch (e) {}
+      }
+      if (vid.paused && st.cameraStream && vid.play) {
+        vid.play().catch(function() {});
+      }
     }
     if (bgv && st.cameraStream) {
-      bgv.style.filter = "blur(20px) brightness(0.42)" + (cssVal && cssVal !== "none" ? (" " + cssVal) : "");
+      bgv.style.filter = "blur(18px) brightness(0.45)" + (cssVal && cssVal !== "none" ? (" " + cssVal) : "");
+      if (bgv.paused && bgv.play) bgv.play().catch(function() {});
+    }
+    if (_compCtx) {
+      try {
+        _compCtx.filter = (cssVal && cssVal !== "none") ? cssVal.replace(/drop-shadow\([^)]*\)/g, "").trim() || "none" : "none";
+      } catch (e) {
+        try { _compCtx.filter = "none"; } catch (e2) {}
+      }
     }
     var drawer = document.getElementById("studio-filter-drawer");
     if (drawer) {
@@ -17542,21 +17556,25 @@ function renderStudioPane() {
     }
 
     if (!_compRafId) {
+      var _frameIntervalMs = 1000 / 30;
       var loop = function(ts) {
         var stLoop = ensureStudioState();
         if (!stLoop.isLiveOnApp && !stLoop.isStudioRecording) {
           _compRafId = null;
           return;
         }
-        _compLastDrawMs = ts || Date.now();
-        drawCompositorFrame();
+        var nowMs = ts || performance.now();
+        if (!_compLastDrawMs || (nowMs - _compLastDrawMs) >= (_frameIntervalMs * 0.85)) {
+          _compLastDrawMs = nowMs;
+          try { drawCompositorFrame(); } catch (e) {}
+        }
         _compRafId = requestAnimationFrame(loop);
       };
       _compRafId = requestAnimationFrame(loop);
     }
 
     if (!_compStream && _compCanvas.captureStream) {
-      var videoStream = _compCanvas.captureStream(24);
+      var videoStream = _compCanvas.captureStream(30);
       var tracks = [].concat(videoStream.getVideoTracks());
       ensureAudioMixer();
       if (_masterAudioDest && _masterAudioDest.stream) {
