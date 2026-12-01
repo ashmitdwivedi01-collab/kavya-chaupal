@@ -17658,17 +17658,19 @@ function renderStudioPane() {
         }
       }
       _recordedMimeType = mime ? mime.split(";")[0] : "video/webm";
-      var connR = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-      var lowNetR = Boolean(connR && (connR.saveData || connR.effectiveType === "slow-2g" || connR.effectiveType === "2g"));
-      var vBps = lowNetR ? 1400000 : 3500000;
-      var aBps = lowNetR ? 64000 : 128000;
+      var pRec = getAdaptiveStreamProfile();
+      var vBps = pRec.videoBps;
+      var aBps = pRec.audioBps;
       _mediaRecorder = mime
         ? new MediaRecorder(recStream, { mimeType: mime, videoBitsPerSecond: vBps, audioBitsPerSecond: aBps })
         : new MediaRecorder(recStream);
       _mediaRecorder.ondataavailable = function(e) {
-        if (e.data && e.data.size > 0) _recordedChunks.push(e.data);
+        if (e.data && e.data.size > 0) {
+          _recordedChunks.push(e.data);
+          try { _lastRecordedBlob = new Blob(_recordedChunks, { type: _recordedMimeType || "video/webm" }); } catch (errB) {}
+        }
       };
-      _mediaRecorder.start(1000);
+      _mediaRecorder.start(pRec.chunkTimesliceMs || 800);
     } catch (e) {
       try {
         _mediaRecorder = new MediaRecorder(camStream);
@@ -18605,25 +18607,72 @@ function renderStudioPane() {
     }, 1000);
   }
 
+  function getAdaptiveStreamProfile() {
+    var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    var eff = (conn && conn.effectiveType) ? String(conn.effectiveType).toLowerCase() : "";
+    var dl = (conn && typeof conn.downlink === "number") ? Number(conn.downlink) : 0;
+    var saveData = Boolean(conn && conn.saveData);
+    var isLow = saveData || eff === "slow-2g" || eff === "2g" || (dl > 0 && dl < 0.8);
+    var isMed = !isLow && (eff === "3g" || (dl > 0 && dl < 2.5));
+    if (isLow) {
+      return {
+        tier: "low",
+        relayIntervalMs: 2400,
+        relayMaxDim: 384,
+        relayQuality: 0.55,
+        videoBps: 900000,
+        audioBps: 48000,
+        chunkTimesliceMs: 750
+      };
+    }
+    if (isMed) {
+      return {
+        tier: "medium",
+        relayIntervalMs: 1800,
+        relayMaxDim: 512,
+        relayQuality: 0.68,
+        videoBps: 1800000,
+        audioBps: 96000,
+        chunkTimesliceMs: 800
+      };
+    }
+    return {
+      tier: "high",
+      relayIntervalMs: 1400,
+      relayMaxDim: 640,
+      relayQuality: 0.76,
+      videoBps: 3200000,
+      audioBps: 128000,
+      chunkTimesliceMs: 1000
+    };
+  }
+
+  var _kcRelayBusy = false;
+
   function startRelayFrames(st) {
     clearInterval(_relayCanvasTimer);
+    _kcRelayBusy = false;
     if (typeof db === "undefined" || !db || typeof ROOT_COL === "undefined") return;
+    var prof = getAdaptiveStreamProfile();
     _relayCanvasTimer = setInterval(function() {
       if (!st.isLiveOnApp) {
         clearInterval(_relayCanvasTimer);
+        _kcRelayBusy = false;
         return;
       }
+      if (_kcRelayBusy) return;
       try {
         var srcEl = (_compCanvas && _compCanvas.width > 0) ? _compCanvas : document.getElementById("studio-live-preview-video");
         if (srcEl) {
           var sw = srcEl.videoWidth || srcEl.width || 0;
           var sh = srcEl.videoHeight || srcEl.height || 0;
           if (sw > 0 && sh > 0) {
+            var pNow = getAdaptiveStreamProfile();
             if (!window._kcRelayTmpCanvas) {
               window._kcRelayTmpCanvas = document.createElement("canvas");
             }
             var tmpCanvas = window._kcRelayTmpCanvas;
-            var maxDim = 640;
+            var maxDim = pNow.relayMaxDim || 640;
             var scale = Math.min(maxDim / Math.max(sw, sh), 1);
             tmpCanvas.width = Math.max(160, Math.round(sw * scale));
             tmpCanvas.height = Math.max(160, Math.round(sh * scale));
@@ -18631,7 +18680,8 @@ function renderStudioPane() {
             rctx.imageSmoothingEnabled = true;
             rctx.imageSmoothingQuality = "high";
             rctx.drawImage(srcEl, 0, 0, tmpCanvas.width, tmpCanvas.height);
-            var dataUrl = tmpCanvas.toDataURL("image/jpeg", 0.78);
+            var dataUrl = tmpCanvas.toDataURL("image/jpeg", pNow.relayQuality || 0.72);
+            _kcRelayBusy = true;
             db.collection(ROOT_COL).doc("live_relay").set({
               active: true,
               orientation: st.orientation || "vertical",
@@ -18642,11 +18692,17 @@ function renderStudioPane() {
               poem: st.lowerThirdPoem || "",
               guest: st.guestPoetName || "",
               updatedAt: Date.now()
-            }, { merge: true }).catch(function() {});
+            }, { merge: true }).then(function() {
+              _kcRelayBusy = false;
+            }).catch(function() {
+              _kcRelayBusy = false;
+            });
           }
         }
-      } catch (e) {}
-    }, 2200);
+      } catch (e) {
+        _kcRelayBusy = false;
+      }
+    }, prof.relayIntervalMs);
   }
 
   function syncLiveRecordInApp(st, isGoingLive) {
