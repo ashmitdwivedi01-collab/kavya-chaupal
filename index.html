@@ -6814,7 +6814,8 @@ function attachMediaToDom() {
     var isPeerAcceptedOrConnected = (peerSt === "connected" || peerSt === "accepted");
     var hasRemoteReceivedTrack = !!(entry && entry.hasRemoteTrack);
 
-    if (pcObj && pcObj.getReceivers) {
+    // Only pull remote tracks into stream when peer has actually answered/connected or delivered a remote track
+    if (pcObj && pcObj.getReceivers && (isPeerAcceptedOrConnected || hasRemoteReceivedTrack)) {
       if (!st) {
         st = new MediaStream();
         remMap[emKey] = { stream: st, name: (entry && entry.name) || emKey, hasRemoteTrack: false };
@@ -6822,7 +6823,9 @@ function attachMediaToDom() {
       pcObj.getReceivers().forEach(function(rcv) {
         if (rcv && rcv.track && rcv.track.readyState === "live") {
           rcv.track.enabled = true;
-          remMap[emKey].hasRemoteTrack = true;
+          if (!rcv.track.muted) {
+            remMap[emKey].hasRemoteTrack = true;
+          }
           if (st.getTracks().indexOf(rcv.track) === -1) {
             try { st.addTrack(rcv.track); } catch (e) {}
           }
@@ -6832,14 +6835,15 @@ function attachMediaToDom() {
 
     var liveAudTracks = (st && st.getAudioTracks) ? st.getAudioTracks().filter(function(t) { return t.readyState === "live"; }) : [];
     var liveVidTracks = (st && st.getVideoTracks) ? st.getVideoTracks().filter(function(t) { return t.readyState === "live"; }) : [];
-    var aCnt = liveAudTracks.length;
-    var vCnt = liveVidTracks.length;
+    var aCnt = (isPeerAcceptedOrConnected || (entry && entry.hasRemoteTrack)) ? liveAudTracks.length : 0;
+    var vCnt = (isPeerAcceptedOrConnected || (entry && entry.hasRemoteTrack)) ? liveVidTracks.length : 0;
     var rawIce = (pcObj && (pcObj.iceConnectionState || pcObj.connectionState)) || "new";
-    var iceSt = (isPeerAcceptedOrConnected || aCnt > 0 || vCnt > 0)
-      ? (rawIce === "completed" ? "completed" : "connected")
-      : rawIce;
+    var iceSt = (isPeerAcceptedOrConnected && (rawIce === "connected" || rawIce === "completed" || aCnt > 0 || vCnt > 0))
+      ? (rawIce === "completed" ? "completed" : (rawIce === "connected" ? "connected" : (aCnt > 0 || vCnt > 0 ? "connected" : rawIce)))
+      : (rawIce === "connected" || rawIce === "completed" ? "checking" : rawIce);
 
-    if (liveAudTracks.length > 0) {
+    var audList = (st && st.getAudioTracks) ? st.getAudioTracks().filter(function(t) { return t.readyState === "live"; }) : [];
+    if (audList.length > 0 && (isPeerAcceptedOrConnected || hasRemoteReceivedTrack)) {
       var audId = "soc-rem-aud-" + emKey.replace(/[^a-zA-Z0-9]/g, "_");
       var audEl = document.getElementById(audId);
       if (!audEl) {
@@ -6850,7 +6854,7 @@ function attachMediaToDom() {
         audEl.style.display = "none";
         document.body.appendChild(audEl);
       }
-      var audOnlyStream = new MediaStream(liveAudTracks);
+      var audOnlyStream = new MediaStream(audList);
       if (audEl.srcObject !== audOnlyStream) {
         audEl.srcObject = audOnlyStream;
       }
@@ -6861,7 +6865,7 @@ function attachMediaToDom() {
 
     var dbgEl = document.getElementById("media-dbg-" + safeId);
     if (dbgEl) {
-      if (!isPeerAcceptedOrConnected && aCnt === 0 && vCnt === 0 && !hasRemoteReceivedTrack) {
+      if (!isPeerAcceptedOrConnected && aCnt === 0 && vCnt === 0) {
         dbgEl.textContent = "🔔 रिंग / प्रतीक्षा | ICE:" + rawIce;
       } else {
         dbgEl.textContent = "🔊 ऑडियो:" + aCnt + " | 📹 वीडियो:" + vCnt + " | ICE:" + iceSt;
@@ -6880,8 +6884,11 @@ function attachMediaToDom() {
         el.muted = false;
         el.volume = 1.0;
       } else if (el.tagName === "VIDEO") {
-        el.muted = false;
-        el.volume = 1.0;
+        // Keep video unmuted when audio track is present so voice plays seamlessly alongside video
+        if (aCnt > 0) {
+          el.muted = false;
+          el.volume = 1.0;
+        }
       }
       if (el.paused) {
         try {
@@ -6891,9 +6898,11 @@ function attachMediaToDom() {
               if (el.tagName === "VIDEO") {
                 el.muted = true;
                 el.play().then(function() {
-                  setTimeout(function() {
-                    try { el.muted = false; el.volume = 1.0; } catch (e) {}
-                  }, 200);
+                  if (aCnt > 0) {
+                    setTimeout(function() {
+                      try { el.muted = false; el.volume = 1.0; } catch (e) {}
+                    }, 250);
+                  }
                 }).catch(function() {});
               }
             });
@@ -7267,7 +7276,7 @@ function acquireCallMediaStream(modeType) {
     }
   }
   var constraints = {
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 24000 },
     video: videoConstraint
   };
   return navigator.mediaDevices.getUserMedia(constraints).catch(function() {
@@ -7719,16 +7728,33 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
   }
 
   var ansTs = Number(sig.answeredAt || 0);
-  if (fromEm === myEm && sig.answer && ansTs && chaupalSocialState.lastAppliedAnswerTs[lk] !== ansTs && pc.signalingState === "have-local-offer") {
-    chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
-    pc.setRemoteDescription(new RTCSessionDescription(sig.answer)).then(function() {
-      flushQueuedIceCandidates(otherEm, pc);
+  if (fromEm === myEm && sig.answer && ansTs && chaupalSocialState.lastAppliedAnswerTs[lk] !== ansTs) {
+    if (pc.signalingState === "have-local-offer") {
+      chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
+      pc.setRemoteDescription(new RTCSessionDescription(sig.answer)).then(function() {
+        flushQueuedIceCandidates(otherEm, pc);
+        if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
+        if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
+        stopOutgoingRingTone();
+        updateCallParticipantsStatusDomOnly();
+        attachMediaToDom();
+      }).catch(function() {
+        chaupalSocialState.lastAppliedAnswerTs[lk] = 0;
+      });
+    } else if (pc.signalingState === "stable" && pc.remoteDescription) {
+      chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
       if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
+      if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
       stopOutgoingRingTone();
+      updateCallParticipantsStatusDomOnly();
       attachMediaToDom();
-    }).catch(function() {
-      chaupalSocialState.lastAppliedAnswerTs[lk] = 0;
-    });
+    } else {
+      setTimeout(function() {
+        if (chaupalSocialState.activeCallDocId === callId && chaupalSocialState.lastAppliedAnswerTs[lk] !== ansTs) {
+          handleIncomingSignalDoc(callId, sig, isCaller);
+        }
+      }, 220);
+    }
   }
 }
 
@@ -17012,98 +17038,6 @@ function renderStudioPane() {
   }
 
 
-
-  window.toggleStudioMusicDrawerInPlace = function() {
-    var st = ensureStudioState();
-    st.showMusicBar = !st.showMusicBar;
-    st.showFilterBar = false;
-    var fDrawer = document.getElementById("studio-filter-drawer");
-    if (fDrawer) fDrawer.style.display = "none";
-    var mDrawer = document.getElementById("studio-music-drawer");
-    if (mDrawer) mDrawer.style.display = st.showMusicBar ? "flex" : "none";
-    var chipBtn = document.getElementById("studio-chip-music-btn");
-    if (chipBtn) {
-      chipBtn.style.background = (st.showMusicBar || st.activeMusic !== "off") ? "#8E4B0A" : "rgba(20,10,13,0.88)";
-      chipBtn.innerHTML = "🎵 म्यूज़िक" + (st.activeMusic !== "off" ? " ✓" : "");
-    }
-    var vid = document.getElementById("studio-live-preview-video");
-    if (vid && st.cameraStream && vid.paused && vid.play) vid.play().catch(function() {});
-  };
-
-  window.toggleStudioCinemaBarsInPlace = function() {
-    var st = ensureStudioState();
-    st.cinemaBars = !st.cinemaBars;
-    var ov = document.getElementById("studio-cinema-bars-overlay");
-    if (ov) {
-      ov.style.borderTop = st.cinemaBars ? "24px solid #050203" : "none";
-      ov.style.borderBottom = st.cinemaBars ? "24px solid #050203" : "none";
-      ov.style.boxShadow = (st.cinemaBars || st.activeFilter === "cinema8k") ? "inset 0 0 70px rgba(0,0,0,0.52)" : "none";
-      ov.style.display = (st.cinemaBars || st.activeFilter === "cinema8k") ? "block" : "none";
-    }
-    var btn = document.getElementById("studio-chip-cinema-btn");
-    if (btn) {
-      btn.style.background = st.cinemaBars ? "#8E4B0A" : "rgba(20,10,13,0.88)";
-      btn.innerHTML = "🎬 सिनेमा बार" + (st.cinemaBars ? " ✓" : "");
-    }
-    var vid = document.getElementById("studio-live-preview-video");
-    if (vid && st.cameraStream && vid.paused && vid.play) vid.play().catch(function() {});
-    if (typeof showToast === "function") showToast(st.cinemaBars ? "🎬 सिनेमा बार चालू" : "🎬 सिनेमा बार बंद");
-  };
-
-  window.setStudioFilter = function(filterId) {
-    var st = ensureStudioState();
-    st.activeFilter = filterId || "none";
-    var cssVal = getFilterCss(st.activeFilter);
-    var vid = document.getElementById("studio-live-preview-video");
-    var bgv = document.getElementById("studio-live-preview-bg");
-    if (vid) {
-      vid.style.willChange = "filter, transform";
-      vid.style.filter = cssVal;
-      if (st.cameraStream && vid.srcObject !== st.cameraStream) {
-        try { vid.srcObject = st.cameraStream; } catch (e) {}
-      }
-      if (vid.paused && st.cameraStream && vid.play) {
-        vid.play().catch(function() {});
-      }
-    }
-    if (bgv && st.cameraStream) {
-      bgv.style.filter = "blur(18px) brightness(0.45)" + (cssVal && cssVal !== "none" ? (" " + cssVal) : "");
-      if (bgv.paused && bgv.play) bgv.play().catch(function() {});
-    }
-    if (_compCtx) {
-      try {
-        var cleanFilter = (cssVal && cssVal !== "none") ? cssVal.replace(/drop-shadow\([^)]*\)/g, "").trim() : "none";
-        _compCtx.filter = cleanFilter || "none";
-      } catch (e) {
-        try { _compCtx.filter = "none"; } catch (e2) {}
-      }
-    }
-    try {
-      if (_mediaRecorder && _mediaRecorder.state === "paused" && typeof _mediaRecorder.resume === "function") {
-        _mediaRecorder.resume();
-      }
-      if (st.liveRecorder && st.liveRecorder.state === "paused" && typeof st.liveRecorder.resume === "function") {
-        st.liveRecorder.resume();
-      }
-    } catch (eRec) {}
-    var drawer = document.getElementById("studio-filter-drawer");
-    if (drawer) {
-      drawer.querySelectorAll("[data-filter-id]").forEach(function(btn) {
-        var isAct = btn.getAttribute("data-filter-id") === st.activeFilter;
-        btn.style.borderColor = isAct ? "#F7DC8B" : "rgba(255,255,255,0.25)";
-        btn.style.background = isAct ? "#8E4B0A" : "rgba(255,255,255,0.08)";
-      });
-    }
-    var chipBtn = document.getElementById("studio-chip-filter-btn");
-    if (chipBtn) {
-      chipBtn.style.background = (st.showFilterBar || st.activeFilter !== "none") ? "#8E4B0A" : "rgba(20,10,13,0.88)";
-      chipBtn.innerHTML = "🎨 फ़िल्टर" + (st.activeFilter !== "none" ? " ✓" : "");
-    }
-    if (typeof showToast === "function") {
-      var fObj = STUDIO_FILTERS.find(function(x) { return x.id === st.activeFilter; });
-      showToast("🎨 फ़िल्टर: " + (fObj ? fObj.label : "सामान्य"));
-    }
-  };
 
   window.toggleStudioMusicDrawerInPlace = function() {
     var st = ensureStudioState();
