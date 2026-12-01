@@ -6695,14 +6695,31 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   if (chaupalSocialState.localStream) {
     var existingSenders = pc.getSenders ? pc.getSenders() : [];
     chaupalSocialState.localStream.getTracks().forEach(function(tr) {
+      if (!tr || tr.readyState === "ended") return;
+      if (tr.kind === "audio" && chaupalSocialState.isMuted) tr.enabled = false;
+      else if (tr.kind === "video" && chaupalSocialState.isCamOff) tr.enabled = false;
+      else tr.enabled = true;
+      var sameKindSender = existingSenders.find(function(s) { return s.track && s.track.kind === tr.kind; });
       var alreadySent = existingSenders.some(function(s) { return s.track && s.track.id === tr.id; });
       if (!alreadySent) {
-        try {
-          pc.addTrack(tr, chaupalSocialState.localStream);
-          addedNewTrack = true;
-        } catch (e) {}
+        if (sameKindSender && typeof sameKindSender.replaceTrack === "function" && pc.signalingState === "stable") {
+          sameKindSender.replaceTrack(tr).catch(function() {
+            try { pc.addTrack(tr, chaupalSocialState.localStream); addedNewTrack = true; } catch (e0) {}
+          });
+        } else {
+          try {
+            pc.addTrack(tr, chaupalSocialState.localStream);
+            addedNewTrack = true;
+          } catch (e1) {}
+        }
       }
     });
+    if (addedNewTrack && pc.signalingState === "stable") {
+      try {
+        delete chaupalSocialState._sentOfferLegs[legKey];
+      } catch (e2) {}
+      offerToCreate = true;
+    }
     if (addedNewTrack) {
       applyVideoSenderBitrateCap(pc);
     }
@@ -6755,6 +6772,42 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
 
   attachMediaToDom();
   return pc;
+}
+
+
+function syncLocalCallTracksToPeers(stream) {
+  var st = stream || (typeof chaupalSocialState !== "undefined" && chaupalSocialState.localStream);
+  if (!st || !st.getTracks || typeof chaupalSocialState === "undefined") return;
+  var pcMap = chaupalSocialState.peerConnectionsMap || {};
+  var me = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
+  var myEm = (me && me.email) ? me.email.toLowerCase().trim() : "";
+  var callId = chaupalSocialState.activeCallDocId || "";
+  Object.keys(pcMap).forEach(function(pEm) {
+    var pc = pcMap[pEm];
+    if (!pc || pc.signalingState === "closed" || pc.connectionState === "closed") return;
+    var senders = pc.getSenders ? pc.getSenders() : [];
+    var needReneg = false;
+    st.getTracks().forEach(function(tr) {
+      if (!tr || tr.readyState === "ended") return;
+      var hasTrack = senders.some(function(s) { return s.track && s.track.id === tr.id; });
+      if (!hasTrack) {
+        var kindSender = senders.find(function(s) { return s.track && s.track.kind === tr.kind; });
+        if (kindSender && typeof kindSender.replaceTrack === "function" && pc.signalingState === "stable") {
+          kindSender.replaceTrack(tr).catch(function() {
+            try { pc.addTrack(tr, st); needReneg = true; } catch (eA) {}
+          });
+        } else {
+          try { pc.addTrack(tr, st); needReneg = true; } catch (eB) {}
+        }
+      }
+    });
+    if (needReneg && callId && myEm && pc.signalingState === "stable") {
+      try {
+        if (chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[getLegKey(myEm, pEm)];
+        ensureMeshPeerConnection(callId, pEm, pEm, (myEm > pEm) ? "caller" : "callee", true);
+      } catch (eC) {}
+    }
+  });
 }
 
 function flushQueuedIceCandidates(peerEmail, pc) {
