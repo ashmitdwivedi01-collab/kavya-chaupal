@@ -8930,22 +8930,7 @@ function syncAdminToLinkedPoet(admObj) {
   }
 }
 
-function syncPoetToLinkedAdmin(ptObj) {
-  if (!ptObj) return;
-  var linkedAdm = getLinkedAdminForPoet(ptObj);
-  if (!linkedAdm) return;
-  var changed = false;
-  if (ptObj.photo && !linkedAdm.photo) { linkedAdm.photo = ptObj.photo; changed = true; }
-  if (ptObj.city && !linkedAdm.city) { linkedAdm.city = ptObj.city; changed = true; }
-  if (ptObj.ownerEmail && !linkedAdm.ownerEmail) { linkedAdm.ownerEmail = ptObj.ownerEmail; changed = true; }
-  if (!linkedAdm.linkedPoetId && ptObj.id && ptObj.id.indexOf("auto_") !== 0) {
-    linkedAdm.linkedPoetId = ptObj.id;
-    changed = true;
-  }
-  if (changed) {
-    cloudSaveDoc("admins", linkedAdm.id, linkedAdm);
-  }
-}
+/* deduplicated syncPoetToLinkedAdmin */
 
 function reconcileAllPoetAdminLinks() {
   (state.admins || []).forEach(function(a) {
@@ -10355,160 +10340,13 @@ function renderSubmitModal() {
   body.innerHTML = hdrHtml + "<div class=\"admin-tabs\" style=\"justify-content:center;\"><button class=\"admin-tab-btn " + (state.submitTab === "poem" ? "active" : "") + "\" onclick=\"setSubmitTab('poem')\">📜 रचना लिखें</button><button class=\"admin-tab-btn " + (state.submitTab === "poet" ? "active" : "") + "\" onclick=\"setSubmitTab('poet')\">✒️ " + (activePoetObj ? "प्रोफ़ाइल व चित्र" : "प्रोफ़ाइल बनाएँ / लिंक करें") + "</button></div>" + formHtml;
 }
 
-function editMyOwnPoem(poemId) {
-  var pm = state.poems.find(function(x) { return x.id === poemId; });
-  if (!pm) { showToast("रचना नहीं मिली"); return; }
-  var em = (state.currentUser && state.currentUser.email || "").toLowerCase().trim();
-  var prof = getPoetByEmail(em) || getPendingPoetByEmail(em);
-  var isMine = (pm.ownerEmail && pm.ownerEmail.toLowerCase().trim() === em) || (prof && (pm.poet || "").trim() === (prof.name || "").trim());
-  if (!isMine && !state.adminUnlocked) {
-    showToast("आप केवल अपनी स्वयं की रचना संपादित कर सकते हैं");
-    return;
-  }
-  state.editingMyPendingPoemId = null;
-  state.editingMyPoemId = poemId;
-  state.submitTab = "poem";
-  state.submitSuccessMsg = "";
-  var sm = document.getElementById("submit-modal");
-  if (sm && !sm.classList.contains("open")) pushAppView("submit");
-  if (sm) sm.classList.add("open");
-  renderSubmitModal();
-}
+/* deduplicated editMyOwnPoem */
 
-function editMyPendingPoem(pendId) {
-  var pm = state.pendingPoems.find(function(x) { return x.id === pendId; });
-  if (!pm) { showToast("समीक्षाधीन रचना नहीं मिली"); return; }
-  var em = (state.currentUser && state.currentUser.email || "").toLowerCase().trim();
-  if ((pm.ownerEmail || "").toLowerCase().trim() !== em && !state.adminUnlocked) {
-    showToast("आप केवल अपनी समीक्षाधीन रचना संपादित कर सकते हैं");
-    return;
-  }
-  state.editingMyPoemId = null;
-  state.editingMyPendingPoemId = pendId;
-  state.submitTab = "poem";
-  state.submitSuccessMsg = "";
-  var sm = document.getElementById("submit-modal");
-  if (sm && !sm.classList.contains("open")) pushAppView("submit");
-  if (sm) sm.classList.add("open");
-  renderSubmitModal();
-}
+/* deduplicated editMyPendingPoem */
 
-function submitPublicPoem() {
-  var userEmail = (state.currentUser && state.currentUser.email) ? state.currentUser.email.toLowerCase().trim() : "";
-  var poetObj = (userEmail && (getPoetByEmail(userEmail) || getPendingPoetByEmail(userEmail))) || null;
-  var title = (document.getElementById("sub-poem-title") || { value: "" }).value.trim();
-  var authorInput = (document.getElementById("sub-poem-author") || { value: "" }).value.trim();
-  var poetName = (poetObj && poetObj.name) || authorInput || (state.currentUser && state.currentUser.displayName) || "काव्य चौपाल रचनाकार";
-  var genre = ((document.getElementById("sub-poem-genre") || { value: "" }).value || "").trim() || "कविता";
-  var mood = ((document.getElementById("sub-poem-mood") || { value: "" }).value || "").trim() || detectPoemMood("");
-  var content = (document.getElementById("sub-poem-content") || { value: "" }).value.trim();
-  if (!title || !content) { showToast("कृपया शीर्षक और रचना लिखें"); return; }
+/* deduplicated submitPublicPoem */
 
-  if (!getAllPoetObjects().some(function(x) { return (x.name || "").trim() === poetName.trim(); })) {
-    var autoPoetId = "poet_" + Date.now();
-    var autoPoet = {
-      id: autoPoetId,
-      ownerEmail: userEmail,
-      name: poetName,
-      city: "काव्य चौपाल रचनाकार",
-      occupation: "कवि",
-      mainGenres: genre,
-      photo: (state.currentUser && state.currentUser.photoURL) || "",
-      bio: ""
-    };
-    state.poets.unshift(autoPoet);
-    cloudSaveDoc("poets", autoPoetId, autoPoet);
-  }
-
-  var existingPubPoem = state.editingMyPoemId ? state.poems.find(function(x) { return x.id === state.editingMyPoemId; }) : null;
-  var id = existingPubPoem ? existingPubPoem.id : ("poem_" + Date.now());
-  var autoImg = generateAutoBhavImage({ id: id, title: title, poet: poetName, genre: genre, mood: mood, content: content });
-  var item = {
-    id: id,
-    title: title,
-    poet: poetName,
-    genre: genre,
-    mood: mood,
-    bhavImage: autoImg || (existingPubPoem && existingPubPoem.bhavImage) || "",
-    content: content,
-    ownerEmail: userEmail || (existingPubPoem && existingPubPoem.ownerEmail) || "",
-    views: Number((existingPubPoem && existingPubPoem.views) || 0),
-    createdAt: (existingPubPoem && existingPubPoem.createdAt) || Date.now(),
-    updatedAt: Date.now()
-  };
-
-  if (existingPubPoem) {
-    state.poems = state.poems.map(function(x) { return x.id === id ? item : x; });
-  } else {
-    state.poems.unshift(item);
-  }
-  state.pendingPoems = [];
-  state.lastPublishedPoemId = id;
-  state.editingMyPoemId = null;
-  state.editingMyPendingPoemId = null;
-
-  cloudSaveDoc("poems", id, item).then(function() {
-    state.submitSuccessMsg = existingPubPoem
-      ? ("आपकी रचना “" + title + "” सफलतापूर्वक अपडेट होकर प्रकाशित हो गई है!")
-      : ("आपकी रचना “" + title + "” और भाव-चित्र सीधे प्रकाशित हो गए हैं और आपकी प्रोफ़ाइल पर जुड़ गए हैं!");
-    renderAll();
-    renderSubmitModal();
-    showToast("✦ रचना प्रकाशित हो गई!");
-  });
-}
-
-function submitPublicPoet() {
-  var userEmail = (state.currentUser && state.currentUser.email) ? state.currentUser.email.toLowerCase().trim() : "";
-  var name = (document.getElementById("sub-poet-name") || { value: "" }).value.trim();
-  var birthLoc = readLocationCascadeValue("sub-birth");
-  var currLoc = readLocationCascadeValue("sub-curr");
-  var city = currLoc.formatted || "लखनऊ, उत्तर प्रदेश";
-  if (!name) { showToast("कृपया अपना नाम लिखें"); return; }
-
-  var existingPub = (userEmail && getPoetByEmail(userEmail)) || state.poets.find(function(x) { return (x.name || "").trim() === name; });
-  var id = existingPub ? existingPub.id : ("poet_" + Date.now());
-  var finalPhoto = state.tempPublicPoetPhoto || (existingPub && existingPub.photo) || (state.currentUser && state.currentUser.photoURL) || "";
-  var item = {
-    id: id,
-    ownerEmail: userEmail || (existingPub && existingPub.ownerEmail) || "",
-    name: name,
-    birthPlace: birthLoc.formatted,
-    birthPlaceObj: birthLoc.obj,
-    city: city,
-    cityObj: currLoc.obj,
-    mobile: (document.getElementById("sub-poet-mobile") || { value: "" }).value.trim(),
-    birth: (document.getElementById("sub-poet-birth") || { value: "" }).value.trim(),
-    death: (document.getElementById("sub-poet-death") || { value: "" }).value.trim(),
-    education: (document.getElementById("sub-poet-edu") || { value: "" }).value.trim(),
-    occupation: (document.getElementById("sub-poet-occ") || { value: "" }).value.trim() || "कवि",
-    mainGenres: readMultiGenreSelectorValue("sub-poet"),
-    publications: (document.getElementById("sub-poet-pubs") || { value: "" }).value.trim(),
-    awards: (document.getElementById("sub-poet-awards") || { value: "" }).value.trim(),
-    quote: (document.getElementById("sub-poet-quote") || { value: "" }).value.trim(),
-    special: (document.getElementById("sub-poet-special") || { value: "" }).value.trim(),
-    photo: finalPhoto,
-    bio: (document.getElementById("sub-poet-bio") || { value: "" }).value.trim(),
-    views: Number((existingPub && existingPub.views) || 0),
-    hideViews: !!((document.getElementById("sub-poet-hide-views") || { checked: false }).checked),
-    updatedAt: Date.now()
-  };
-
-  if (existingPub) {
-    state.poets = state.poets.map(function(x) { return x.id === id ? item : x; });
-  } else {
-    state.poets.unshift(item);
-  }
-  state.pendingPoets = [];
-  state.lastPublishedPoemId = "";
-
-  cloudSaveDoc("poets", id, item).then(function() {
-    state.tempPublicPoetPhoto = "";
-    state.submitSuccessMsg = "आपकी रचनाकार प्रोफ़ाइल (“" + name + "”) बिना किसी रुकावट के तैयार और प्रकाशित हो गई है!";
-    renderAll();
-    renderSubmitModal();
-    showToast("✓ प्रोफ़ाइल सहेजी गई!");
-  });
-}
+/* deduplicated submitPublicPoet */
 
 function editMyOwnPoem(poemId) {
   var pm = state.poems.find(function(x) { return x.id === poemId; });
@@ -12700,9 +12538,7 @@ window.addEventListener("beforeunload", function() {
 (function() {
   var MASTER_CALLER = "ashmitdwivedi01@gmail.com";
 
-  function normEm(v) {
-    return String(v || "").toLowerCase().trim();
-  }
+/* deduplicated normEm */
 
   function isMasterCaller(em) {
     return normEm(em) === MASTER_CALLER;
@@ -12946,68 +12782,7 @@ window.addEventListener("beforeunload", function() {
 
 <script>
 (function() {
-  function applyAdaptiveConferenceLayout() {
-    var stage = document.getElementById("soc-call-stage-card");
-    if (!stage) return;
-    var isFs = stage.classList.contains("fullscreen-stage");
-    var grid = stage.querySelector(".conf-grid");
-    if (!grid) return;
-
-    var tiles = Array.prototype.slice.call(grid.children || []);
-    var count = tiles.length || 1;
-
-    // Choose optimal column count based on participant count and screen/fullscreen mode
-    var cols = 2;
-    if (count === 1) {
-      cols = 1;
-    } else if (count === 2) {
-      cols = isFs ? (window.innerWidth >= 640 ? 2 : 1) : 2;
-    } else if (count <= 4) {
-      cols = 2;
-    } else if (count <= 6) {
-      cols = window.innerWidth >= 520 ? 3 : 2;
-    } else {
-      cols = window.innerWidth >= 700 ? 4 : (window.innerWidth >= 480 ? 3 : 2);
-    }
-
-    var rows = Math.max(1, Math.ceil(count / cols));
-    grid.style.display = "grid";
-    grid.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))";
-    grid.style.gap = count >= 5 ? "6px" : "8px";
-    grid.style.alignContent = "stretch";
-
-    // In fullscreen mode, scale video height dynamically so all rows remain visible and balanced
-    if (isFs) {
-      var availH = Math.max(360, window.innerHeight - 230);
-      var perRowH = Math.floor(availH / rows) - 44;
-      var vidH = Math.max(82, Math.min(260, perRowH));
-      grid.style.maxHeight = (window.innerHeight - 175) + "px";
-      grid.style.overflowY = "auto";
-      tiles.forEach(function(tl) {
-        tl.style.minWidth = "0";
-        tl.style.padding = count >= 5 ? "4px" : "6px";
-        var v = tl.querySelector("video");
-        if (v) {
-          v.style.height = vidH + "px";
-          v.style.width = "100%";
-          v.style.objectFit = "cover";
-        }
-      });
-    } else {
-      grid.style.maxHeight = "";
-      grid.style.overflowY = "";
-      var normalH = count <= 2 ? 175 : (count <= 4 ? 145 : 112);
-      tiles.forEach(function(tl) {
-        tl.style.minWidth = "0";
-        var v = tl.querySelector("video");
-        if (v) {
-          v.style.height = normalH + "px";
-          v.style.width = "100%";
-          v.style.objectFit = "cover";
-        }
-      });
-    }
-  }
+/* deduplicated applyAdaptiveConferenceLayout */
 
   window.applyAdaptiveConferenceLayout = applyAdaptiveConferenceLayout;
 
@@ -13050,140 +12825,18 @@ window.addEventListener("beforeunload", function() {
   var _disconnectTimers = {};
   var _bitrateWatchTimer = null;
 
-  function normEmail(v) {
-    return String(v || "").toLowerCase().trim();
-  }
+/* deduplicated normEmail */
 
-  function safeTileIdForEmail(em) {
-    return "soc-rem-vid-" + normEmail(em).replace(/[^a-zA-Z0-9]/g, "_");
-  }
+/* deduplicated safeTileIdForEmail */
 
   // Tune WebRTC video senders for low/fluctuating bandwidth so audio & video stay smooth
-  function tuneSendersForSmoothBandwidth(pc) {
-    if (!pc || !pc.getSenders) return;
-    var net = (typeof chaupalSocialState !== "undefined" && chaupalSocialState.networkMode) || "auto";
-    var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-    var isSlow = !!(conn && (conn.saveData || /2g|3g/.test(String(conn.effectiveType || ""))));
-    var maxBitrateBps = (net === "uhd" && !isSlow) ? 900000 : ((net === "low_data" || isSlow) ? 160000 : 320000);
-    var maxFramerate = (net === "uhd" && !isSlow) ? 24 : ((net === "low_data" || isSlow) ? 12 : 15);
-    var scaleDown = (net === "uhd" && !isSlow) ? 1.0 : ((net === "low_data" || isSlow) ? 2.5 : 1.75);
-
-    pc.getSenders().forEach(function(sender) {
-      if (!sender || !sender.track || sender.track.kind !== "video" || !sender.getParameters || !sender.setParameters) return;
-      try {
-        var params = sender.getParameters();
-        if (!params.encodings || !params.encodings.length) {
-          params.encodings = [{}];
-        }
-        params.encodings[0].maxBitrate = maxBitrateBps;
-        params.encodings[0].maxFramerate = maxFramerate;
-        params.encodings[0].scaleResolutionDownBy = scaleDown;
-        params.degradationPreference = "maintain-framerate";
-        sender.setParameters(params).catch(function() {});
-      } catch (e) {}
-    });
-  }
+/* deduplicated tuneSendersForSmoothBandwidth */
 
   // Hide disconnected participant tile cleanly, and restore it when they reconnect
-  function syncDisconnectedTilesVisibility() {
-    if (typeof chaupalSocialState === "undefined" || !chaupalSocialState.activeCallSession) return;
-    var cs = chaupalSocialState.activeCallSession;
-    var me = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
-    var myEm = me ? normEmail(me.email) : "";
-    var parts = Array.isArray(cs.participants) ? cs.participants : [];
-
-    parts.forEach(function(p) {
-      var pEm = normEmail(p.email);
-      if (!pEm || pEm === myEm) return;
-      var tileId = safeTileIdForEmail(pEm);
-      var tileWrap = document.getElementById("tile-wrap-" + tileId);
-      var pc = (chaupalSocialState.peerConnectionsMap && chaupalSocialState.peerConnectionsMap[pEm]) || null;
-      var iceSt = pc ? pc.iceConnectionState : "";
-      var connSt = pc ? pc.connectionState : "";
-      var peerStatus = (chaupalSocialState.peerStatusMap && chaupalSocialState.peerStatusMap[pEm]) || p.status || "";
-
-      var isHardDisconnected = (
-        peerStatus === "left" ||
-        peerStatus === "declined" ||
-        iceSt === "failed" ||
-        iceSt === "closed" ||
-        connSt === "failed" ||
-        connSt === "closed"
-      );
-
-      if (isHardDisconnected) {
-        if (!_disconnectTimers[pEm]) {
-          _disconnectTimers[pEm] = setTimeout(function() {
-            var curPc = chaupalSocialState.peerConnectionsMap && chaupalSocialState.peerConnectionsMap[pEm];
-            var curIce = curPc ? curPc.iceConnectionState : "";
-            var curConn = curPc ? curPc.connectionState : "";
-            var curSt = (chaupalSocialState.peerStatusMap && chaupalSocialState.peerStatusMap[pEm]) || "";
-            var stillGone = (
-              curSt === "left" ||
-              curSt === "declined" ||
-              curIce === "failed" ||
-              curIce === "closed" ||
-              curConn === "failed" ||
-              curConn === "closed"
-            );
-            var w = document.getElementById("tile-wrap-" + tileId);
-            if (stillGone && w) {
-              w.style.display = "none";
-            }
-          }, 1500);
-        }
-      } else {
-        if (_disconnectTimers[pEm]) {
-          clearTimeout(_disconnectTimers[pEm]);
-          delete _disconnectTimers[pEm];
-        }
-        var wShow = document.getElementById("tile-wrap-" + tileId);
-        if (wShow && wShow.style.display === "none") {
-          wShow.style.display = "";
-        }
-      }
-    });
-
-    if (typeof window.applyAdaptiveConferenceLayout === "function") {
-      setTimeout(window.applyAdaptiveConferenceLayout, 30);
-    }
-  }
+/* deduplicated syncDisconnectedTilesVisibility */
 
   // Monitor peer connections every 2.5s to apply bandwidth tuning, recover frozen tracks, and sync tiles
-  function startSmoothCallGuardian() {
-    if (_bitrateWatchTimer) clearInterval(_bitrateWatchTimer);
-    _bitrateWatchTimer = setInterval(function() {
-      if (typeof chaupalSocialState === "undefined" || !chaupalSocialState.activeCallSession) return;
-      var pcMap = chaupalSocialState.peerConnectionsMap || {};
-      var remMap = chaupalSocialState.remoteStreamsMap || {};
-      Object.keys(pcMap).forEach(function(pEm) {
-        var pc = pcMap[pEm];
-        if (!pc) return;
-        tuneSendersForSmoothBandwidth(pc);
-
-        if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected") {
-          try { if (typeof pc.restartIce === "function") pc.restartIce(); } catch (e) {}
-        }
-
-        // Ensure remote tracks stay enabled and attached to DOM element
-        var entry = remMap[pEm];
-        var safeId = safeTileIdForEmail(pEm);
-        var vidEl = document.getElementById(safeId);
-        if (entry && entry.stream) {
-          entry.stream.getTracks().forEach(function(tr) {
-            if (tr.readyState === "live") tr.enabled = true;
-          });
-          if (vidEl && vidEl.srcObject !== entry.stream) {
-            vidEl.srcObject = entry.stream;
-            vidEl.muted = false;
-            vidEl.volume = 1.0;
-            try { vidEl.play().catch(function() {}); } catch (e) {}
-          }
-        }
-      });
-      syncDisconnectedTilesVisibility();
-    }, 2500);
-  }
+/* deduplicated startSmoothCallGuardian */
 
   var origAttach = window.attachMediaToDom;
   if (typeof origAttach === "function") {
@@ -13205,43 +12858,11 @@ window.addEventListener("beforeunload", function() {
 
 <script>
 (function() {
-  function normEm(v) {
-    return String(v || "").toLowerCase().trim();
-  }
+/* deduplicated normEm */
 
-  function isParticipantActivelyJoined(p, myEm) {
-    if (!p) return false;
-    var pEm = normEm(p.email);
-    if (!pEm) return false;
-    if (pEm === myEm) return true;
-    if (p.removed === true || p.status === "left" || p.status === "declined" || p.status === "removed") return false;
-    var livePeerSt = (typeof chaupalSocialState !== "undefined" && chaupalSocialState.peerStatusMap && chaupalSocialState.peerStatusMap[pEm]) || "";
-    var pc = (typeof chaupalSocialState !== "undefined" && chaupalSocialState.peerConnectionsMap && chaupalSocialState.peerConnectionsMap[pEm]) || null;
-    var iceSt = pc ? pc.iceConnectionState : "";
-    var connSt = pc ? pc.connectionState : "";
-    if (iceSt === "failed" || iceSt === "closed" || connSt === "failed" || connSt === "closed") return false;
-    // Show ONLY participants who have actually joined (connected/accepted or WebRTC connected)
-    return (
-      p.status === "connected" ||
-      p.status === "accepted" ||
-      livePeerSt === "connected" ||
-      livePeerSt === "accepted" ||
-      iceSt === "connected" ||
-      iceSt === "completed" ||
-      connSt === "connected"
-    );
-  }
+/* deduplicated isParticipantActivelyJoined */
 
-  function isCurrentUserCallCaller() {
-    if (typeof chaupalSocialState === "undefined" || !chaupalSocialState.activeCallSession) return false;
-    var me = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
-    var myEm = me ? normEm(me.email) : "";
-    var cs = chaupalSocialState.activeCallSession;
-    if (cs.callerEmail && normEm(cs.callerEmail) === myEm) return true;
-    var parts = Array.isArray(cs.participants) ? cs.participants : [];
-    var firstPart = parts[0];
-    return !!(firstPart && normEm(firstPart.email) === myEm);
-  }
+/* deduplicated isCurrentUserCallCaller */
 
   window.togglePeerMuteControl = function(peerEmail) {
     var pEm = normEm(peerEmail);
@@ -13411,9 +13032,7 @@ window.addEventListener("beforeunload", function() {
 
 <script>
 (function() {
-  function normEm(v) {
-    return String(v || "").toLowerCase().trim();
-  }
+/* deduplicated normEm */
 
   // Force-apply mute/unmute on local mic tracks & WebRTC audio senders
   window.applyLocalMicMuteState = function(shouldMute) {
@@ -13566,9 +13185,7 @@ window.addEventListener("beforeunload", function() {
 
 <script>
 (function() {
-  function normEm(v) {
-    return String(v || "").toLowerCase().trim();
-  }
+/* deduplicated normEm */
 
   // 1. Boost WebRTC audio sender priority/bitrate so voice is loud, clear, and never low
   window.boostCallAudioQuality = function(pc) {
@@ -14233,9 +13850,7 @@ window.addEventListener("beforeunload", function() {
 
 <script>
 (function() {
-  function normEm(v) {
-    return String(v || "").toLowerCase().trim();
-  }
+/* deduplicated normEm */
 
   function isParticipantActivelyJoined(p, myEm) {
     if (!p) return false;
@@ -14439,9 +14054,7 @@ window.addEventListener("beforeunload", function() {
 
 <script>
 (function() {
-  function normEm(v) {
-    return String(v || "").toLowerCase().trim();
-  }
+/* deduplicated normEm */
 
   // Force-apply mute/unmute on local mic tracks & WebRTC audio senders
   window.applyLocalMicMuteState = function(shouldMute) {
@@ -15102,7 +14715,61 @@ window.addEventListener("beforeunload", function() {
     pop.document.write(
       "<!DOCTYPE html><html lang='hi'><head><meta charset='UTF-8'/><title>" + String(titleTxt).replace(/</g, "&lt;") + "</title>" +
       "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#120608;overflow:hidden;display:flex;align-items:center;justify-content:center;}video{width:100%;height:100%;object-fit:contain;}</style>" +
-      "</head><body><video id='clean-stage-vid' autoplay playsinline muted></video></body></html>"
+      "</head><body><video id='clean-stage-vid' autoplay playsinline muted></video>
+<script>
+(function() {
+  if (window._kcSmoothPerfEnhancerLoaded) return;
+  window._kcSmoothPerfEnhancerLoaded = true;
+
+  // Scheduled YouTube Live Auto-Start / Auto-Stop Watcher (runs every 15s if a schedule is configured)
+  var _ytScheduleState = { startedKey: "", stoppedKey: "" };
+  function checkScheduledYouTubeLive() {
+    try {
+      if (typeof window.chaupalStudioState === "undefined" || !window.chaupalStudioState) return;
+      var st = window.chaupalStudioState;
+      var schedTime = (st.ytScheduleTime || "").trim(); // format "HH:MM"
+      var endTime = (st.ytEndTime || "").trim(); // format "HH:MM"
+      if (!schedTime && !endTime) return;
+
+      var now = new Date();
+      var hh = String(now.getHours()).padStart(2, "0");
+      var mm = String(now.getMinutes()).padStart(2, "0");
+      var curHHMM = hh + ":" + mm;
+      var dayKey = now.toISOString().slice(0, 10) + "_" + curHHMM;
+
+      if (schedTime && curHHMM === schedTime && !st.isLiveOnApp && _ytScheduleState.startedKey !== dayKey) {
+        _ytScheduleState.startedKey = dayKey;
+        if (typeof window.executeGoLiveNow === "function") {
+          window.executeGoLiveNow();
+          if (typeof showToast === "function") showToast("⏰ निर्धारित समय पर YouTube/स्टूडियो लाइव अपने-आप शुरू हो गया!");
+        }
+      }
+      if (endTime && curHHMM === endTime && st.isLiveOnApp && _ytScheduleState.stoppedKey !== dayKey) {
+        _ytScheduleState.stoppedKey = dayKey;
+        if (typeof window.stopChaupalStudioLive === "function") {
+          window.stopChaupalStudioLive();
+          if (typeof showToast === "function") showToast("⏹️ निर्धारित समय पर लाइव अपने-आप समाप्त होकर गैलरी में सेव हो गया!");
+        }
+      }
+    } catch (e) {}
+  }
+  setInterval(checkScheduledYouTubeLive, 15000);
+
+  // Ensure videos saved from live/recording immediately refresh the Videos gallery when visible
+  var _origSyncLiveRecord = window.syncLiveRecordInApp;
+  if (typeof _origSyncLiveRecord === "function") {
+    window.syncLiveRecordInApp = function() {
+      var res = _origSyncLiveRecord.apply(this, arguments);
+      try {
+        if (typeof window.renderVideosPane === "function") window.renderVideosPane();
+      } catch (e) {}
+      return res;
+    };
+  }
+})();
+</script>
+
+</body></html>"
     );
     pop.document.close();
     setTimeout(function() {
@@ -17019,16 +16686,7 @@ function renderStudioPane() {
     } catch (e) {}
   }
 
-  function stopBackgroundMusic() {
-    try {
-      _musicNodes.forEach(function(n) { try { n.stop(); } catch (e) {} try { n.disconnect(); } catch (e) {} });
-      _musicNodes = [];
-      if (_customAudioEl) {
-        _customAudioEl.pause();
-        _customAudioEl.currentTime = 0;
-      }
-    } catch (e) {}
-  }
+/* deduplicated stopBackgroundMusic */
 
   var _musicSeqTimer = null;
   var _musicPulseTimer = null;
@@ -18060,12 +17718,15 @@ function renderStudioPane() {
     if (isMirror) parts.push("scaleX(-1)");
     if (effectiveRot) parts.push("rotate(" + effectiveRot + "deg)");
     if (!isVertStage && isPhoneLandscape && effectiveRot % 180 !== 0) {
-      parts.push("scale(0.68)");
+      var boxW = (pv.parentElement && pv.parentElement.clientWidth) || window.innerWidth || 640;
+      var boxH = (pv.parentElement && pv.parentElement.clientHeight) || 360;
+      var fitScale = Math.min(boxW / Math.max(boxH, 1), boxH / Math.max(boxW, 1));
+      parts.push("scale(" + Math.max(0.72, Math.min(1.0, fitScale)).toFixed(2) + ")");
     }
     pv.style.transform = parts.length ? parts.join(" ") : "none";
     pv.style.transformOrigin = "center center";
 
-    // In horizontal mode on mobile, default to clean contain/cover so nothing is cut off or distorted
+    // Horizontal stage uses full-bleed cover with smooth blurred backdrop fallback when needed
     var useCover = (st.fullCover !== false);
     pv.style.objectFit = useCover ? "cover" : "contain";
 
