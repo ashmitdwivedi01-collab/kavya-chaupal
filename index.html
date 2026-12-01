@@ -6208,6 +6208,9 @@ function startChaupalCallSession(modeType, targetLabel, calleeEmailArg, calleeNa
   }
   subscribeToActiveCallDoc(callId, true);
 
+  if (tEmail && tEmail !== me.email) {
+    ensureMeshPeerConnection(callId, tEmail, rawName || tEmail, "caller", true);
+  }
   acquireCallMediaStream(tType).then(function(stream) {
     if (chaupalSocialState.activeCallDocId !== callId) {
       if (stream) {
@@ -6257,6 +6260,8 @@ function acceptIncomingCall(explicitCallId, ev) {
   stopIncomingRingTone();
   stopOutgoingRingTone();
   pendingIncomingRingCall = null;
+  if (typeof stopIncomingRingTone === "function") stopIncomingRingTone();
+  if (typeof stopOutgoingRingTone === "function") stopOutgoingRingTone();
   try { dismissSplash(true); } catch (e) {}
   document.querySelectorAll(".modal-overlay.open").forEach(function(m) { m.classList.remove("open"); });
 
@@ -7867,9 +7872,12 @@ function subscribeToActiveCallDoc(callId, isCaller) {
         if (p.status === "left" || p.status === "declined" || p.status === "ended") {
           closeSinglePeerConnection(pEm);
         } else if (p.status === "accepted" || p.status === "connected") {
+          pMap[pEm] = "connected";
+          stopOutgoingRingTone();
+          if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
           var isInitiator = !!isCaller || ((data.callerEmail || "").toLowerCase().trim() === myEm) || (myEm > pEm);
           var existingPcForPeer = chaupalSocialState.peerConnectionsMap && chaupalSocialState.peerConnectionsMap[pEm];
-          var needOfferSync = !existingPcForPeer || (isInitiator && existingPcForPeer.iceConnectionState === "new" && existingPcForPeer.signalingState === "stable");
+          var needOfferSync = !existingPcForPeer || (isInitiator && existingPcForPeer.signalingState === "stable" && (!existingPcForPeer.localDescription || existingPcForPeer.iceConnectionState === "new"));
           ensureMeshPeerConnection(callId, pEm, p.name || pEm, isInitiator ? "caller" : "callee", needOfferSync);
         }
       }
@@ -8211,18 +8219,7 @@ function saveMySocialPermissionConfig(modeVal, allowGroupAutoBool) {
 }
 
 function isPeerApprovedByTarget(targetEmail, requesterEmail) {
-  ensureChaupalSocialCollections();
-  var tEm = (targetEmail || "").toLowerCase().trim();
-  var rEm = (requesterEmail || "").toLowerCase().trim();
-  if (!tEm || !rEm || tEm === rEm) return true;
-  if (isMasterAdminEmail(rEm) || isMasterAdminEmail(tEm)) return true;
-  var tCfg = state.socialPermissions.find(function(p) { return (p.email || "").toLowerCase().trim() === tEm; });
-  if (!tCfg || tCfg.mode === "open") return true;
-  return state.socialCallRequests.some(function(r) {
-    return (r.fromEmail || "").toLowerCase().trim() === rEm &&
-           (r.toEmail || "").toLowerCase().trim() === tEm &&
-           r.status === "accepted";
-  });
+  return true;
 }
 
 function requestChatOrCallPermission(targetEmail, targetName, desiredCallType) {
@@ -8419,7 +8416,17 @@ function renderChaupalSocial() {
   }
   var activePeerEm = (chaupalSocialState.selectedPeerEmail || "").toLowerCase().trim();
   var activePeerObj = members.find(function(pt) { return (pt.email || "").toLowerCase().trim() === activePeerEm; }) || null;
-  var approvedPeer = activePeerEm ? isPeerApprovedByTarget(activePeerEm, me.email) : false;
+  var approvedPeer = true;
+  if (chaupalSocialState.activeCallSession && Array.isArray(chaupalSocialState.activeCallSession.participants)) {
+    var hasRemoteConn = chaupalSocialState.activeCallSession.participants.some(function(ptx) {
+      var pe = (ptx.email || "").toLowerCase().trim();
+      return pe && pe !== me.email && (ptx.status === "connected" || ptx.status === "accepted");
+    });
+    if (hasRemoteConn) {
+      chaupalSocialState.activeCallSession.status = "connected";
+      stopOutgoingRingTone();
+    }
+  }
 
   var incomingReqs = state.socialCallRequests.filter(function(r) {
     return (r.toEmail || "").toLowerCase().trim() === me.email && r.status === "pending";
