@@ -7670,56 +7670,61 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
 
   var offerTs = Number(sig.offerTs || 0);
   if (toEm === myEm && sig.offer && offerTs && chaupalSocialState.lastAppliedOfferTs[lk] !== offerTs) {
-    // Glare handling: if both created offers simultaneously, smaller email yields (rolls back) and accepts remote offer
-    var offerCollision = (pc.signalingState !== "stable");
-    var isPolite = (myEm < otherEm);
-    if (offerCollision && !isPolite) {
-      // Wait briefly if impolite side is mid-negotiation so polite side's offer isn't lost
+    if (pc.signalingState !== "stable") {
       setTimeout(function() {
-        if (pc && pc.signalingState === "stable") {
+        if (chaupalSocialState.activeCallDocId === callId) {
           handleIncomingSignalDoc(callId, sig, isCaller);
         }
-      }, 250);
+      }, 220);
       return;
     }
     chaupalSocialState.lastAppliedOfferTs[lk] = offerTs;
-    var prepPromise = offerCollision
-      ? pc.setLocalDescription({ type: "rollback" }).catch(function() {})
-      : Promise.resolve();
 
-    prepPromise.then(function() {
-      return pc.setRemoteDescription(new RTCSessionDescription(sig.offer));
-    }).then(function() {
-      if (chaupalSocialState.localStream && pc.getSenders) {
-        var senders = pc.getSenders();
-        chaupalSocialState.localStream.getTracks().forEach(function(tr) {
-          var hasTr = senders.some(function(s) { return s.track && s.track.id === tr.id; });
-          if (!hasTr) {
-            try { pc.addTrack(tr, chaupalSocialState.localStream); } catch (e) {}
-          }
+    var ensureStreamThenAnswer = function() {
+      var needStream = !chaupalSocialState.localStream;
+      var streamProm = needStream && typeof acquireCallMediaStream === "function"
+        ? acquireCallMediaStream(chaupalSocialState.callType || "video").then(function(st) {
+            if (st && !chaupalSocialState.localStream) chaupalSocialState.localStream = st;
+            return chaupalSocialState.localStream;
+          }).catch(function() { return chaupalSocialState.localStream; })
+        : Promise.resolve(chaupalSocialState.localStream);
+
+      return streamProm.then(function(locSt) {
+        if (locSt && pc.getSenders) {
+          var senders = pc.getSenders();
+          locSt.getTracks().forEach(function(tr) {
+            var hasTr = senders.some(function(s) { return s.track && s.track.id === tr.id; });
+            if (!hasTr) {
+              try { pc.addTrack(tr, locSt); } catch (e) {}
+            }
+          });
+          applyVideoSenderBitrateCap(pc);
+        }
+        return pc.setRemoteDescription(new RTCSessionDescription(sig.offer));
+      }).then(function() {
+        flushQueuedIceCandidates(otherEm, pc);
+        return pc.createAnswer();
+      }).then(function(ans) {
+        return pc.setLocalDescription(ans).then(function() {
+          if (!sigCol) return;
+          return sigCol.doc(legDocId).set({
+            legKey: lk,
+            fromEmail: fromEm,
+            toEmail: toEm,
+            answer: { type: ans.type, sdp: ans.sdp },
+            answeredAt: Date.now()
+          }, { merge: true });
         });
-        applyVideoSenderBitrateCap(pc);
-      }
-      flushQueuedIceCandidates(otherEm, pc);
-      return pc.createAnswer();
-    }).then(function(ans) {
-      return pc.setLocalDescription(ans).then(function() {
-        if (!sigCol) return;
-        return sigCol.doc(legDocId).set({
-          legKey: lk,
-          fromEmail: fromEm,
-          toEmail: toEm,
-          answer: { type: ans.type, sdp: ans.sdp },
-          answeredAt: Date.now()
-        }, { merge: true });
+      }).then(function() {
+        if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
+        stopOutgoingRingTone();
+        attachMediaToDom();
+      }).catch(function() {
+        chaupalSocialState.lastAppliedOfferTs[lk] = 0;
       });
-    }).then(function() {
-      if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
-      stopOutgoingRingTone();
-      attachMediaToDom();
-    }).catch(function() {
-      chaupalSocialState.lastAppliedOfferTs[lk] = 0;
-    });
+    };
+
+    ensureStreamThenAnswer();
   }
 
   var ansTs = Number(sig.answeredAt || 0);
@@ -7735,7 +7740,6 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
     });
   }
 }
-
 function subscribeToActiveCallDoc(callId, isCaller) {
   if (chaupalSocialState.callUnsubscribe) {
     try { chaupalSocialState.callUnsubscribe(); } catch (e) {}
