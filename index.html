@@ -6351,16 +6351,27 @@ function acceptIncomingCall(explicitCallId, ev) {
       parts.unshift({ email: callerEm, name: latest.callerName || callerEm, status: "connected" });
     }
     var hasMe = false;
+    var myNmNorm = (me.name || "").trim();
     parts = parts.map(function(p) {
-      if ((p.email || "").toLowerCase().trim() === me.email) {
+      var pEm = (p.email || "").toLowerCase().trim();
+      var pNm = (p.name || "").trim();
+      var isNameMatch = !pEm && pNm && myNmNorm && (pNm === myNmNorm || pNm.indexOf(myNmNorm) !== -1 || myNmNorm.indexOf(pNm) !== -1);
+      if (pEm === me.email || isNameMatch) {
         hasMe = true;
-        return Object.assign({}, p, { status: "connected", joinedAt: Date.now() });
+        return Object.assign({}, p, { email: me.email, name: me.name || p.name, status: "connected", joinedAt: Date.now() });
       }
       return p;
     });
     if (!hasMe) {
       parts.push({ email: me.email, name: me.name, status: "connected", joinedAt: Date.now() });
     }
+    var seenPartEmails = {};
+    parts = parts.filter(function(p) {
+      var k = (p.email || "").toLowerCase().trim() || ("nm:" + (p.name || "").trim());
+      if (seenPartEmails[k]) return false;
+      seenPartEmails[k] = true;
+      return true;
+    });
 
     if (chaupalSocialState.activeCallSession) {
       chaupalSocialState.activeCallSession.participants = parts;
@@ -6871,8 +6882,7 @@ function attachMediaToDom() {
     var isPeerAcceptedOrConnected = (peerSt === "connected" || peerSt === "accepted");
     var hasRemoteReceivedTrack = !!(entry && entry.hasRemoteTrack);
 
-    // Only pull remote tracks into stream when peer has actually answered/connected or delivered a remote track
-    if (pcObj && pcObj.getReceivers && (isPeerAcceptedOrConnected || hasRemoteReceivedTrack)) {
+    if (pcObj && pcObj.getReceivers) {
       if (!st) {
         st = new MediaStream();
         remMap[emKey] = { stream: st, name: (entry && entry.name) || emKey, hasRemoteTrack: false };
@@ -6900,7 +6910,7 @@ function attachMediaToDom() {
       : (rawIce === "connected" || rawIce === "completed" ? "checking" : rawIce);
 
     var audList = (st && st.getAudioTracks) ? st.getAudioTracks().filter(function(t) { return t.readyState === "live"; }) : [];
-    if (audList.length > 0 && (isPeerAcceptedOrConnected || hasRemoteReceivedTrack)) {
+    if (audList.length > 0) {
       var audId = "soc-rem-aud-" + emKey.replace(/[^a-zA-Z0-9]/g, "_");
       var audEl = document.getElementById(audId);
       if (!audEl) {
@@ -7782,7 +7792,11 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
       });
     }).then(function() {
       if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
+      if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
       stopOutgoingRingTone();
+      if (typeof renderChaupalSocial === "function" && state.activeTab === "social" && chaupalSocialState.subTab === "call") {
+        renderChaupalSocial();
+      }
       attachMediaToDom();
     }).catch(function() {
       chaupalSocialState.lastAppliedOfferTs[lk] = 0;
@@ -7796,8 +7810,25 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
       pc.setRemoteDescription(new RTCSessionDescription(sig.answer)).then(function() {
         flushQueuedIceCandidates(otherEm, pc);
         if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
-        if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
+        if (chaupalSocialState.activeCallSession) {
+          chaupalSocialState.activeCallSession.status = "connected";
+          var curP = chaupalSocialState.activeCallSession.participants || [];
+          var foundOther = false;
+          curP = curP.map(function(item) {
+            var iEm = (item.email || "").toLowerCase().trim();
+            if (iEm === otherEm || (!iEm && (item.name || "").trim() === otherName)) {
+              foundOther = true;
+              return Object.assign({}, item, { email: otherEm, status: "connected" });
+            }
+            return item;
+          });
+          if (!foundOther) curP.push({ email: otherEm, name: otherName, status: "connected" });
+          chaupalSocialState.activeCallSession.participants = curP;
+        }
         stopOutgoingRingTone();
+        if (typeof renderChaupalSocial === "function" && state.activeTab === "social" && chaupalSocialState.subTab === "call") {
+          renderChaupalSocial();
+        }
         updateCallParticipantsStatusDomOnly();
         attachMediaToDom();
       }).catch(function() {
@@ -7898,7 +7929,17 @@ function subscribeToActiveCallDoc(callId, isCaller) {
     var data = snap.data() || {};
     var me = getCurrentMemberIdentity();
     var myEm = (me && me.email) || "";
-    var parts = Array.isArray(data.participants) ? data.participants : [];
+    var rawParts = Array.isArray(data.participants) ? data.participants : [];
+    var connectedNamesMap = {};
+    rawParts.forEach(function(x) {
+      if ((x.email || "").trim() && (x.status === "connected" || x.status === "accepted")) {
+        connectedNamesMap[(x.name || "").trim()] = true;
+      }
+    });
+    var parts = rawParts.filter(function(x) {
+      if (!(x.email || "").trim() && connectedNamesMap[(x.name || "").trim()]) return false;
+      return true;
+    });
 
     var prevPartsSig = chaupalSocialState.activeCallSession
       ? JSON.stringify((chaupalSocialState.activeCallSession.participants || []).map(function(x) { return x.email + ":" + x.status; }))
@@ -7940,7 +7981,7 @@ function subscribeToActiveCallDoc(callId, isCaller) {
     });
     chaupalSocialState.activeParticipantCount = activeCount;
 
-    var anyConnected = Object.keys(pMap).some(function(k) { return pMap[k] === "connected" || pMap[k] === "accepted"; });
+    var anyConnected = (data.status === "connected") || Object.keys(pMap).some(function(k) { return pMap[k] === "connected" || pMap[k] === "accepted"; });
     if (anyConnected) {
       stopOutgoingRingTone();
       if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
@@ -8517,7 +8558,7 @@ function renderChaupalSocial() {
 
   var subNavHtml =
     "<div class=\"social-subnav\">" +
-      "<button type=\"button\" class=\"social-subbtn " + (chaupalSocialState.subTab === "chat" ? "active" : "") + "\" onclick=\"chaupalSocialState.subTab=\'chat\'; renderChaupalSocial()\">💬 चैट व अनुमति (" + incomingReqs.length + ")</button>" +
+      "<button type=\"button\" class=\"social-subbtn " + (chaupalSocialState.subTab === "chat" ? "active" : "") + "\" onclick=\"chaupalSocialState.subTab=\'chat\'; renderChaupalSocial()\">💬 सीधा चैट (सबके लिए लाइव)</button>" +
       "<button type=\"button\" class=\"social-subbtn " + (chaupalSocialState.subTab === "groups" ? "active" : "") + "\" onclick=\"chaupalSocialState.subTab=\'groups\'; renderChaupalSocial()\">👥 ग्रुप व निमंत्रण (" + myInvites.length + ")</button>" +
       "<button type=\"button\" class=\"social-subbtn " + (chaupalSocialState.subTab === "call" ? "active" : "") + "\" onclick=\"chaupalSocialState.subTab=\'call\'; renderChaupalSocial()\">🎥 कॉन्फ्रेंस कॉल (असीमित)</button>" +
       "<button type=\"button\" class=\"social-subbtn " + (chaupalSocialState.subTab === "privacy" ? "active" : "") + "\" onclick=\"chaupalSocialState.subTab=\'privacy\'; renderChaupalSocial()\">🔒 मेरी अनुमतियाँ</button>" +
@@ -8529,7 +8570,15 @@ function renderChaupalSocial() {
     var activeParts = Array.isArray(cs.participants) ? cs.participants : [];
     var remotePeers = activeParts.filter(function(p) {
       var pEm = (p.email || "").toLowerCase().trim();
-      return pEm && pEm !== me.email;
+      var pNm = (p.name || "").trim();
+      if (pEm) return pEm !== me.email;
+      return pNm && pNm !== me.name;
+    });
+    Object.keys(chaupalSocialState.remoteStreamsMap || {}).forEach(function(kEm) {
+      if (kEm && kEm !== me.email && !remotePeers.some(function(rp) { return (rp.email || "").toLowerCase().trim() === kEm; })) {
+        var rEntry = chaupalSocialState.remoteStreamsMap[kEm];
+        remotePeers.push({ email: kEm, name: (rEntry && rEntry.name) || kEm, status: "connected" });
+      }
     });
 
     var remVideoTilesHtml = "";
