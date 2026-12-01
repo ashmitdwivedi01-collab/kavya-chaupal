@@ -6086,6 +6086,17 @@ var RTC_ICE_CONFIG = {
   bundlePolicy: "max-bundle",
   rtcpMuxPolicy: "require",
   iceServers: [
+    // Public Open Relay credentials are documented for testing/fallback only.
+    // For production, configure your own authenticated TURN credentials in Admin settings.
+    {
+      urls: [
+        "turn:openrelay.metered.ca:80",
+        "turn:openrelay.metered.ca:443",
+        "turn:openrelay.metered.ca:443?transport=tcp"
+      ],
+      username: "openrelayproject",
+      credential: "openrelayproject"
+    },
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" }
   ]
@@ -6647,10 +6658,43 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
     pc.oniceconnectionstatechange = function() {
       var st = pc.iceConnectionState;
       if (st === "connected" || st === "completed") {
+        if (chaupalSocialState._iceCheckingTimers && chaupalSocialState._iceCheckingTimers[pEm]) {
+          clearTimeout(chaupalSocialState._iceCheckingTimers[pEm]);
+          delete chaupalSocialState._iceCheckingTimers[pEm];
+        }
         chaupalSocialState.peerStatusMap[pEm] = "connected";
         chaupalSocialState._iceBadSinceMap = chaupalSocialState._iceBadSinceMap || {};
         delete chaupalSocialState._iceBadSinceMap[pEm];
         stopOutgoingRingTone();
+        attachMediaToDom();
+      } else if (st === "checking") {
+        // "checking" can persist forever on restrictive mobile NATs when
+        // no usable direct candidate pair exists. Try one relay-only rebuild.
+        chaupalSocialState._iceCheckingTimers = chaupalSocialState._iceCheckingTimers || {};
+        if (chaupalSocialState._iceCheckingTimers[pEm]) {
+          clearTimeout(chaupalSocialState._iceCheckingTimers[pEm]);
+        }
+        chaupalSocialState._iceCheckingTimers[pEm] = setTimeout(function() {
+          if (!chaupalSocialState.activeCallSession ||
+              chaupalSocialState.activeCallDocId !== callId ||
+              chaupalSocialState.peerConnectionsMap[pEm] !== pc ||
+              pc.iceConnectionState !== "checking") return;
+          chaupalSocialState.forceRelayPeers = chaupalSocialState.forceRelayPeers || {};
+          if (chaupalSocialState.forceRelayPeers[pEm]) {
+            console.warn("WebRTC ICE still checking after relay retry:", pEm);
+            return;
+          }
+          console.warn("WebRTC ICE checking timeout; retrying with TURN relay:", pEm);
+          chaupalSocialState.forceRelayPeers[pEm] = true;
+          try { pc.close(); } catch (e) {}
+          delete chaupalSocialState.peerConnectionsMap[pEm];
+          if (chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
+          var relayOffer = (roleSide === "caller") || (myEm > pEm);
+          ensureMeshPeerConnection(callId, pEm, peerName, roleSide, relayOffer);
+        }, 9000);
+        if (chaupalSocialState.peerStatusMap[pEm] !== "connected") {
+          chaupalSocialState.peerStatusMap[pEm] = "connecting";
+        }
         attachMediaToDom();
       } else if (st === "failed" || st === "disconnected") {
         chaupalSocialState._iceBadSinceMap = chaupalSocialState._iceBadSinceMap || {};
@@ -6712,6 +6756,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
         candidate: ev.candidate.candidate,
         sdpMid: ev.candidate.sdpMid,
         sdpMLineIndex: ev.candidate.sdpMLineIndex,
+        usernameFragment: ev.candidate.usernameFragment || null,
         createdAt: Date.now()
       }).catch(function() {});
     };
@@ -6790,7 +6835,8 @@ function flushQueuedIceCandidates(peerEmail, pc) {
     pc.addIceCandidate(new RTCIceCandidate({
       candidate: c.candidate,
       sdpMid: c.sdpMid,
-      sdpMLineIndex: c.sdpMLineIndex
+      sdpMLineIndex: c.sdpMLineIndex,
+      usernameFragment: c.usernameFragment || undefined
     })).catch(function(err) { console.warn("Queued ICE candidate rejected:", err && err.name, err && err.message); });
   });
 }
@@ -6937,24 +6983,17 @@ function attachMediaToDom() {
         el.muted = true;
         el.volume = 0; 
       }
-      if (el.paused) {
-        try {
-          var p = el.play();
-          if (p && p.catch) {
-            p.catch(function() {
-              if (el.tagName === "VIDEO") {
-                el.muted = true;
-                el.play().then(function() {
-                  if (aCnt > 0) {
-                    setTimeout(function() {
-                      try { el.muted = false; el.volume = 1.0; } catch (e) {}
-                    }, 250);
-                  }
-                }).catch(function() {});
-              }
-            });
-          }
-        } catch (e) {}
+      // Retry play() after every render/track event. Mobile browsers can reject
+      // autoplay until a real user gesture; retain a diagnostic rather than hide it.
+      try {
+        var playAttempt = el.play();
+        if (playAttempt && playAttempt.catch) {
+          playAttempt.catch(function(playErr) {
+            console.warn("Remote media playback was blocked:", el.id, playErr && playErr.name);
+          });
+        }
+      } catch (playErr) {
+        console.warn("Remote media play() failed:", el.id, playErr && playErr.name);
       }
     }
   });
@@ -7806,8 +7845,8 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
       chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
       pc.setRemoteDescription(new RTCSessionDescription(sig.answer)).then(function() {
         flushQueuedIceCandidates(otherEm, pc);
-        if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
-        if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
+        if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "accepted";
+        if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connecting";
         stopOutgoingRingTone();
         updateCallParticipantsStatusDomOnly();
         attachMediaToDom();
@@ -7816,8 +7855,8 @@ function handleIncomingSignalDoc(callId, sig, isCaller) {
       });
     } else if (pc.signalingState === "stable" && pc.remoteDescription) {
       chaupalSocialState.lastAppliedAnswerTs[lk] = ansTs;
-      if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "connected";
-      if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
+      if (chaupalSocialState.peerStatusMap) chaupalSocialState.peerStatusMap[otherEm] = "accepted";
+      if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connecting";
       stopOutgoingRingTone();
       updateCallParticipantsStatusDomOnly();
       attachMediaToDom();
@@ -7898,7 +7937,8 @@ function subscribeToActiveCallDoc(callId, isCaller) {
           pc.addIceCandidate(new RTCIceCandidate({
             candidate: c.candidate,
             sdpMid: c.sdpMid,
-            sdpMLineIndex: c.sdpMLineIndex
+            sdpMLineIndex: c.sdpMLineIndex,
+            usernameFragment: c.usernameFragment || undefined
           })).catch(function(err) { console.warn("Remote ICE candidate rejected:", err && err.name, err && err.message); });
         } else {
           if (!chaupalSocialState.pendingIceQueue) chaupalSocialState.pendingIceQueue = {};
