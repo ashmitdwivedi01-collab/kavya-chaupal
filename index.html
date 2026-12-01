@@ -6814,8 +6814,8 @@ function attachMediaToDom() {
     var isPeerAcceptedOrConnected = (peerSt === "connected" || peerSt === "accepted");
     var hasRemoteReceivedTrack = !!(entry && entry.hasRemoteTrack);
 
-    // Pull remote audio & video tracks as soon as receivers are present or call is accepted/connected
-    if (pcObj && pcObj.getReceivers) {
+    // Only pull remote tracks into stream when peer has actually answered/connected or delivered a remote track
+    if (pcObj && pcObj.getReceivers && (isPeerAcceptedOrConnected || hasRemoteReceivedTrack)) {
       if (!st) {
         st = new MediaStream();
         remMap[emKey] = { stream: st, name: (entry && entry.name) || emKey, hasRemoteTrack: false };
@@ -6823,7 +6823,9 @@ function attachMediaToDom() {
       pcObj.getReceivers().forEach(function(rcv) {
         if (rcv && rcv.track && rcv.track.readyState === "live") {
           rcv.track.enabled = true;
-          remMap[emKey].hasRemoteTrack = true;
+          if (!rcv.track.muted) {
+            remMap[emKey].hasRemoteTrack = true;
+          }
           if (st.getTracks().indexOf(rcv.track) === -1) {
             try { st.addTrack(rcv.track); } catch (e) {}
           }
@@ -6831,8 +6833,8 @@ function attachMediaToDom() {
       });
     }
 
-    var liveAudTracks = (st && st.getAudioTracks) ? st.getAudioTracks().filter(function(t) { return t.readyState === "live" && !t.muted; }) : [];
-    var liveVidTracks = (st && st.getVideoTracks) ? st.getVideoTracks().filter(function(t) { return t.readyState === "live" && !t.muted; }) : [];
+    var liveAudTracks = (st && st.getAudioTracks) ? st.getAudioTracks().filter(function(t) { return t.readyState === "live"; }) : [];
+    var liveVidTracks = (st && st.getVideoTracks) ? st.getVideoTracks().filter(function(t) { return t.readyState === "live"; }) : [];
     var aCnt = (isPeerAcceptedOrConnected || (entry && entry.hasRemoteTrack)) ? liveAudTracks.length : 0;
     var vCnt = (isPeerAcceptedOrConnected || (entry && entry.hasRemoteTrack)) ? liveVidTracks.length : 0;
     var rawIce = (pcObj && (pcObj.iceConnectionState || pcObj.connectionState)) || "new";
@@ -7432,30 +7434,16 @@ function listenForIncomingCalls(myEmail) {
         if (chaupalSocialState.activeCallSession && chaupalSocialState.activeCallDocId === d.id) {
           chaupalSocialState.activeCallSession.participants = parts;
           var pMap = chaupalSocialState.peerStatusMap || {};
-          var statusChanged = false;
           parts.forEach(function(p) {
             var pEm = (p.email || "").toLowerCase().trim();
             if (pEm && pEm !== em) {
-              var nextSt = (d.status === "connected" && (!p.status || p.status === "ringing")) ? "connected" : (p.status || pMap[pEm] || "ringing");
-              if (pMap[pEm] !== nextSt) {
-                pMap[pEm] = nextSt;
-                statusChanged = true;
-              }
-              if (nextSt === "accepted" || nextSt === "connected") {
-                stopOutgoingRingTone();
-                var createdOrExisting = ensureMeshPeerConnection(d.id, pEm, p.name || pEm, "member", em > pEm);
-                if (createdOrExisting && createdOrExisting.signalingState === "stable" && (em > pEm)) {
-                  // Make sure offer/tracks are active
-                  try {
-                    if (typeof attachMediaToDom === "function") attachMediaToDom();
-                  } catch (e) {}
-                }
+              if (p.status) pMap[pEm] = p.status;
+              else if (!pMap[pEm]) pMap[pEm] = "ringing";
+              if (p.status === "accepted" || p.status === "connected") {
+                ensureMeshPeerConnection(d.id, pEm, p.name || pEm, "member", em > pEm);
               }
             }
           });
-          if (statusChanged && state.activeTab === "social" && chaupalSocialState.subTab === "call") {
-            try { renderChaupalSocial(); } catch (e) {}
-          }
           if (d.status === "ended") {
             cleanupWebRtcCall(true);
             renderChaupalSocial();
@@ -17093,15 +17081,21 @@ function renderStudioPane() {
     }
     if (_compCtx) {
       try {
-        var cleanCtxFilter = (cssVal && cssVal !== "none") ? cssVal.replace(/drop-shadow\([^)]*\)/g, "").trim() : "none";
-        _compCtx.filter = cleanCtxFilter || "none";
+        var cleanFilter = (cssVal && cssVal !== "none") ? cssVal.replace(/drop-shadow\([^)]*\)/g, "").trim() : "none";
+        _compCtx.filter = cleanFilter || "none";
       } catch (e) {
         try { _compCtx.filter = "none"; } catch (e2) {}
       }
     }
-    if (st.isStudioRecording && (!_mediaRecorder || _mediaRecorder.state === "inactive") && st.cameraStream) {
-      try { startLiveRecording(st.cameraStream); } catch (e) {}
-    }
+    // Keep active recorder running seamlessly across filter switches
+    try {
+      if (_mediaRecorder && _mediaRecorder.state === "paused" && typeof _mediaRecorder.resume === "function") {
+        _mediaRecorder.resume();
+      }
+      if (st.liveRecorder && st.liveRecorder.state === "paused" && typeof st.liveRecorder.resume === "function") {
+        st.liveRecorder.resume();
+      }
+    } catch (eRec) {}
     var drawer = document.getElementById("studio-filter-drawer");
     if (drawer) {
       drawer.querySelectorAll("[data-filter-id]").forEach(function(btn) {
@@ -17582,7 +17576,7 @@ function renderStudioPane() {
           return;
         }
         var nowMs = ts || performance.now();
-        if (!_compLastDrawMs || (nowMs - _compLastDrawMs) >= (_frameIntervalMs * 0.65)) {
+        if (!_compLastDrawMs || (nowMs - _compLastDrawMs) >= (_frameIntervalMs * 0.85)) {
           _compLastDrawMs = nowMs;
           try { drawCompositorFrame(); } catch (e) {}
         }
@@ -17631,13 +17625,8 @@ function renderStudioPane() {
   function startLiveRecording(camStream) {
     if (typeof MediaRecorder === "undefined") return;
     var st = ensureStudioState();
-    if (camStream) connectMicToMasterMixer(camStream);
-    if (_mediaRecorder && (_mediaRecorder.state === "recording" || _mediaRecorder.state === "paused")) {
-      if (_mediaRecorder.state === "paused" && _mediaRecorder.resume) {
-        try { _mediaRecorder.resume(); } catch (e) {}
-      }
-      return;
-    }
+    connectMicToMasterMixer(camStream);
+    if (_mediaRecorder && _mediaRecorder.state === "recording") return;
 
     _recordedChunks = [];
     _lastRecordedBlob = null;
