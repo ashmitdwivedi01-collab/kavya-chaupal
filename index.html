@@ -6078,41 +6078,16 @@ var chaupalSocialState = {
   fullScreenMode: false
 };
 
+// WebRTC call ICE. Configure authenticated TURN credentials in Admin/Conference
+// settings (turnServers/custom TURN); never ship long-lived credentials in HTML.
 var RTC_ICE_CONFIG = {
-  iceCandidatePoolSize: 16,
+  iceCandidatePoolSize: 4,
   iceTransportPolicy: "all",
   bundlePolicy: "max-bundle",
   rtcpMuxPolicy: "require",
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-    { urls: "stun:stun2.l.google.com:19302" },
-    { urls: "stun:stun3.l.google.com:19302" },
-    { urls: "stun:stun4.l.google.com:19302" },
-    { urls: "stun:stun.cloudflare.com:3478" },
-    { urls: "stun:stun.stunprotocol.org:3478" },
-    { urls: "stun:stun.services.mozilla.com:3478" },
-    { urls: "stun:stun.relay.metered.ca:80" },
-    {
-      urls: "turn:global.relay.metered.ca:80",
-      username: "e8dd65b92f62d3e365b807c9",
-      credential: "3k/8+x+5+2+8+9"
-    },
-    {
-      urls: "turn:global.relay.metered.ca:80?transport=tcp",
-      username: "e8dd65b92f62d3e365b807c9",
-      credential: "3k/8+x+5+2+8+9"
-    },
-    {
-      urls: "turn:global.relay.metered.ca:443",
-      username: "e8dd65b92f62d3e365b807c9",
-      credential: "3k/8+x+5+2+8+9"
-    },
-    {
-      urls: "turns:global.relay.metered.ca:443?transport=tcp",
-      username: "e8dd65b92f62d3e365b807c9",
-      credential: "3k/8+x+5+2+8+9"
-    }
+    { urls: "stun:stun.cloudflare.com:3478" }
   ]
 };
 
@@ -6164,6 +6139,8 @@ function startChaupalCallSession(modeType, targetLabel, calleeEmailArg, calleeNa
   chaupalSocialState.isCamOff = false;
   chaupalSocialState.peerConnectionsMap = {};
   chaupalSocialState.remoteStreamsMap = {};
+  chaupalSocialState.remoteAudioStreamsMap = {};
+  chaupalSocialState.forceRelayPeers = {};
   chaupalSocialState.peerStatusMap = {};
   chaupalSocialState._sentOfferLegs = {};
   if (tEmail) chaupalSocialState.peerStatusMap[tEmail] = "ringing";
@@ -6284,6 +6261,8 @@ function acceptIncomingCall(explicitCallId, ev) {
   chaupalSocialState.isCamOff = false;
   chaupalSocialState.peerConnectionsMap = {};
   chaupalSocialState.remoteStreamsMap = {};
+  chaupalSocialState.remoteAudioStreamsMap = {};
+  chaupalSocialState.forceRelayPeers = {};
   chaupalSocialState.peerStatusMap = {};
   chaupalSocialState._sentOfferLegs = {};
   initParts.forEach(function(p) {
@@ -6587,7 +6566,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
   var isNewlyCreated = false;
   if (!pc) {
     isNewlyCreated = true;
-    pc = new RTCPeerConnection(getEffectiveRtcIceConfig());
+    pc = new RTCPeerConnection(getEffectiveRtcIceConfig(Boolean(chaupalSocialState.forceRelayPeers && chaupalSocialState.forceRelayPeers[pEm])));
     chaupalSocialState.peerConnectionsMap[pEm] = pc;
     var remStream = new MediaStream();
     chaupalSocialState.remoteStreamsMap[pEm] = { stream: remStream, name: peerName || pEm };
@@ -6641,14 +6620,27 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
         try { if (typeof pc.restartIce === "function") pc.restartIce(); } catch (err) {
           console.warn("ICE restart error:", err);
         }
-        var waitMs = (st === "failed") ? 600 : 1800;
+        var waitMs = (st === "failed") ? 900 : 2600;
         setTimeout(function() {
           if (!chaupalSocialState.activeCallSession || chaupalSocialState.activeCallDocId !== callId) return;
-          if ((pc.iceConnectionState === "disconnected" || pc.iceConnectionState === "failed") && pc.signalingState === "stable") {
-            var shouldOffer = (roleSide === "caller") || (myEm > pEm);
-            if (shouldOffer && chaupalSocialState._sentOfferLegs) {
-              delete chaupalSocialState._sentOfferLegs[legKey];
+          if (pc.iceConnectionState === "failed") {
+            // A failed direct ICE path is rebuilt once using TURN relay candidates.
+            chaupalSocialState.forceRelayPeers = chaupalSocialState.forceRelayPeers || {};
+            if (!chaupalSocialState.forceRelayPeers[pEm]) {
+              chaupalSocialState.forceRelayPeers[pEm] = true;
+              try { pc.close(); } catch (e) {}
+              delete chaupalSocialState.peerConnectionsMap[pEm];
+              if (chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
+              var shouldOfferRelay = (roleSide === "caller") || (myEm > pEm);
+              ensureMeshPeerConnection(callId, pEm, peerName, roleSide, shouldOfferRelay);
+            } else if (pc.signalingState === "stable") {
+              var shouldOffer = (roleSide === "caller") || (myEm > pEm);
+              if (shouldOffer && chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
+              ensureMeshPeerConnection(callId, pEm, peerName, roleSide, shouldOffer);
             }
+          } else if (pc.iceConnectionState === "disconnected" && pc.signalingState === "stable") {
+            var shouldOffer = (roleSide === "caller") || (myEm > pEm);
+            if (shouldOffer && chaupalSocialState._sentOfferLegs) delete chaupalSocialState._sentOfferLegs[legKey];
             ensureMeshPeerConnection(callId, pEm, peerName, roleSide, shouldOffer);
           }
         }, waitMs);
@@ -6854,10 +6846,25 @@ function attachMediaToDom() {
         audEl.style.display = "none";
         document.body.appendChild(audEl);
       }
-      var audOnlyStream = new MediaStream(audList);
-      if (audEl.srcObject !== audOnlyStream) {
-        audEl.srcObject = audOnlyStream;
+      // Keep a stable audio MediaStream/element. Replacing srcObject on every
+      // UI refresh restarts playback and causes audible gaps/stutter.
+      chaupalSocialState.remoteAudioStreamsMap = chaupalSocialState.remoteAudioStreamsMap || {};
+      var audOnlyStream = chaupalSocialState.remoteAudioStreamsMap[emKey];
+      if (!audOnlyStream) {
+        audOnlyStream = new MediaStream();
+        chaupalSocialState.remoteAudioStreamsMap[emKey] = audOnlyStream;
       }
+      audList.forEach(function(track) {
+        if (audOnlyStream.getTracks().indexOf(track) === -1) {
+          try { audOnlyStream.addTrack(track); } catch (e) {}
+        }
+      });
+      audOnlyStream.getTracks().forEach(function(track) {
+        if (track.readyState === "ended") {
+          try { audOnlyStream.removeTrack(track); } catch (e) {}
+        }
+      });
+      if (audEl.srcObject !== audOnlyStream) audEl.srcObject = audOnlyStream;
       audEl.muted = false;
       audEl.volume = 1.0;
       try { audEl.play().catch(function() {}); } catch (e) {}
@@ -6884,11 +6891,10 @@ function attachMediaToDom() {
         el.muted = false;
         el.volume = 1.0;
       } else if (el.tagName === "VIDEO") {
-        // Keep video unmuted when audio track is present so voice plays seamlessly alongside video
-        if (aCnt > 0) {
-          el.muted = false;
-          el.volume = 1.0;
-        }
+        // Audio is played by the dedicated per-peer audio element above.
+        // Muting the video tile prevents doubled/phasey audio and echo.
+        el.muted = true;
+        el.volume = 0; 
       }
       if (el.paused) {
         try {
@@ -7068,7 +7074,8 @@ function getChaupalNetworkProfile(participantCount) {
       width: 256,
       height: 144,
       fps: 10,
-      disableVideoForAudioPriority: (pCount > 2 || eff === "slow-2g" || eff === "2g" || saveData)
+      // Keep camera track alive; sender bitrate/resolution adapt instead of disabling video.
+      disableVideoForAudioPriority: false
     };
   }
 
@@ -7118,6 +7125,20 @@ function autoTuneChaupalCallSession() {
   if (!chaupalSocialState || !chaupalSocialState.activeCallSession) return;
   syncChaupalMediaQualityAcrossPeers();
   if (typeof attachMediaToDom === "function") attachMediaToDom();
+}
+if (!window._chaupalCallNetworkEventsBound) {
+  window._chaupalCallNetworkEventsBound = true;
+  var _chaupalNetworkTune = function() {
+    if (chaupalSocialState && chaupalSocialState.activeCallSession) {
+      syncChaupalMediaQualityAcrossPeers();
+      if (typeof triggerChaupalIceRecovery === "function") triggerChaupalIceRecovery();
+    }
+  };
+  try {
+    var _callConn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (_callConn && _callConn.addEventListener) _callConn.addEventListener("change", _chaupalNetworkTune);
+    window.addEventListener("online", _chaupalNetworkTune);
+  } catch (e) {}
 }
 
 function syncChaupalMediaQualityAcrossPeers() {
@@ -7193,9 +7214,8 @@ function applyVideoSenderBitrateCap(pc) {
         params.encodings[0].maxBitrate = maxBitrate;
         params.encodings[0].maxFramerate = maxFps;
         params.degradationPreference = "maintain-framerate";
-        if (isVerySlowNet && net === "auto" && !chaupalSocialState.isCamOff) {
-          sender.track.enabled = false;
-        }
+        // Do not disable the camera based only on an estimated connection type.
+        // WebRTC congestion control + low bitrate keeps video present when possible.
         sender.setParameters(params).catch(function(err) {
           console.warn("Video sender parameter update warning:", err);
         });
@@ -7270,13 +7290,13 @@ function acquireCallMediaStream(modeType) {
     if (net === "uhd" && !isSlowNet) {
       videoConstraint = { width: { ideal: 960, max: 1280 }, height: { ideal: 540, max: 720 }, frameRate: { ideal: 24, max: 24 }, facingMode: "user" };
     } else if (net === "low_data" || isSlowNet) {
-      videoConstraint = { width: { ideal: 320, max: 426 }, height: { ideal: 240, max: 240 }, frameRate: { ideal: 12, max: 15 }, facingMode: "user" };
+      videoConstraint = { width: { ideal: 320, max: 426 }, height: { ideal: 180, max: 240 }, frameRate: { ideal: 12, max: 15 }, facingMode: "user" };
     } else {
       videoConstraint = { width: { ideal: 480, max: 640 }, height: { ideal: 360, max: 480 }, frameRate: { ideal: 15, max: 20 }, facingMode: "user" };
     }
   }
   var constraints = {
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 24000 },
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: { ideal: 1 } },
     video: videoConstraint
   };
   return navigator.mediaDevices.getUserMedia(constraints).catch(function() {
@@ -7535,14 +7555,27 @@ function cleanupWebRtcCall(keepCallDocAlive) {
       }
     });
   }
+  if (chaupalSocialState.remoteAudioStreamsMap) {
+    Object.keys(chaupalSocialState.remoteAudioStreamsMap).forEach(function(k) {
+      var audioStream = chaupalSocialState.remoteAudioStreamsMap[k];
+      if (audioStream && audioStream.getTracks) {
+        try { audioStream.getTracks().forEach(function(track) { track.stop(); }); } catch (e) {}
+      }
+      var audioEl = document.getElementById("soc-rem-aud-" + k.replace(/[^a-zA-Z0-9]/g, "_"));
+      if (audioEl) { audioEl.pause(); audioEl.srcObject = null; audioEl.remove(); }
+    });
+  }
   if (chaupalSocialState.localStream && chaupalSocialState.localStream.getTracks) {
     try { chaupalSocialState.localStream.getTracks().forEach(function(tr) { tr.stop(); }); } catch (e) {}
   }
+  chaupalSocialState.remoteAudioStreamsMap = {};
   chaupalSocialState.localStream = null;
   chaupalSocialState.remoteStream = null;
   chaupalSocialState.peerConnection = null;
   chaupalSocialState.peerConnectionsMap = {};
   chaupalSocialState.remoteStreamsMap = {};
+  chaupalSocialState.remoteAudioStreamsMap = {};
+  chaupalSocialState.forceRelayPeers = {};
   chaupalSocialState.peerStatusMap = {};
   chaupalSocialState.processedCandidatesMap = {};
   chaupalSocialState.pendingIceQueue = {};
@@ -12862,8 +12895,8 @@ window.addEventListener("beforeunload", function() {
       "<div style='font-weight:700; font-size:14.5px; color:#F7DC8B; margin-bottom:4px;'>🔔 फ़ोन रिंग व कॉल नोटिफिकेशन चालू करें</div>" +
       "<div style='font-size:12.5px; line-height:1.5; margin-bottom:10px;'>आने वाली कॉल की रिंग व अलर्ट सीधे आपके फ़ोन पर पाने के लिए नोटिफिकेशन अनुमति ऑन करें।</div>" +
       "<div style='display:flex; gap:8px; justify-content:flex-end;'>" +
-        "<button type='button' class='sm-btn' onclick='var el=document.getElementById("kc-ring-perm-popup"); if(el)el.remove();'>बाद में</button>" +
-        "<button type='button' class='action-btn gold' style='padding:7px 14px; font-size:12.5px;' onclick='if(typeof enableDevicePushNotifications==="function"){enableDevicePushNotifications();} var el=document.getElementById("kc-ring-perm-popup"); if(el)el.remove();'>🔔 अभी ऑन करें</button>" +
+        "<button type='button' class='sm-btn' onclick='var el=document.getElementById(\"kc-ring-perm-popup\"); if(el)el.remove();'>बाद में</button>" +
+        "<button type='button' class='action-btn gold' style='padding:7px 14px; font-size:12.5px;' onclick='if(typeof enableDevicePushNotifications===\"function\"){enableDevicePushNotifications();} var el=document.getElementById(\"kc-ring-perm-popup\"); if(el)el.remove();'>🔔 अभी ऑन करें</button>" +
       "</div>";
     document.body.appendChild(div);
   };
@@ -12961,7 +12994,7 @@ window.addEventListener("beforeunload", function() {
         ringBar.style.cssText = "margin-bottom:10px; padding:10px 13px; border-radius:14px; background:var(--gold-soft); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;";
         ringBar.innerHTML =
           "<span style='font-size:12.5px; font-weight:700;'>🔔 फ़ोन पर सीधे रिंग व कॉल अलर्ट पाने के लिए नोटिफिकेशन चालू करें</span>" +
-          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications==="function")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
+          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications===\"function\")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
         body.insertBefore(ringBar, body.firstChild);
       }
 
@@ -12975,7 +13008,7 @@ window.addEventListener("beforeunload", function() {
           rejoinDiv.style.cssText = "margin-bottom:12px; padding:13px 15px; border-radius:16px; background:var(--bg-elevated); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;";
           rejoinDiv.innerHTML =
             "<div><div style='font-weight:700; font-size:14px;'>आप इस कॉल से लेफ्ट हुए थे</div><div style='font-size:12px; color:var(--text-muted);'>" + (og.targetLabel || "सक्रिय कॉन्फ्रेंस कॉल") + "</div></div>" +
-            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='if(typeof rejoinConferenceCall==="function")rejoinConferenceCall("" + og.id + "", false)'>🔄 दोबारा कॉल से जुड़ें</button>";
+            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='rejoinConferenceCall(this.dataset.callId,false)' data-call-id='" + og.id + "'>🔄 दोबारा कॉल से जुड़ें</button>";
           body.insertBefore(rejoinDiv, body.firstChild);
         }
       }
@@ -13989,7 +14022,7 @@ window.addEventListener("beforeunload", function() {
         ringBar.style.cssText = "margin-bottom:10px; padding:10px 13px; border-radius:14px; background:var(--gold-soft); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;";
         ringBar.innerHTML =
           "<span style='font-size:12.5px; font-weight:700;'>🔔 फ़ोन पर सीधे रिंग व कॉल अलर्ट पाने के लिए नोटिफिकेशन चालू करें</span>" +
-          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications==="function")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
+          "<button type='button' class='action-btn gold' style='padding:6px 12px; font-size:12px;' onclick='if(typeof enableDevicePushNotifications===\"function\")enableDevicePushNotifications();'>🔔 ऑन करें</button>";
         body.insertBefore(ringBar, body.firstChild);
       }
 
@@ -14003,7 +14036,7 @@ window.addEventListener("beforeunload", function() {
           rejoinDiv.style.cssText = "margin-bottom:12px; padding:13px 15px; border-radius:16px; background:var(--bg-elevated); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;";
           rejoinDiv.innerHTML =
             "<div><div style='font-weight:700; font-size:14px;'>आप इस कॉल से लेफ्ट हुए थे</div><div style='font-size:12px; color:var(--text-muted);'>" + (og.targetLabel || "सक्रिय कॉन्फ्रेंस कॉल") + "</div></div>" +
-            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='if(typeof rejoinConferenceCall==="function")rejoinConferenceCall("" + og.id + "", false)'>🔄 दोबारा कॉल से जुड़ें</button>";
+            "<button type='button' class='action-btn primary' style='padding:8px 14px; font-size:12.5px;' onclick='rejoinConferenceCall(this.dataset.callId,false)' data-call-id='" + og.id + "'>🔄 दोबारा कॉल से जुड़ें</button>";
           body.insertBefore(rejoinDiv, body.firstChild);
         }
       }
@@ -15788,9 +15821,7 @@ window.addEventListener("beforeunload", function() {
     if (!sdp || typeof sdp !== "string") return sdp;
     var kbps = maxKbps || 6500;
     try {
-      return sdp.replace(/(m=video[^
-]*
-)/g, function(match) {
+      return sdp.replace(/(m=video[^\r\n]*\r\n)/g, function(match) {
         return match + "b=AS:" + kbps + "\r\n";
       });
     } catch (e) {
@@ -16142,7 +16173,7 @@ window.addEventListener("beforeunload", function() {
             "<div style='font-size:14px; font-weight:800; color:#FFFDF7;'>" + String(st.liveTitle || "काव्य चौपाल — सजीव काव्य प्रसारण").replace(/</g,"&lt;") + "</div>" +
             "<div style='font-size:11.5px; color:#F7DC8B; margin-top:3px;'>प्लेटफ़ॉर्म: " + String(st.platform || "काव्य चौपाल ऐप लाइव").replace(/</g,"&lt;") + "</div>" +
             "<div style='font-size:11px; color:rgba(255,249,236,0.82); margin-top:6px; max-width:300px;'>" + st.mediaStatusText.replace(/</g,"&lt;") + "</div>" +
-            "<button type='button' class='sm-btn' style='margin-top:8px;' onclick='if(typeof startChaupalStudioLive==="function")startChaupalStudioLive(false);'>🔄 कैमरा पुनः प्रयास करें</button>";
+            "<button type='button' class='sm-btn' style='margin-top:8px;' onclick='startChaupalStudioLive(false);'>🔄 कैमरा पुनः प्रयास करें</button>";
           stBox.appendChild(fc);
         }
       });
@@ -19411,7 +19442,7 @@ function renderStudioPane() {
           "<p style=\"font-size:13px; color:var(--text-muted); margin:0 0 12px;\">स्टूडियो कक्ष खोलने में अस्थायी बाधा आई — नीचे बटन दबाकर स्टूडियो या लाइव तुरंत शुरू करें:</p>" +
           "<div style=\"display:flex; gap:8px; flex-wrap:wrap;\">" +
             "<button type=\"button\" class=\"action-btn gold\" onclick=\"window.openChaupalStudioNow()\">🔄 स्टूडियो फिर खोलें</button>" +
-            "<button type=\"button\" class=\"action-btn primary\" onclick=\"if(typeof window.startChaupalStudioLive==='function')window.startChaupalStudioLive();\">🔴 लाइव शुरू करें</button>" +
+            "<button type='button' class='sm-btn' style='margin-top:8px;' onclick='startChaupalStudioLive(false);'>🔄 कैमरा पुनः प्रयास करें</button>";
             "<button type=\"button\" class=\"action-btn\" onclick=\"if(typeof window.restoreManchGridAndTabs==='function')window.restoreManchGridAndTabs(); if(typeof setManchSub==='function')setManchSub('events');\">← मंच पर लौटें</button>" +
           "</div>" +
         "</div>";
