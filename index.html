@@ -6080,25 +6080,45 @@ var chaupalSocialState = {
 
 // WebRTC call ICE. Configure authenticated TURN credentials in Admin/Conference
 // settings (turnServers/custom TURN); never ship long-lived credentials in HTML.
+// Restore TURN endpoints from the user's original call configuration.
+// These credentials are visible in client HTML; rotate them and use short-lived
+// TURN credentials from a token endpoint for production.
 var RTC_ICE_CONFIG = {
-  iceCandidatePoolSize: 4,
+  iceCandidatePoolSize: 8,
   iceTransportPolicy: "all",
   bundlePolicy: "max-bundle",
   rtcpMuxPolicy: "require",
   iceServers: [
-    // Public Open Relay credentials are documented for testing/fallback only.
-    // For production, configure your own authenticated TURN credentials in Admin settings.
-    {
-      urls: [
-        "turn:openrelay.metered.ca:80",
-        "turn:openrelay.metered.ca:443",
-        "turn:openrelay.metered.ca:443?transport=tcp"
-      ],
-      username: "openrelayproject",
-      credential: "openrelayproject"
-    },
+
     { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun.cloudflare.com:3478" }
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun2.l.google.com:19302" },
+    { urls: "stun:stun3.l.google.com:19302" },
+    { urls: "stun:stun4.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+    { urls: "stun:stun.stunprotocol.org:3478" },
+    { urls: "stun:stun.services.mozilla.com:3478" },
+    { urls: "stun:stun.relay.metered.ca:80" },
+    {
+      urls: "turn:global.relay.metered.ca:80",
+      username: "e8dd65b92f62d3e365b807c9",
+      credential: "3k/8+x+5+2+8+9"
+    },
+    {
+      urls: "turn:global.relay.metered.ca:80?transport=tcp",
+      username: "e8dd65b92f62d3e365b807c9",
+      credential: "3k/8+x+5+2+8+9"
+    },
+    {
+      urls: "turn:global.relay.metered.ca:443",
+      username: "e8dd65b92f62d3e365b807c9",
+      credential: "3k/8+x+5+2+8+9"
+    },
+    {
+      urls: "turns:global.relay.metered.ca:443?transport=tcp",
+      username: "e8dd65b92f62d3e365b807c9",
+      credential: "3k/8+x+5+2+8+9"
+    }
   ]
 };
 
@@ -6118,6 +6138,7 @@ function getCallCandidatesColRef(callId) {
 }
 
 function startChaupalCallSession(modeType, targetLabel, calleeEmailArg, calleeNameArg) {
+  unlockChaupalCallPlayback();
   var me = getCurrentMemberIdentity();
   if (!me) {
     showToast("कॉल शुरू करने के लिए कृपया पहले लॉगिन करें 🔐");
@@ -6229,6 +6250,7 @@ function startChaupalCallSession(modeType, targetLabel, calleeEmailArg, calleeNa
 
 function acceptIncomingCall(explicitCallId, ev) {
   if (ev && ev.stopPropagation) ev.stopPropagation();
+  unlockChaupalCallPlayback();
   var inc = chaupalSocialState.incomingCallDoc || chaupalSocialState.ongoingConferenceDoc || null;
   var me = getCurrentMemberIdentity();
   if (!me) {
@@ -6736,6 +6758,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
 
     pc.onconnectionstatechange = function() {
       var cst = pc.connectionState;
+      console.info("CALL PEER CONNECTION STATE", {callId: callId, peer: pEm, connection: cst, ice: pc.iceConnectionState, signaling: pc.signalingState, localTracks: pc.getSenders().map(function(x){return x.track ? x.track.kind + ":" + x.track.readyState + ":" + x.track.enabled : "sender-empty";}), remoteTracks: pc.getReceivers().map(function(x){return x.track ? x.track.kind + ":" + x.track.readyState + ":muted=" + x.track.muted : "receiver-empty";})});
       if (cst === "connected") {
         chaupalSocialState.peerStatusMap[pEm] = "connected";
         stopOutgoingRingTone();
@@ -6758,7 +6781,13 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
         sdpMLineIndex: ev.candidate.sdpMLineIndex,
         usernameFragment: ev.candidate.usernameFragment || null,
         createdAt: Date.now()
-      }).catch(function() {});
+      }).catch(function(err) {
+        console.error("CALL ICE CANDIDATE WRITE FAILED", {callId: callId, peer: pEm, code: err && err.code, message: err && err.message});
+        if (typeof showToast === "function") showToast("कॉल नेटवर्क सिग्नल नहीं भेज सका: " + ((err && err.code) || "Firestore अनुमति/नेटवर्क"));
+      });
+    };
+    pc.onicecandidateerror = function(ev) {
+      console.error("CALL ICE SERVER ERROR", {peer: pEm, url: ev.url, code: ev.errorCode, text: ev.errorText, address: ev.address, port: ev.port});
     };
   }
 
@@ -6929,6 +6958,8 @@ function attachMediaToDom() {
         audEl = document.createElement("audio");
         audEl.id = audId;
         audEl.autoplay = true;
+        audEl.setAttribute("autoplay", "");
+        audEl.setAttribute("playsinline", "");
         audEl.playsInline = true;
         audEl.style.display = "none";
         document.body.appendChild(audEl);
@@ -7025,6 +7056,7 @@ function toggleCallFullScreen() {
 }
 
 function forceRefreshRemoteMedia() {
+  unlockChaupalCallPlayback();
   var callId = chaupalSocialState.activeCallDocId;
   var me = getCurrentMemberIdentity();
   var myEm = (me && me.email) || "";
@@ -7355,6 +7387,19 @@ if (typeof window !== "undefined") {
     if (!document.hidden && chaupalSocialState.activeCallSession) {
       triggerChaupalIceRecovery();
     }
+  });
+}
+
+function unlockChaupalCallPlayback() {
+  try {
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      if (!window.__chaupalCallAudioContext) window.__chaupalCallAudioContext = new Ctx();
+      if (window.__chaupalCallAudioContext.state === "suspended") window.__chaupalCallAudioContext.resume().catch(function(e){console.warn("Call AudioContext resume blocked", e);});
+    }
+  } catch (e) { console.warn("Call audio unlock failed", e); }
+  document.querySelectorAll("audio[id^='soc-rem-aud-'], video[id^='soc-rem-vid-']").forEach(function(el) {
+    try { var p = el.play(); if (p && p.catch) p.catch(function(e){console.warn("Call playback still blocked after user gesture", el.id, e && e.name);}); } catch(e) {}
   });
 }
 
@@ -7910,7 +7955,10 @@ function subscribeToActiveCallDoc(callId, isCaller) {
       snap.forEach(function(doc) {
         handleIncomingSignalDoc(callId, doc.data() || {}, isCaller);
       });
-    }, function() {});
+    }, function(err) {
+      console.error("CALL SDP SIGNAL LISTENER FAILED", {callId: callId, code: err && err.code, message: err && err.message});
+      if (typeof showToast === "function") showToast("कॉल का SDP सिग्नल नहीं मिल रहा: " + ((err && err.code) || "Firestore"));
+    });
   }
 
   // 2. Dedicated subcollection listener for ICE Candidates (fixes arrayUnion failure & ensures instant NAT traversal)
@@ -7925,6 +7973,11 @@ function subscribeToActiveCallDoc(callId, isCaller) {
         var toEm = (c.toEmail || "").toLowerCase().trim();
         var fromEm = (c.fromEmail || "").toLowerCase().trim();
         if (toEm !== myEm || !fromEm) return;
+        var expectedLeg = getLegKey(myEm, fromEm);
+        if (c.legKey && c.legKey !== expectedLeg) {
+          console.warn("Ignoring ICE candidate for another peer leg", c.legKey, expectedLeg);
+          return;
+        }
         var cid = c.id || chg.doc.id;
         if (chaupalSocialState.processedCandidatesMap[cid]) return;
         chaupalSocialState.processedCandidatesMap[cid] = true;
@@ -7939,14 +7992,19 @@ function subscribeToActiveCallDoc(callId, isCaller) {
             sdpMid: c.sdpMid,
             sdpMLineIndex: c.sdpMLineIndex,
             usernameFragment: c.usernameFragment || undefined
-          })).catch(function(err) { console.warn("Remote ICE candidate rejected:", err && err.name, err && err.message); });
+          })).catch(function(err) {
+            console.error("CALL REMOTE ICE CANDIDATE REJECTED", {callId: callId, from: fromEm, code: err && err.name, message: err && err.message, candidate: c.candidate});
+          });
         } else {
           if (!chaupalSocialState.pendingIceQueue) chaupalSocialState.pendingIceQueue = {};
           if (!chaupalSocialState.pendingIceQueue[fromEm]) chaupalSocialState.pendingIceQueue[fromEm] = [];
           chaupalSocialState.pendingIceQueue[fromEm].push(c);
         }
       });
-    }, function() {});
+    }, function(err) {
+      console.error("CALL ICE CANDIDATE LISTENER FAILED", {callId: callId, code: err && err.code, message: err && err.message});
+      if (typeof showToast === "function") showToast("कॉल के नेटवर्क candidates नहीं मिल रहे: " + ((err && err.code) || "Firestore"));
+    });
   }
 
   // 3. Main call document listener for participant state & legacy fallback
