@@ -5061,7 +5061,7 @@ function renderSpotlight(shouldFlash) {
   });
   var feat = pool[state.spotlightIdx % pool.length] || pool[0];
   var linesArr = pickCuratedLines(feat.content, spotlightLineMode);
-  var imgUrl = generateAutoBhavImage(feat) || feat.bhavImage || "";
+  var imgUrl = feat.bhavImage || "";
   wrap.innerHTML =
     "<div class=\"spotlight-card\">" +
       "<div class=\"spotlight-crown-crest\">" +
@@ -17043,210 +17043,148 @@ function renderStudioPane() {
   // Rich expressive WebAudio instrument engine:
   // Combines warm harmonic overtones, gentle vibrato/glide, soft breath/pluck envelope,
   // and lyrical Indian classical / poetic phrases (no flat buzz or monotonous drone).
-  function playExpressiveVoice(ctx, bus, opts) {
+  function playSoothingVoice(ctx, bus, opts) {
     if (!ctx || !bus || !opts || !opts.freq) return;
-    var now = ctx.currentTime;
-    var dur = Math.max(0.25, opts.dur || 0.9);
-    var freq = opts.freq;
-    var peak = Math.max(0.01, opts.gain || 0.22);
+    try {
+      var now = ctx.currentTime;
+      var dur = Math.max(0.45, opts.dur || 1.4);
+      var freq = opts.freq;
+      var peak = Math.max(0.01, Math.min(0.18, opts.gain || 0.11));
 
-    var masterNoteGain = ctx.createGain();
-    var attack = Math.min(opts.attack || 0.14, dur * 0.35);
-    var release = Math.max(0.12, opts.release || dur * 0.45);
-    masterNoteGain.gain.setValueAtTime(0.0004, now);
-    masterNoteGain.gain.linearRampToValueAtTime(peak, now + attack);
-    masterNoteGain.gain.setValueAtTime(peak * 0.85, Math.max(now + attack + 0.02, now + dur - release));
-    masterNoteGain.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+      var noteGain = ctx.createGain();
+      var att = Math.min(opts.attack || 0.28, dur * 0.4);
+      var rel = Math.max(0.28, opts.release || dur * 0.45);
+      noteGain.gain.setValueAtTime(0.0002, now);
+      noteGain.gain.linearRampToValueAtTime(peak, now + att);
+      noteGain.gain.setValueAtTime(peak * 0.92, Math.max(now + att + 0.05, now + dur - rel));
+      noteGain.gain.exponentialRampToValueAtTime(0.0002, now + dur);
 
-    // Subtle tone filter per instrument
-    var nFilter = ctx.createBiquadFilter();
-    nFilter.type = opts.filterType || "lowpass";
-    nFilter.frequency.setValueAtTime(opts.cutoff || 1400, now);
-    if (opts.cutoffEnd) {
-      nFilter.frequency.exponentialRampToValueAtTime(Math.max(180, opts.cutoffEnd), now + dur);
-    }
-    nFilter.Q.value = opts.q || 1.2;
+      var lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(opts.cutoff || 1350, now);
+      lp.Q.value = 0.6;
 
-    nFilter.connect(masterNoteGain);
-    masterNoteGain.connect(bus);
+      lp.connect(noteGain);
+      noteGain.connect(bus);
 
-    // Primary fundamental oscillator
-    var osc1 = ctx.createOscillator();
-    osc1.type = opts.wave1 || "sine";
-    if (opts.slideFrom && opts.slideFrom !== freq) {
-      osc1.frequency.setValueAtTime(opts.slideFrom, now);
-      osc1.frequency.exponentialRampToValueAtTime(freq, now + Math.min(0.28, dur * 0.4));
-    } else {
+      var osc1 = ctx.createOscillator();
+      osc1.type = "sine";
       osc1.frequency.setValueAtTime(freq, now);
-    }
-    if (opts.bendTo && opts.bendTo !== freq) {
-      osc1.frequency.setValueAtTime(freq, now + dur * 0.45);
-      osc1.frequency.exponentialRampToValueAtTime(opts.bendTo, now + dur * 0.92);
-    }
+      osc1.connect(lp);
+      osc1.start(now);
+      osc1.stop(now + dur + 0.05);
 
-    // Gentle expressive vibrato LFO for Bansuri / Santoor / Violin strings
-    var vibLfo = null;
-    var vibGain = null;
-    if (opts.vibratoDepth && opts.vibratoDepth > 0) {
-      vibLfo = ctx.createOscillator();
-      vibGain = ctx.createGain();
-      vibLfo.type = "sine";
-      vibLfo.frequency.setValueAtTime(opts.vibratoRate || 4.8, now);
-      vibGain.gain.setValueAtTime(opts.vibratoDepth, now);
-      vibLfo.connect(vibGain);
-      vibGain.connect(osc1.frequency);
-      vibLfo.start(now);
-      vibLfo.stop(now + dur + 0.05);
-    }
-
-    osc1.connect(nFilter);
-    osc1.start(now);
-    osc1.stop(now + dur + 0.05);
-
-    // Soft harmonic / octave layer for richness
-    var osc2 = null;
-    var g2 = null;
-    if (opts.harmonicRatio && opts.harmonicGain) {
-      osc2 = ctx.createOscillator();
-      g2 = ctx.createGain();
-      osc2.type = opts.wave2 || "sine";
-      osc2.frequency.setValueAtTime(freq * opts.harmonicRatio, now);
-      if (opts.slideFrom && opts.slideFrom !== freq) {
-        osc2.frequency.setValueAtTime(opts.slideFrom * opts.harmonicRatio, now);
-        osc2.frequency.exponentialRampToValueAtTime(freq * opts.harmonicRatio, now + Math.min(0.28, dur * 0.4));
-      }
-      g2.gain.setValueAtTime(opts.harmonicGain, now);
+      var osc2 = ctx.createOscillator();
+      var g2 = ctx.createGain();
+      osc2.type = "triangle";
+      osc2.frequency.setValueAtTime(freq * 2, now);
+      g2.gain.setValueAtTime(0.025, now);
       osc2.connect(g2);
-      g2.connect(nFilter);
+      g2.connect(lp);
       osc2.start(now);
       osc2.stop(now + dur + 0.05);
-    }
 
-    setTimeout(function() {
-      try {
-        osc1.disconnect();
-        if (osc2) { osc2.disconnect(); g2.disconnect(); }
-        if (vibLfo) { vibLfo.disconnect(); vibGain.disconnect(); }
-        nFilter.disconnect();
-        masterNoteGain.disconnect();
-      } catch (e) {}
-    }, Math.ceil((dur + 0.16) * 1000));
+      setTimeout(function() {
+        try {
+          osc1.disconnect();
+          osc2.disconnect();
+          g2.disconnect();
+          lp.disconnect();
+          noteGain.disconnect();
+        } catch (e) {}
+      }, Math.ceil((dur + 0.12) * 1000));
+    } catch (e) {}
   }
 
   function startSynthMusic(mode, volume) {
     stopBackgroundMusic();
-    if (mode === "off") return;
+    if (!mode || mode === "off") return;
     try {
       var ctx = ensureAudioMixer();
       if (!ctx) return;
       if (ctx.state === "suspended") ctx.resume().catch(function() {});
       var vol = Math.max(0.05, Math.min(1, Number(volume || 0.35)));
-      _musicGain.gain.setTargetAtTime(vol * 0.45, ctx.currentTime, 0.18);
+      if (_musicGain) _musicGain.gain.setTargetAtTime(vol * 0.36, ctx.currentTime, 0.22);
 
-      // Warm room delay/echo bus for grand poetic hall depth
-      var delayNode = ctx.createDelay(0.6);
-      delayNode.delayTime.value = 0.24;
-      var fbGain = ctx.createGain();
-      fbGain.gain.value = 0.22;
-      var wetGain = ctx.createGain();
-      wetGain.gain.value = 0.26;
-      delayNode.connect(fbGain);
-      fbGain.connect(delayNode);
-      delayNode.connect(wetGain);
-      wetGain.connect(_musicGain);
-
-      var stageBus = ctx.createGain();
-      stageBus.gain.value = 1.0;
-      stageBus.connect(_musicGain);
-      stageBus.connect(delayNode);
-
-      // Poetic & emotional soundscapes tailored for Kavya Path, Shayari, Bhav & Motivation
-      // Frequencies in D / C# / A / G ragas & warm cinematic chords
-      // Soft, pleasant, melodious major/pentatonic notes without harsh sawtooth or spooky pitch drops
-      var themes = {
+      // Pure, calming, high-grade melodies (C major / pentatonic / peaceful lullaby & meditative chords)
+      var melodies = {
         bansuri: {
-          stepMs: 560,
-          phrase: [
-            { n: 261.63, d: 0.95, g: 0.16, vib: 2.2, cut: 1500 },
-            { n: 293.66, d: 0.90, g: 0.15, vib: 2.2, cut: 1600 },
-            { n: 329.63, d: 1.05, g: 0.17, vib: 2.4, cut: 1700 },
-            { n: 392.00, d: 1.10, g: 0.16, vib: 2.4, cut: 1750 },
-            { n: 329.63, d: 0.95, g: 0.15, vib: 2.2, cut: 1600 },
-            { n: 293.66, d: 1.15, g: 0.16, vib: 2.0, cut: 1500 }
-          ],
-          wave1: "sine", wave2: "sine", harm: 2.0, hGain: 0.04, att: 0.16
+          stepMs: 780,
+          cutoff: 1350,
+          attack: 0.30,
+          notes: [
+            { n: 261.63, d: 1.55, g: 0.12 }, // C4
+            { n: 329.63, d: 1.50, g: 0.11 }, // E4
+            { n: 392.00, d: 1.65, g: 0.12 }, // G4
+            { n: 523.25, d: 1.75, g: 0.10 }, // C5
+            { n: 392.00, d: 1.50, g: 0.11 }, // G4
+            { n: 329.63, d: 1.70, g: 0.11 }  // E4
+          ]
         },
         santoor: {
-          stepMs: 520,
-          phrase: [
-            { n: 261.63, d: 0.85, g: 0.15, vib: 1.8, cut: 1750 },
-            { n: 329.63, d: 0.85, g: 0.14, vib: 1.8, cut: 1850 },
-            { n: 392.00, d: 0.95, g: 0.16, vib: 2.0, cut: 1950 },
-            { n: 523.25, d: 1.00, g: 0.14, vib: 2.0, cut: 2000 },
-            { n: 392.00, d: 0.90, g: 0.14, vib: 1.8, cut: 1800 },
-            { n: 329.63, d: 1.05, g: 0.15, vib: 1.8, cut: 1650 }
-          ],
-          wave1: "triangle", wave2: "sine", harm: 2.0, hGain: 0.05, att: 0.06
+          stepMs: 720,
+          cutoff: 1500,
+          attack: 0.18,
+          notes: [
+            { n: 261.63, d: 1.35, g: 0.11 }, // C4
+            { n: 293.66, d: 1.35, g: 0.10 }, // D4
+            { n: 329.63, d: 1.45, g: 0.11 }, // E4
+            { n: 440.00, d: 1.50, g: 0.10 }, // A4
+            { n: 392.00, d: 1.45, g: 0.11 }, // G4
+            { n: 329.63, d: 1.60, g: 0.11 }  // E4
+          ]
         },
         piano: {
-          stepMs: 600,
-          phrase: [
-            { n: 261.63, d: 1.10, g: 0.16, cut: 1650 },
-            { n: 329.63, d: 1.05, g: 0.15, cut: 1750 },
-            { n: 392.00, d: 1.15, g: 0.16, cut: 1800 },
-            { n: 440.00, d: 1.05, g: 0.15, cut: 1850 },
-            { n: 392.00, d: 1.00, g: 0.15, cut: 1700 },
-            { n: 261.63, d: 1.25, g: 0.16, cut: 1550 }
-          ],
-          wave1: "triangle", wave2: "sine", harm: 2.0, hGain: 0.05, att: 0.05
+          stepMs: 840,
+          cutoff: 1400,
+          attack: 0.12,
+          notes: [
+            { n: 261.63, d: 1.70, g: 0.12 }, // C4
+            { n: 329.63, d: 1.65, g: 0.11 }, // E4
+            { n: 392.00, d: 1.75, g: 0.12 }, // G4
+            { n: 493.88, d: 1.60, g: 0.09 }, // B4
+            { n: 440.00, d: 1.65, g: 0.10 }, // A4
+            { n: 392.00, d: 1.85, g: 0.11 }  // G4
+          ]
         },
         ojasvi: {
-          stepMs: 480,
-          phrase: [
-            { n: 261.63, d: 0.85, g: 0.17, cut: 1800 },
-            { n: 329.63, d: 0.85, g: 0.16, cut: 1900 },
-            { n: 392.00, d: 0.95, g: 0.18, cut: 2050 },
-            { n: 523.25, d: 0.95, g: 0.16, cut: 2100 },
-            { n: 392.00, d: 0.90, g: 0.16, cut: 1900 },
-            { n: 261.63, d: 1.10, g: 0.17, cut: 1750 }
-          ],
-          wave1: "triangle", wave2: "sine", harm: 2.0, hGain: 0.06, att: 0.06
+          stepMs: 680,
+          cutoff: 1550,
+          attack: 0.16,
+          notes: [
+            { n: 261.63, d: 1.35, g: 0.12 }, // C4
+            { n: 329.63, d: 1.35, g: 0.12 }, // E4
+            { n: 392.00, d: 1.45, g: 0.13 }, // G4
+            { n: 523.25, d: 1.60, g: 0.12 }, // C5
+            { n: 659.25, d: 1.55, g: 0.10 }, // E5
+            { n: 523.25, d: 1.70, g: 0.11 }  // C5
+          ]
         },
         dhyan: {
-          stepMs: 680,
-          phrase: [
-            { n: 261.63, d: 1.25, g: 0.14, vib: 1.6, cut: 1350 },
-            { n: 293.66, d: 1.20, g: 0.13, vib: 1.6, cut: 1400 },
-            { n: 392.00, d: 1.30, g: 0.15, vib: 1.8, cut: 1500 },
-            { n: 329.63, d: 1.25, g: 0.14, vib: 1.6, cut: 1400 },
-            { n: 261.63, d: 1.40, g: 0.14, vib: 1.5, cut: 1300 }
-          ],
-          wave1: "sine", wave2: "sine", harm: 2.0, hGain: 0.04, att: 0.18
+          stepMs: 960,
+          cutoff: 1150,
+          attack: 0.36,
+          notes: [
+            { n: 261.63, d: 2.10, g: 0.11 }, // C4
+            { n: 392.00, d: 2.10, g: 0.10 }, // G4
+            { n: 329.63, d: 2.10, g: 0.10 }, // E4
+            { n: 261.63, d: 2.25, g: 0.11 }  // C4
+          ]
         }
       };
 
-      var spec = themes[mode] || themes.bansuri;
+      var spec = melodies[mode] || melodies.bansuri;
       var step = 0;
 
       var runNote = function() {
-        var item = spec.phrase[step % spec.phrase.length];
-        playExpressiveVoice(ctx, stageBus, {
+        var item = spec.notes[step % spec.notes.length];
+        playSoothingVoice(ctx, _musicGain || ctx.destination, {
           freq: item.n,
           dur: item.d,
           gain: item.g,
-          wave1: spec.wave1,
-          wave2: spec.wave2,
-          harmonicRatio: spec.harm,
-          harmonicGain: spec.hGain,
-          slideFrom: item.slide || 0,
-          bendTo: item.bend || 0,
-          vibratoRate: 4.6,
-          vibratoDepth: item.vib || 0,
-          filterType: "lowpass",
-          cutoff: item.cut || 1600,
-          cutoffEnd: item.cutEnd || 0,
-          q: spec.q || 1.1,
-          attack: spec.att || 0.14
+          cutoff: spec.cutoff,
+          attack: spec.attack,
+          release: Math.max(0.35, item.d * 0.45)
         });
         step++;
       };
