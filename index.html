@@ -17047,112 +17047,143 @@ function renderStudioPane() {
     } catch (e) {}
   }
 
-  // Kavya-Prastuti (काव्य प्रस्तुति) Poetic Soundscape Engine:
-  // Designed specifically for Hindi poetry recitations (कविता पाठ, ग़ज़ल, गीत, ओज):
-  // - Continuous resonant Sa-Pa-Sa' drone (तानपुरा/श्रुति) without abrupt toy/beeping intervals
-  // - Warm, slow, breathing phrases tailored to poetic meter and emotion
+  // Kavya-Path Acoustic Soundscape Engine (कविता पाठ बैकग्राउंड संगीत):
+  // Warm, calm, melodic acoustic-style soundscape (Bansuri/Santoor/Tanpura harmonic layers)
+  // with smooth attack/release, gentle stereo/delay warmth, and calm Hindi poetry rhythm.
   var _kavyaChordTimer = null;
+  var _musicDelayNode = null;
+  var _musicDelayFeedback = null;
 
-  function triggerPoeticVoice(ctx, bus, freq, durSec, peakGain, waveType, cutoffHz, slideRatio) {
+  function ensureWarmHallDelay(ctx, bus) {
+    try {
+      if (!_musicDelayNode) {
+        _musicDelayNode = ctx.createDelay(1.0);
+        _musicDelayNode.delayTime.value = 0.28;
+        _musicDelayFeedback = ctx.createGain();
+        _musicDelayFeedback.gain.value = 0.24;
+        var wetGain = ctx.createGain();
+        wetGain.gain.value = 0.22;
+        _musicDelayNode.connect(_musicDelayFeedback);
+        _musicDelayFeedback.connect(_musicDelayNode);
+        _musicDelayNode.connect(wetGain);
+        wetGain.connect(bus);
+      }
+      return _musicDelayNode;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function triggerAcousticNote(ctx, bus, freq, durSec, peakGain, harmonics, cutoffHz, glideToFreq) {
     if (!ctx || !bus || !freq) return;
     try {
       var now = ctx.currentTime;
-      var dur = Math.max(1.1, durSec || 2.8);
-      var peak = Math.max(0.015, Math.min(0.16, peakGain || 0.085));
+      var dur = Math.max(1.6, durSec || 3.4);
+      var peak = Math.max(0.02, Math.min(0.15, peakGain || 0.08));
 
       var lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.frequency.setValueAtTime(Math.max(420, (cutoffHz || 1100) * 0.65), now);
-      lp.frequency.exponentialRampToValueAtTime(cutoffHz || 1100, now + dur * 0.35);
-      lp.frequency.exponentialRampToValueAtTime(Math.max(360, (cutoffHz || 1100) * 0.55), now + dur);
-      lp.Q.value = 1.6;
+      lp.frequency.setValueAtTime(Math.max(380, (cutoffHz || 1100) * 0.55), now);
+      lp.frequency.linearRampToValueAtTime(cutoffHz || 1100, now + dur * 0.35);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(340, (cutoffHz || 1100) * 0.45), now + dur);
+      lp.Q.value = 1.1;
 
       var env = ctx.createGain();
-      var att = Math.min(0.45, dur * 0.28);
-      var rel = Math.max(0.55, dur * 0.42);
-      env.gain.setValueAtTime(0.0003, now);
+      var att = Math.min(0.65, dur * 0.26);
+      var rel = Math.max(0.75, dur * 0.42);
+      env.gain.setValueAtTime(0.0002, now);
       env.gain.linearRampToValueAtTime(peak, now + att);
-      env.gain.setValueAtTime(peak * 0.78, Math.max(now + att + 0.05, now + dur - rel));
-      env.gain.exponentialRampToValueAtTime(0.0003, now + dur);
+      env.gain.setValueAtTime(peak * 0.72, Math.max(now + att + 0.05, now + dur - rel));
+      env.gain.exponentialRampToValueAtTime(0.0002, now + dur);
 
       lp.connect(env);
       env.connect(bus);
+      var hallIn = ensureWarmHallDelay(ctx, bus);
+      if (hallIn) env.connect(hallIn);
 
-      var oscA = ctx.createOscillator();
-      oscA.type = waveType || "sine";
-      var startF = freq * (slideRatio || 1.0);
-      oscA.frequency.setValueAtTime(startF, now);
-      if (slideRatio && slideRatio !== 1.0) {
-        oscA.frequency.exponentialRampToValueAtTime(freq, now + Math.min(0.55, dur * 0.35));
-      }
+      var hList = harmonics || [
+        { mult: 1.0, type: "sine", amp: 0.65 },
+        { mult: 2.0, type: "sine", amp: 0.22 },
+        { mult: 3.0, type: "triangle", amp: 0.08 }
+      ];
 
-      // Subtle sympathetic fifth/octave resonance
-      var oscSym = ctx.createOscillator();
-      var symGain = ctx.createGain();
-      oscSym.type = "sine";
-      oscSym.frequency.setValueAtTime(freq * 1.5, now);
-      symGain.gain.setValueAtTime(0.05, now);
+      var createdOscs = [];
+      hList.forEach(function(h, i) {
+        var osc = ctx.createOscillator();
+        osc.type = h.type || "sine";
+        var fStart = freq * (h.mult || 1.0);
+        osc.frequency.setValueAtTime(fStart, now);
+        if (glideToFreq && glideToFreq > 0) {
+          var fEnd = glideToFreq * (h.mult || 1.0);
+          osc.frequency.linearRampToValueAtTime(fEnd, now + dur * 0.72);
+        }
+        // Gentle slow breathing vibrato
+        var lfo = ctx.createOscillator();
+        var lfoGain = ctx.createGain();
+        lfo.type = "sine";
+        lfo.frequency.setValueAtTime(3.6 + (i * 0.4), now);
+        lfoGain.gain.setValueAtTime(fStart * 0.0045, now);
+        lfo.connect(lfoGain);
+        lfoGain.connect(osc.frequency);
 
-      oscA.connect(lp);
-      oscSym.connect(symGain);
-      symGain.connect(lp);
+        var hg = ctx.createGain();
+        hg.gain.setValueAtTime(h.amp || 0.3, now);
+        osc.connect(hg);
+        hg.connect(lp);
 
-      oscA.start(now);
-      oscSym.start(now);
-      oscA.stop(now + dur + 0.08);
-      oscSym.stop(now + dur + 0.08);
+        osc.start(now);
+        lfo.start(now);
+        osc.stop(now + dur + 0.12);
+        lfo.stop(now + dur + 0.12);
+        createdOscs.push(osc, lfo, lfoGain, hg);
+      });
 
       setTimeout(function() {
-        try {
-          oscA.disconnect();
-          oscSym.disconnect();
-          symGain.disconnect();
-          lp.disconnect();
-          env.disconnect();
-        } catch (e) {}
-      }, Math.ceil((dur + 0.16) * 1000));
+        createdOscs.forEach(function(n) { try { n.disconnect(); } catch (e) {} });
+        try { lp.disconnect(); env.disconnect(); } catch (e2) {}
+      }, Math.ceil((dur + 0.2) * 1000));
     } catch (e) {}
   }
 
-  function triggerPoeticPad(ctx, bus, freqs, durSec, gainPeak, cutoffHz) {
-    if (!ctx || !bus || !freqs || !freqs.length) return;
+  function triggerSoftShrutiBed(ctx, bus, notes, durSec, gainPeak) {
+    if (!ctx || !bus || !notes || !notes.length) return;
     try {
       var now = ctx.currentTime;
-      var dur = Math.max(2.4, durSec || 4.8);
-      var peak = Math.max(0.015, Math.min(0.11, gainPeak || 0.055));
+      var dur = Math.max(3.2, durSec || 5.5);
+      var peak = Math.max(0.015, Math.min(0.09, gainPeak || 0.048));
 
       var lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.frequency.setValueAtTime(cutoffHz || 850, now);
-      lp.Q.value = 0.9;
+      lp.frequency.setValueAtTime(760, now);
+      lp.Q.value = 0.8;
 
       var env = ctx.createGain();
-      env.gain.setValueAtTime(0.0003, now);
-      env.gain.linearRampToValueAtTime(peak, now + Math.min(1.1, dur * 0.28));
-      env.gain.setValueAtTime(peak * 0.82, now + dur * 0.65);
-      env.gain.exponentialRampToValueAtTime(0.0003, now + dur);
+      env.gain.setValueAtTime(0.0002, now);
+      env.gain.linearRampToValueAtTime(peak, now + Math.min(1.4, dur * 0.3));
+      env.gain.setValueAtTime(peak * 0.85, now + dur * 0.68);
+      env.gain.exponentialRampToValueAtTime(0.0002, now + dur);
 
       lp.connect(env);
       env.connect(bus);
 
       var nodes = [lp, env];
-      freqs.forEach(function(f, idx) {
+      notes.forEach(function(f, idx) {
         var o = ctx.createOscillator();
-        o.type = idx === 0 ? "sine" : "triangle";
+        o.type = "sine";
         o.frequency.setValueAtTime(f, now);
-        o.detune.setValueAtTime((idx - 1) * 4, now);
+        o.detune.setValueAtTime((idx - 1) * 3, now);
         var g = ctx.createGain();
-        g.gain.setValueAtTime(idx === 0 ? 0.55 : 0.28, now);
+        g.gain.setValueAtTime(idx === 0 ? 0.55 : 0.3, now);
         o.connect(g);
         g.connect(lp);
         o.start(now);
-        o.stop(now + dur + 0.08);
+        o.stop(now + dur + 0.12);
         nodes.push(o, g);
       });
 
       setTimeout(function() {
         nodes.forEach(function(n) { try { n.disconnect(); } catch (e) {} });
-      }, Math.ceil((dur + 0.16) * 1000));
+      }, Math.ceil((dur + 0.2) * 1000));
     } catch (e) {}
   }
 
@@ -17172,124 +17203,137 @@ function renderStudioPane() {
           try { _musicGain.connect(_masterAudioDest); } catch (em) {}
         }
         var vol = Math.max(0.25, Math.min(1, Number(volume || 0.65)));
-        _musicGain.gain.setTargetAtTime(vol * 0.82, ctx.currentTime, 0.18);
+        _musicGain.gain.setTargetAtTime(vol * 0.85, ctx.currentTime, 0.22);
       }
 
-      // Resonant Tanpura / Shruti Drone (Sa 130.81, Pa 196.00, Sa' 261.63)
+      // Continuous gentle Tanpura drone (Sa 130.81, Pa 196.00, Sa' 261.63)
       try {
-        var shrutiBus = ctx.createGain();
-        shrutiBus.gain.setValueAtTime(0.045, ctx.currentTime);
-        shrutiBus.connect(_musicGain || ctx.destination);
+        var droneBus = ctx.createGain();
+        droneBus.gain.setValueAtTime(0.042, ctx.currentTime);
+        droneBus.connect(_musicGain || ctx.destination);
 
         [130.81, 196.00, 261.63].forEach(function(f, idx) {
           var osc = ctx.createOscillator();
-          osc.type = idx === 1 ? "triangle" : "sine";
+          osc.type = "sine";
           osc.frequency.setValueAtTime(f, ctx.currentTime);
           var og = ctx.createGain();
-          og.gain.setValueAtTime(idx === 0 ? 0.5 : 0.26, ctx.currentTime);
+          og.gain.setValueAtTime(idx === 0 ? 0.52 : 0.24, ctx.currentTime);
           osc.connect(og);
-          og.connect(shrutiBus);
+          og.connect(droneBus);
           osc.start(ctx.currentTime);
           _musicNodes.push(osc, og);
         });
-        _musicNodes.push(shrutiBus);
-      } catch (es) {}
+        _musicNodes.push(droneBus);
+      } catch (edr) {}
 
-      // Kavya-Prastuti presets tailored to poetry recitation moods
-      var kavyaModes = {
+      var kavyaSoundscapes = {
         mehfil_tanpura: {
-          stepMs: 1450,
-          chordMs: 4200,
-          wave: "sine",
-          cutoff: 980,
-          pads: [[130.81, 196.00, 261.63], [146.83, 220.00, 293.66]],
-          phrases: [
-            { f: 196.00, d: 3.1, g: 0.08, s: 0.96 },
-            { f: 261.63, d: 3.4, g: 0.08, s: 1.03 },
-            { f: 220.00, d: 3.0, g: 0.07, s: 0.97 },
-            { f: 196.00, d: 3.5, g: 0.08, s: 1.0 }
+          stepMs: 1750,
+          chordMs: 4800,
+          cutoff: 920,
+          harmonics: [
+            { mult: 1.0, type: "sine", amp: 0.68 },
+            { mult: 2.0, type: "sine", amp: 0.20 },
+            { mult: 1.5, type: "sine", amp: 0.12 }
+          ],
+          beds: [[130.81, 196.00, 261.63], [146.83, 220.00, 293.66]],
+          melody: [
+            { f: 261.63, to: 293.66, d: 3.4, g: 0.085 },
+            { f: 293.66, to: 261.63, d: 3.2, g: 0.075 },
+            { f: 220.00, to: 196.00, d: 3.6, g: 0.080 },
+            { f: 196.00, to: 261.63, d: 3.8, g: 0.085 }
           ]
         },
         ghazal_sarangi: {
-          stepMs: 1320,
-          chordMs: 3800,
-          wave: "triangle",
-          cutoff: 1280,
-          pads: [[130.81, 196.00, 246.94], [146.83, 220.00, 293.66], [164.81, 246.94, 329.63]],
-          phrases: [
-            { f: 261.63, d: 2.9, g: 0.095, s: 0.92 },
-            { f: 293.66, d: 2.8, g: 0.085, s: 0.94 },
-            { f: 329.63, d: 3.1, g: 0.095, s: 0.93 },
-            { f: 293.66, d: 2.7, g: 0.085, s: 1.05 },
-            { f: 261.63, d: 3.3, g: 0.095, s: 0.95 }
+          stepMs: 1620,
+          chordMs: 4400,
+          cutoff: 1180,
+          harmonics: [
+            { mult: 1.0, type: "sine", amp: 0.60 },
+            { mult: 2.0, type: "triangle", amp: 0.26 },
+            { mult: 3.0, type: "sine", amp: 0.10 }
+          ],
+          beds: [[130.81, 196.00, 246.94], [146.83, 220.00, 293.66], [164.81, 246.94, 329.63]],
+          melody: [
+            { f: 261.63, to: 293.66, d: 3.2, g: 0.09 },
+            { f: 329.63, to: 293.66, d: 3.1, g: 0.085 },
+            { f: 293.66, to: 261.63, d: 3.3, g: 0.085 },
+            { f: 246.94, to: 261.63, d: 3.6, g: 0.09 }
           ]
         },
         kavita_sitar: {
-          stepMs: 1180,
-          chordMs: 3600,
-          wave: "triangle",
-          cutoff: 1520,
-          pads: [[130.81, 196.00, 261.63], [174.61, 261.63, 349.23], [196.00, 293.66, 392.00]],
-          phrases: [
-            { f: 261.63, d: 2.4, g: 0.095, s: 0.95 },
-            { f: 329.63, d: 2.5, g: 0.09, s: 0.96 },
-            { f: 392.00, d: 2.7, g: 0.095, s: 0.95 },
-            { f: 349.23, d: 2.4, g: 0.085, s: 1.04 },
-            { f: 261.63, d: 3.0, g: 0.095, s: 0.96 }
+          stepMs: 1480,
+          chordMs: 4200,
+          cutoff: 1380,
+          harmonics: [
+            { mult: 1.0, type: "triangle", amp: 0.55 },
+            { mult: 2.0, type: "sine", amp: 0.28 },
+            { mult: 4.0, type: "sine", amp: 0.09 }
+          ],
+          beds: [[130.81, 196.00, 261.63], [174.61, 261.63, 349.23], [196.00, 293.66, 392.00]],
+          melody: [
+            { f: 261.63, to: 329.63, d: 2.8, g: 0.09 },
+            { f: 392.00, to: 349.23, d: 2.9, g: 0.085 },
+            { f: 329.63, to: 293.66, d: 2.8, g: 0.08 },
+            { f: 261.63, to: 261.63, d: 3.4, g: 0.09 }
           ]
         },
         oj_tabla: {
-          stepMs: 980,
-          chordMs: 3200,
-          wave: "sawtooth",
-          cutoff: 1350,
-          pads: [[130.81, 196.00, 261.63], [196.00, 293.66, 392.00]],
-          phrases: [
-            { f: 196.00, d: 2.1, g: 0.085, s: 0.92 },
-            { f: 261.63, d: 2.2, g: 0.09, s: 0.94 },
-            { f: 392.00, d: 2.3, g: 0.095, s: 0.93 },
-            { f: 261.63, d: 2.2, g: 0.09, s: 1.06 }
+          stepMs: 1240,
+          chordMs: 3600,
+          cutoff: 1250,
+          harmonics: [
+            { mult: 1.0, type: "triangle", amp: 0.62 },
+            { mult: 1.5, type: "sine", amp: 0.25 },
+            { mult: 2.0, type: "sine", amp: 0.18 }
+          ],
+          beds: [[130.81, 196.00, 261.63], [196.00, 293.66, 392.00]],
+          melody: [
+            { f: 261.63, to: 392.00, d: 2.4, g: 0.09 },
+            { f: 392.00, to: 329.63, d: 2.4, g: 0.085 },
+            { f: 293.66, to: 261.63, d: 2.5, g: 0.085 },
+            { f: 196.00, to: 261.63, d: 2.6, g: 0.09 }
           ]
         },
         shant_shruti: {
-          stepMs: 1650,
-          chordMs: 4600,
-          wave: "sine",
-          cutoff: 880,
-          pads: [[130.81, 196.00], [146.83, 220.00]],
-          phrases: [
-            { f: 261.63, d: 3.6, g: 0.075, s: 0.97 },
-            { f: 196.00, d: 3.8, g: 0.075, s: 1.03 },
-            { f: 261.63, d: 4.0, g: 0.075, s: 0.98 }
+          stepMs: 1950,
+          chordMs: 5200,
+          cutoff: 820,
+          harmonics: [
+            { mult: 1.0, type: "sine", amp: 0.72 },
+            { mult: 2.0, type: "sine", amp: 0.16 }
+          ],
+          beds: [[130.81, 196.00], [146.83, 220.00]],
+          melody: [
+            { f: 261.63, to: 220.00, d: 4.0, g: 0.075 },
+            { f: 196.00, to: 261.63, d: 4.2, g: 0.075 }
           ]
         }
       };
 
-      var spec = kavyaModes[mode] || kavyaModes.ghazal_sarangi;
-      var pStep = 0;
-      var cStep = 0;
+      var cfg = kavyaSoundscapes[mode] || kavyaSoundscapes.ghazal_sarangi;
+      var mIdx = 0;
+      var bIdx = 0;
 
-      var emitPhrase = function() {
+      var playBed = function() {
         var bus = _musicGain || ctx.destination;
-        var item = spec.phrases[pStep % spec.phrases.length];
-        triggerPoeticVoice(ctx, bus, item.f, item.d, item.g, spec.wave, spec.cutoff, item.s);
-        pStep++;
+        triggerSoftShrutiBed(ctx, bus, cfg.beds[bIdx % cfg.beds.length], (cfg.chordMs / 1000) * 1.15, 0.048);
+        bIdx++;
       };
 
-      var emitPad = function() {
+      var playMelody = function() {
         var bus = _musicGain || ctx.destination;
-        triggerPoeticPad(ctx, bus, spec.pads[cStep % spec.pads.length], (spec.chordMs / 1000) * 1.15, 0.055, spec.cutoff);
-        cStep++;
+        var item = cfg.melody[mIdx % cfg.melody.length];
+        triggerAcousticNote(ctx, bus, item.f, item.d, item.g, cfg.harmonics, cfg.cutoff, item.to);
+        mIdx++;
       };
 
-      emitPad();
-      emitPhrase();
-      _kavyaChordTimer = setInterval(emitPad, spec.chordMs);
-      _musicSeqTimer = setInterval(emitPhrase, spec.stepMs);
+      playBed();
+      playMelody();
+      _kavyaChordTimer = setInterval(playBed, cfg.chordMs);
+      _musicSeqTimer = setInterval(playMelody, cfg.stepMs);
     } catch (e) {}
   }
-
-
 
   function playCountdownTone(isFinalGo) {
     try {
@@ -17537,20 +17581,21 @@ function renderStudioPane() {
       var devAng = (typeof getDeviceAngleDeg === "function") ? getDeviceAngleDeg() : 0;
       var isLandscapeNow = (window.innerWidth > window.innerHeight) || (devAng === 90 || devAng === 270);
       var autoHorizRot = 0;
-      if (isHorizMode && isLandscapeNow && vh > vw && !Number(stNow.manualRotDeg || 0)) {
-        autoHorizRot = (devAng === 270) ? (isMirror ? -90 : 90) : (isMirror ? -90 : 90);
+      if (isHorizMode && vh > vw && !Number(stNow.manualRotDeg || 0)) {
+        autoHorizRot = (devAng === 270) ? 90 : -90;
       }
       var rotDeg = ((Number(stNow.manualRotDeg || 0) + autoHorizRot) % 360 + 360) % 360;
       var swapDims = (rotDeg === 90 || rotDeg === 270);
       var effW = swapDims ? vh : vw;
       var effH = swapDims ? vw : vh;
-      var useFitContain = isHorizMode ? (stNow.fullCover === false) : (stNow.fullCover === false && ratioDiff > 1.08);
+      var useFitContain = (stNow.fullCover === false);
       var scale = useFitContain ? Math.min(cw / effW, ch / effH) : Math.max(cw / effW, ch / effH);
       var dw = vw * scale, dh = vh * scale;
       _compCtx.save();
       _compCtx.translate(cw / 2, ch / 2);
       if (rotDeg) _compCtx.rotate((rotDeg * Math.PI) / 180);
       if (isMirror) _compCtx.scale(-1, 1);
+      if (fCss && fCss !== "none") _compCtx.filter = fCss;
       _compCtx.drawImage(pv, -dw / 2, -dh / 2, dw, dh);
       _compCtx.restore();
     }
@@ -18042,19 +18087,15 @@ function renderStudioPane() {
     var devAng = getDeviceAngleDeg();
     var isPhoneLandscape = (window.innerWidth > window.innerHeight) || (devAng === 90 || devAng === 270);
     var autoRot = 0;
-    if (!isVertStage && isPhoneLandscape && pv.videoHeight > pv.videoWidth && !Number(st.manualRotDeg || 0)) {
-      if (devAng === 270) {
-        autoRot = isMirror ? -90 : 90;
-      } else {
-        autoRot = isMirror ? 90 : -90;
-      }
+    if (!isVertStage && pv.videoHeight > pv.videoWidth && !Number(st.manualRotDeg || 0)) {
+      autoRot = (devAng === 270) ? 90 : -90;
     }
     var effectiveRot = ((Number(st.manualRotDeg || 0) + autoRot) % 360 + 360) % 360;
     var parts = [];
     if (isMirror) parts.push("scaleX(-1)");
     if (effectiveRot) parts.push("rotate(" + effectiveRot + "deg)");
-    if (!isVertStage && isPhoneLandscape && effectiveRot % 180 !== 0) {
-      parts.push("scale(0.68)");
+    if (!isVertStage && effectiveRot % 180 !== 0) {
+      parts.push(isPhoneLandscape ? "scale(0.62)" : "scale(0.56)");
     }
     pv.style.transform = parts.length ? parts.join(" ") : "none";
     pv.style.transformOrigin = "center center";
