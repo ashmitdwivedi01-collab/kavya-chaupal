@@ -16881,13 +16881,13 @@ function renderStudioPane() {
 
   // ---------------- 4. 8K CINEMATIC FILTERS ----------------
   var STUDIO_FILTERS = [
-    { id: "cinema8k", label: "🎬 8K सिनेमा", css: "contrast(1.13) saturate(1.22) brightness(1.04) sepia(0.06)" },
-    { id: "none", label: "सामान्य", css: "none" },
-    { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.20) saturate(1.25) contrast(1.08) brightness(1.04)" },
-    { id: "golden", label: "🪔 सुनहरी आभा", css: "sepia(0.28) hue-rotate(-6deg) saturate(1.32) brightness(1.05)" },
-    { id: "soft", label: "🌸 कोमल पोर्ट्रेट", css: "brightness(1.08) contrast(0.96) saturate(1.14)" },
-    { id: "vintage", label: "🕯️ महफ़िल विंटेज", css: "sepia(0.45) contrast(1.10) brightness(0.97)" },
-    { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(1) contrast(1.22) brightness(1.02)" }
+    { id: "cinema8k", label: "🎬 Ultra HD स्टूडियो", css: "contrast(1.16) saturate(1.18) brightness(1.06)" },
+    { id: "none", label: "सामान्य", css: "contrast(1.04) brightness(1.02)" },
+    { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.14) saturate(1.18) contrast(1.10) brightness(1.05)" },
+    { id: "golden", label: "🪔 सुनहरी आभा", css: "sepia(0.20) hue-rotate(-4deg) saturate(1.22) brightness(1.06)" },
+    { id: "soft", label: "🌸 कोमल पोर्ट्रेट", css: "brightness(1.07) contrast(1.03) saturate(1.12)" },
+    { id: "vintage", label: "🕯️ महफ़िल विंटेज", css: "sepia(0.32) contrast(1.12) brightness(1.01)" },
+    { id: "bw", label: "🎞️ क्लासिक B&W", css: "grayscale(1) contrast(1.24) brightness(1.04)" }
   ];
 
   function getFilterCss(id) {
@@ -17005,7 +17005,18 @@ function renderStudioPane() {
       if (aTracks.length > 0) {
         var micOnlyStream = new MediaStream([aTracks[0]]);
         _micSourceNode = ctx.createMediaStreamSource(micOnlyStream);
-        _micSourceNode.connect(_masterAudioDest); // Mixed into live/recording, zero local echo
+        var hpf = ctx.createBiquadFilter();
+        hpf.type = "highpass";
+        hpf.frequency.value = 95;
+        var comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -18;
+        comp.knee.value = 18;
+        comp.ratio.value = 4;
+        comp.attack.value = 0.005;
+        comp.release.value = 0.14;
+        _micSourceNode.connect(hpf);
+        hpf.connect(comp);
+        comp.connect(_masterAudioDest);
       }
     } catch (e) {}
   }
@@ -17028,7 +17039,7 @@ function renderStudioPane() {
       var ctx = ensureAudioMixer();
       if (!ctx) return;
       if (ctx.state === "suspended") ctx.resume().catch(function() {});
-      var vol = Math.max(0.05, Math.min(1, Number(volume || 0.35)));
+      var vol = Math.max(0.03, Math.min(0.65, Number(volume || 0.14)));
       _musicGain.gain.setValueAtTime(vol * 0.65, ctx.currentTime);
 
       var lpf = ctx.createBiquadFilter();
@@ -17049,16 +17060,16 @@ function renderStudioPane() {
       lfo.start();
       _musicNodes.push(lfo);
 
-      var freqs = mode === "tanpura" ? [130.81, 196.0, 261.63]
-                : mode === "flute" ? [196.0, 293.66, 392.0]
-                : [146.83, 220.0, 293.66];
+      var freqs = mode === "tanpura" ? [130.81, 196.0]
+                : mode === "flute" ? [220.0, 329.63]
+                : [146.83, 220.0];
 
       freqs.forEach(function(hz, idx) {
         var osc = ctx.createOscillator();
         var subGain = ctx.createGain();
         osc.type = "sine";
         osc.frequency.value = hz;
-        var baseAmp = (idx === 0 ? 0.24 : (idx === 1 ? 0.11 : 0.07)) * 0.45;
+        var baseAmp = (idx === 0 ? 0.11 : 0.05) * 0.35;
         subGain.gain.setValueAtTime(0.001, ctx.currentTime);
         subGain.gain.exponentialRampToValueAtTime(Math.max(0.002, baseAmp), ctx.currentTime + 1.2);
         lfoGain.connect(subGain.gain);
@@ -17805,12 +17816,11 @@ function renderStudioPane() {
     if (!pv) return;
     st = ensureStudioState();
     var isMirror = (!st.selectedVideoDeviceId && (st.facingMode || "user") === "user");
-    var fCss = getFilterCss(st.activeFilter);
+    var fCss = getFilterCss(st.activeFilter || "cinema8k");
     pv.style.filter = fCss;
+    pv.style.objectFit = (st.fullCover === false) ? "contain" : "cover";
 
     var isVertStage = (st.orientation === "vertical");
-    // Keep camera upright naturally (no 90deg twist that turns face sideways/upside-down);
-    // only mirror front camera horizontally.
     var pvDeg = 0;
     var swapScale = 1;
     var stBox = document.getElementById("studio-live-stage-box");
@@ -17836,30 +17846,18 @@ function renderStudioPane() {
     if (isMirror) parts.push("scaleX(-1)");
     pv.style.transform = parts.length ? parts.join(" ") : "none";
     pv.style.transformOrigin = "center center";
+    pv.style.transition = "transform 0.18s ease-out";
+  }
 
-    // Vertical mode: rich full-frame cover by default (no empty grey/black top/bottom bars)
-    // unless user explicitly switches to fit (`st.fullCover === false`).
-    // Horizontal mode: clean no-zoom `contain` in centered frame so nothing is cropped,
-    // and auto-expands to full-screen when phone tilts landscape.
-    var useCover = (st.fullCover !== false);
-    pv.style.objectFit = useCover ? "cover" : "contain";
-
-    if (st.cameraStream && pv.paused && typeof pv.play === "function") {
-      pv.play().catch(function() {});
-    }
-
-    var bgv = document.getElementById("studio-live-preview-bg");
-    if (bgv) {
-      if (!useCover && st.cameraStream) {
-        if (bgv.srcObject !== st.cameraStream) bgv.srcObject = st.cameraStream;
-        bgv.style.transform = isMirror ? "scaleX(-1) scale(1.14)" : "scale(1.14)";
-        bgv.style.filter = "blur(22px) brightness(0.38)" + (fCss && fCss !== "none" ? (" " + fCss) : "");
-        bgv.style.display = "block";
-        if (bgv.paused && bgv.play) bgv.play().catch(function() {});
-      } else {
-        bgv.style.display = "none";
-      }
-    }
+  if (!window._kcPreviewOriBound) {
+    window._kcPreviewOriBound = true;
+    var _syncPreviewNow = function() {
+      var pv = document.getElementById("studio-live-preview-video");
+      var st = (typeof ensureStudioState === "function") ? ensureStudioState() : null;
+      if (pv && st) applySmartStudioVideoFit(pv, st);
+    };
+    window.addEventListener("orientationchange", function() { setTimeout(_syncPreviewNow, 120); });
+    window.addEventListener("resize", _syncPreviewNow);
   }
   window.applySmartStudioVideoFit = applySmartStudioVideoFit;
 
@@ -18129,12 +18127,17 @@ function renderStudioPane() {
         }
         var vTr = stream.getVideoTracks && stream.getVideoTracks()[0];
 
-        // Automatically set camera to its WIDEST hardware zoom (prevents unnecessary close-up!)
+        // Automatically set camera to its WIDEST hardware zoom + continuous focus/exposure/white-balance (prevents blur & close-up!)
         try {
           if (vTr && vTr.getCapabilities && vTr.applyConstraints) {
             var caps = vTr.getCapabilities();
-            if (caps && caps.zoom && typeof caps.zoom.min === "number") {
-              vTr.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] }).catch(function() {});
+            var adv = {};
+            if (caps && caps.zoom && typeof caps.zoom.min === "number") adv.zoom = caps.zoom.min;
+            if (caps && Array.isArray(caps.focusMode) && caps.focusMode.indexOf("continuous") !== -1) adv.focusMode = "continuous";
+            if (caps && Array.isArray(caps.exposureMode) && caps.exposureMode.indexOf("continuous") !== -1) adv.exposureMode = "continuous";
+            if (caps && Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.indexOf("continuous") !== -1) adv.whiteBalanceMode = "continuous";
+            if (Object.keys(adv).length > 0) {
+              vTr.applyConstraints({ advanced: [adv] }).catch(function() {});
             }
           }
         } catch (ez) {}
