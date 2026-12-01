@@ -16301,32 +16301,86 @@ window.addEventListener("beforeunload", function() {
   };
 
   window.switchStudioCameraFacing = function() {
-    var st = window.chaupalStudioState || {};
-    st.facingMode = (st.facingMode === "environment") ? "user" : "environment";
-    if (st.cameraStream && st.cameraStream.getTracks) {
-      try { st.cameraStream.getTracks().forEach(function(tr) { tr.stop(); }); } catch (e) {}
-      st.cameraStream = null;
-    }
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    var st = (typeof ensureStudioState === "function") ? ensureStudioState() : (window.chaupalStudioState || {});
+    var nextFacing = (st.facingMode === "environment") ? "user" : "environment";
+    st.facingMode = nextFacing;
+    st.selectedVideoDeviceId = "";
+
+    var activeStream = st.cameraStream || st.livePreviewStream;
+    var vTrack = activeStream && activeStream.getVideoTracks ? activeStream.getVideoTracks()[0] : null;
+    var existingAudioTracks = activeStream && activeStream.getAudioTracks ? activeStream.getAudioTracks().filter(function(a) { return a.readyState === "live"; }) : [];
+
+    var finishWithStream = function(newStream) {
+      st.cameraStream = newStream;
+      st.livePreviewStream = newStream;
+      if (newStream && newStream.getAudioTracks) {
+        newStream.getAudioTracks().forEach(function(tr) { tr.enabled = !st.isMicMuted; });
+      }
+      var pv = document.getElementById("studio-live-preview-video");
+      if (pv && newStream) {
+        try {
+          if (pv.srcObject !== newStream) pv.srcObject = newStream;
+          pv.muted = true;
+          pv.playsInline = true;
+          pv.style.display = "block";
+          if (typeof applySmartStudioVideoFit === "function") applySmartStudioVideoFit(pv, st);
+          var playRes = pv.play();
+          if (playRes && typeof playRes.catch === "function") playRes.catch(function() {});
+        } catch (e) {}
+      }
+      if (st.isLiveOnApp) {
+        st.liveRecorder = null;
+        if (typeof startContinuousMediaRecorder === "function") startContinuousMediaRecorder(newStream);
+      }
+      if (typeof showToast === "function") {
+        showToast(nextFacing === "environment" ? "📷 पिछला कैमरा तुरंत सक्रिय" : "🤳 अगला कैमरा तुरंत सक्रिय");
+      }
+    };
+
+    // Fast path: try applyConstraints on existing video track first
+    if (vTrack && typeof vTrack.applyConstraints === "function") {
+      vTrack.applyConstraints({ facingMode: { exact: nextFacing } }).then(function() {
+        finishWithStream(activeStream);
+      }).catch(function() {
+        // Fallback: stop old video track only, keep live audio tracks intact, acquire new camera quickly
+        try { vTrack.stop(); } catch (e) {}
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+        var isVert = (st.orientation === "vertical");
+        var vOpt = {
+          facingMode: { ideal: nextFacing },
+          width: isVert ? { ideal: 1080 } : { ideal: 1920 },
+          height: isVert ? { ideal: 1920 } : { ideal: 1080 },
+          frameRate: { ideal: 30 }
+        };
+        var needMic = existingAudioTracks.length === 0;
+        navigator.mediaDevices.getUserMedia({
+          video: vOpt,
+          audio: needMic ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true, sampleRate: { ideal: 48000 } } : false
+        }).catch(function() {
+          return navigator.mediaDevices.getUserMedia({ video: { facingMode: nextFacing }, audio: false });
+        }).then(function(vStream) {
+          if (!vStream) return;
+          var combined = new MediaStream();
+          vStream.getVideoTracks().forEach(function(vt) { combined.addTrack(vt); });
+          var aList = needMic ? vStream.getAudioTracks() : existingAudioTracks;
+          aList.forEach(function(at) { combined.addTrack(at); });
+          finishWithStream(combined);
+        }).catch(function() {});
+      });
+    } else if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       navigator.mediaDevices.getUserMedia({
-        video: { facingMode: st.facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: { echoCancellation: true, noiseSuppression: true }
-      }).then(function(stream) {
-        st.cameraStream = stream;
-        st.livePreviewStream = stream;
-        if (st.isMicMuted && stream.getAudioTracks) {
-          stream.getAudioTracks().forEach(function(tr) { tr.enabled = false; });
-        }
-        attachStreamToPreviewVideo(stream);
-        if (st.isLiveOnApp) {
-          st.liveRecorder = null;
-          startContinuousMediaRecorder(stream);
-        }
+        video: { facingMode: nextFacing, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+        audio: existingAudioTracks.length === 0 ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true, sampleRate: { ideal: 48000 } } : false
+      }).catch(function() {
+        return navigator.mediaDevices.getUserMedia({ video: { facingMode: nextFacing }, audio: false });
+      }).then(function(vStream) {
+        if (!vStream) return;
+        var combined = new MediaStream();
+        vStream.getVideoTracks().forEach(function(vt) { combined.addTrack(vt); });
+        var aList = existingAudioTracks.length ? existingAudioTracks : vStream.getAudioTracks();
+        aList.forEach(function(at) { combined.addTrack(at); });
+        finishWithStream(combined);
       }).catch(function() {});
-    }
-    window.renderStudioPane();
-    if (typeof showToast === "function") {
-      showToast(st.facingMode === "environment" ? "📷 पिछला कैमरा सक्रिय" : "🤳 अगला कैमरा सक्रिय");
     }
   };
 
@@ -16827,7 +16881,7 @@ function renderStudioPane() {
     if (!st.pendingEndChoice) st.pendingEndChoice = false;
 
     // Pro Broadcast Features
-    if (!st.activeFilter) st.activeFilter = "cinema8k"; // Default 8K Cinematic Polish!
+    if (!st.activeFilter) st.activeFilter = "beauty8k"; // Default 8K Cinematic Polish!
     if (!st.activeMusic) st.activeMusic = "off";
     if (typeof st.musicVolume === "undefined") st.musicVolume = 0.35;
     if (typeof st.showFilterBar === "undefined") st.showFilterBar = false;
@@ -16914,6 +16968,7 @@ function renderStudioPane() {
 
   // ---------------- 4. 8K CINEMATIC FILTERS ----------------
   var STUDIO_FILTERS = [
+    { id: "beauty8k", label: "✨ 8K ब्यूटी ग्लो", css: "contrast(1.12) saturate(1.22) brightness(1.11) drop-shadow(0 0 8px rgba(255,225,165,0.22))" },
     { id: "cinema8k", label: "🎬 Ultra HD स्टूडियो", css: "contrast(1.16) saturate(1.18) brightness(1.06)" },
     { id: "none", label: "सामान्य", css: "contrast(1.04) brightness(1.02)" },
     { id: "warm", label: "✨ शाही वार्म", css: "sepia(0.14) saturate(1.18) contrast(1.10) brightness(1.05)" },
@@ -18137,7 +18192,10 @@ function renderStudioPane() {
     var audioConstraints = {
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: true
+      autoGainControl: true,
+      sampleRate: { ideal: 48000 },
+      sampleSize: { ideal: 24 },
+      channelCount: { ideal: 1 }
     };
     if (st.selectedAudioDeviceId) {
       audioConstraints.deviceId = { exact: st.selectedAudioDeviceId };
