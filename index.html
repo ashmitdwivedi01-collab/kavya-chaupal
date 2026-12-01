@@ -18148,10 +18148,13 @@ function renderStudioPane() {
         return navigator.mediaDevices.getUserMedia({ video: tier2Video, audio: audioConstraints });
       })
       .catch(function() {
-        return navigator.mediaDevices.getUserMedia({ video: tier3Video, audio: !st.isMicMuted });
+        return navigator.mediaDevices.getUserMedia({ video: tier3Video, audio: true });
       })
       .catch(function() {
-        return navigator.mediaDevices.getUserMedia({ video: baseSrc, audio: !st.isMicMuted });
+        return navigator.mediaDevices.getUserMedia({ video: baseSrc, audio: true });
+      })
+      .catch(function() {
+        return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       })
       .then(function(stream) {
         st.cameraStream = stream;
@@ -18382,13 +18385,41 @@ function renderStudioPane() {
     }
   };
 
+  window.saveTeleprompterModalText = function() {
+    var st = ensureStudioState();
+    var ta = document.getElementById("kc-tp-editor-ta");
+    if (ta) {
+      st.teleprompterText = ta.value.trim();
+      st.showTeleprompter = true;
+    }
+    var ov = document.getElementById("kc-tp-editor-overlay");
+    if (ov) ov.remove();
+    window.openChaupalStudioNow();
+    if (typeof showToast === "function") showToast("📜 टेलीप्रॉम्प्टर पंक्तियाँ अपडेट हो गईं ✓");
+  };
+
   window.editTeleprompterText = function() {
     var st = ensureStudioState();
-    var val = prompt("📜 अपनी कविता की पंक्तियाँ यहाँ पेस्ट/लिखें (टेलीप्रॉम्प्टर के लिए):", st.teleprompterText || "");
-    if (val !== null) {
-      st.teleprompterText = val.trim();
-      window.openChaupalStudioNow();
-    }
+    var oldOv = document.getElementById("kc-tp-editor-overlay");
+    if (oldOv) oldOv.remove();
+    var ov = document.createElement("div");
+    ov.id = "kc-tp-editor-overlay";
+    ov.style.cssText = "position:fixed; inset:0; z-index:10150; background:rgba(12,4,6,0.82); backdrop-filter:blur(5px); display:flex; align-items:center; justify-content:center; padding:14px;";
+    ov.innerHTML =
+      "<div style=\"width:100%; max-width:460px; background:#FFFDF7; color:#26160D; border:2px solid #CC840C; border-radius:18px; padding:16px; box-shadow:0 20px 50px rgba(0,0,0,0.55);\">" +
+        "<div style=\"display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;\">" +
+          "<strong style=\"font-size:15px; color:#7B1620;\">📜 टेलीप्रॉम्प्टर में पंक्तियाँ जोड़ें / बदलें</strong>" +
+          "<button type=\"button\" class=\"sm-btn del\" onclick=\"var e=document.getElementById('kc-tp-editor-overlay'); if(e)e.remove();\">✕</button>" +
+        "</div>" +
+        "<textarea id=\"kc-tp-editor-ta\" rows=\"7\" style=\"width:100%; padding:10px; border-radius:12px; border:1.5px solid #CC840C; font-family:'Noto Serif Devanagari',serif; font-size:14.5px; line-height:1.7; background:#FCF6E8; color:#26160D;\">" + (st.teleprompterText || "").replace(/</g,"&lt;").replace(/>/g,"&gt;") + "</textarea>" +
+        "<div style=\"display:flex; gap:8px; justify-content:flex-end; margin-top:10px;\">" +
+          "<button type=\"button\" class=\"sm-btn\" onclick=\"var e=document.getElementById('kc-tp-editor-overlay'); if(e)e.remove();\">रद्द</button>" +
+          "<button type=\"button\" class=\"action-btn gold\" style=\"padding:8px 16px; font-size:13px;\" onclick=\"saveTeleprompterModalText()\">✓ सहेजें व दिखाएँ</button>" +
+        "</div>" +
+      "</div>";
+    document.body.appendChild(ov);
+    var ta = document.getElementById("kc-tp-editor-ta");
+    if (ta) ta.focus();
   };
 
   window.copyGuestInviteLink = function() {
@@ -18835,6 +18866,7 @@ function renderStudioPane() {
             "<div style=\"display:flex; gap:4px; align-items:center;\">" +
               "<button type=\"button\" id=\"studio-tp-scroll-btn\" class=\"sm-btn\" style=\"padding:2px 7px; font-size:10px;\" onclick=\"toggleTeleprompterScroll()\">" + (st.tpScrolling ? "⏸️ रोकें" : "▶️ स्क्रॉल") + "</button>" +
               "<button type=\"button\" id=\"studio-tp-speed-btn\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"cycleTeleprompterSpeed()\">⚡" + st.tpSpeed + "x</button>" +
+              "<button type=\"button\" class=\"action-btn gold\" style=\"padding:2px 8px; font-size:10.5px;\" onclick=\"editTeleprompterText()\">✏️ पंक्तियाँ जोड़ें</button>" +
               "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"adjustTeleprompterFont(-2)\">A-</button>" +
               "<button type=\"button\" class=\"sm-btn\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"adjustTeleprompterFont(2)\">A+</button>" +
               "<button type=\"button\" class=\"sm-btn del\" style=\"padding:2px 6px; font-size:10px;\" onclick=\"toggleTeleprompterBoxInPlace(false)\">✕</button>" +
