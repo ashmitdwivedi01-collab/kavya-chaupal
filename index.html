@@ -17303,34 +17303,34 @@ function renderStudioPane() {
     _compCtx.fillRect(0, 0, cw, ch);
 
     if (pv && pv.readyState >= 2 && pv.videoWidth > 0 && pv.videoHeight > 0) {
-      var vw = pv.videoWidth, vh = pv.videoHeight;
-      var canvasRatio = cw / ch;
-      var videoRatio = vw / vh;
-      var ratioDiff = Math.max(canvasRatio / videoRatio, videoRatio / canvasRatio);
-      var isMirror = (!stNow.selectedVideoDeviceId && (stNow.facingMode || "user") === "user");
-      var fCss = getFilterCss(stNow.activeFilter);
-
-      var useFullBleed = (stNow.fullCover !== false);
-      if (!useFullBleed && ratioDiff > 1.08) {
-        var fgScale = Math.min(cw / vw, ch / vh);
-        var fgW = vw * fgScale, fgH = vh * fgScale;
-        var fgX = (cw - fgW) / 2, fgY = (ch - fgH) / 2;
-        _compCtx.save();
-        if (isMirror) {
-          _compCtx.translate(fgX + fgW, fgY);
-          _compCtx.scale(-1, 1);
-          _compCtx.drawImage(pv, 0, 0, fgW, fgH);
-        } else {
-          _compCtx.drawImage(pv, fgX, fgY, fgW, fgH);
-        }
-        _compCtx.restore();
-      } else {
-        var scale = Math.max(cw / vw, ch / vh);
-        var dw = vw * scale, dh = vh * scale;
-        var dx = (cw - dw) / 2, dy = (ch - dh) / 2;
-        if (isMirror) { _compCtx.translate(cw, 0); _compCtx.scale(-1, 1); }
-        _compCtx.drawImage(pv, dx, dy, dw, dh);
+      var soDeg = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === "number")
+        ? window.screen.orientation.angle
+        : ((typeof window.orientation === "number") ? window.orientation : 0);
+      var normDeg = ((soDeg % 360) + 360) % 360;
+      var canvasIsLand = cw > ch;
+      var videoIsPort = pv.videoHeight > pv.videoWidth;
+      var rotRad = 0;
+      if (canvasIsLand && videoIsPort) {
+        rotRad = (normDeg === 270) ? (Math.PI / 2) : (-Math.PI / 2);
+      } else if (!canvasIsLand && !videoIsPort) {
+        rotRad = (normDeg === 90) ? (-Math.PI / 2) : (Math.PI / 2);
       }
+      var swapDims = Math.abs(Math.sin(rotRad)) > 0.5;
+      var vw = swapDims ? pv.videoHeight : pv.videoWidth;
+      var vh = swapDims ? pv.videoWidth : pv.videoHeight;
+      var isMirror = (!stNow.selectedVideoDeviceId && (stNow.facingMode || "user") === "user");
+      var useFullBleed = (stNow.fullCover !== false);
+      var scale = useFullBleed ? Math.max(cw / vw, ch / vh) : Math.min(cw / vw, ch / vh);
+      var dw = vw * scale, dh = vh * scale;
+
+      _compCtx.save();
+      _compCtx.translate(cw / 2, ch / 2);
+      if (rotRad !== 0) _compCtx.rotate(rotRad);
+      if (isMirror) _compCtx.scale(-1, 1);
+      var drawW = swapDims ? dh : dw;
+      var drawH = swapDims ? dw : dh;
+      _compCtx.drawImage(pv, -drawW / 2, -drawH / 2, drawW, drawH);
+      _compCtx.restore();
     }
     _compCtx.restore();
 
@@ -17807,7 +17807,17 @@ function renderStudioPane() {
     var isVertStage = (st.orientation === "vertical");
     // Keep camera upright naturally (no 90deg twist that turns face sideways/upside-down);
     // only mirror front camera horizontally.
-    pv.style.transform = isMirror ? "scaleX(-1)" : "none";
+    var pvDeg = 0;
+    if (pv.videoWidth > 0 && pv.videoHeight > 0) {
+      var stageLand = (!isVertStage) || (window.innerWidth > window.innerHeight);
+      var vidPort = pv.videoHeight > pv.videoWidth;
+      if (stageLand && vidPort) {
+        var ang = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === "number")
+          ? (((window.screen.orientation.angle % 360) + 360) % 360) : 0;
+        pvDeg = (ang === 270) ? 90 : -90;
+      }
+    }
+    pv.style.transform = (pvDeg !== 0 ? ("rotate(" + pvDeg + "deg) ") : "") + (isMirror ? "scaleX(-1)" : "");
 
     // Vertical mode: rich full-frame cover by default (no empty grey/black top/bottom bars)
     // unless user explicitly switches to fit (`st.fullCover === false`).
