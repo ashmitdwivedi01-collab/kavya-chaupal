@@ -1992,6 +1992,32 @@
   box-shadow: 0 18px 42px rgba(74, 11, 18, 0.18);
 }
 
+.call-stage-card.is-call-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 10040;
+  margin: 0;
+  border-radius: 0;
+  border: none;
+  padding: 16px 14px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: linear-gradient(160deg, #3A0910 0%, #140807 100%);
+}
+
+.call-stage-card.is-call-fullscreen .video-stage-grid {
+  flex: 1;
+  align-content: center;
+}
+
+.call-stage-card.is-call-fullscreen .video-box-tile {
+  aspect-ratio: auto;
+  min-height: 210px;
+  height: 100%;
+}
+
 .video-stage-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -6217,7 +6243,7 @@ var chaupalSocialState = {
   isLiveActive: false,
   activeCallSession: null,
   incomingCallDoc: null,
-  fullScreenMode: false,
+  isCallFullscreen: false,
   peerConnections: {},
   remoteStreams: {},
   peerStatuses: {},
@@ -6880,22 +6906,6 @@ function toggleCallVideoMute() {
 }
 var toggleCallCamera = toggleCallVideoMute;
 
-function toggleCallFullScreen() {
-  chaupalSocialState.fullScreenMode = !chaupalSocialState.fullScreenMode;
-  if (typeof renderChaupalSocial === "function") renderChaupalSocial();
-  if (typeof attachMediaStreamsToStage === "function") attachMediaStreamsToStage();
-  if (chaupalSocialState.fullScreenMode) {
-    try {
-      var stEl = document.getElementById("soc-call-stage-card");
-      if (stEl && stEl.requestFullscreen) stEl.requestFullscreen().catch(function() {});
-    } catch (e) {}
-  } else {
-    try {
-      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function() {});
-    } catch (e) {}
-  }
-}
-
 function stopChaupalCallSession(fromRemote) {
   var cs = chaupalSocialState.activeCallSession;
   if (!fromRemote && cs && cs.roomId && db) {
@@ -6921,11 +6931,18 @@ function stopChaupalCallSession(fromRemote) {
   }
   remoteMediaStream = null;
   chaupalSocialState.activeCallSession = null;
+  chaupalSocialState.isCallFullscreen = false;
   if (typeof renderChaupalSocial === "function") renderChaupalSocial();
   if (typeof renderGlobalActiveCallBanner === "function") renderGlobalActiveCallBanner();
 }
 
 /* ================= सक्रिय कॉल स्टेज का HTML रेंडरर (ऑटो-एडजस्टिंग मल्टी-पार्टिसिपेंट ग्रिड) ================= */
+function toggleCallFullScreenMode() {
+  chaupalSocialState.isCallFullscreen = !chaupalSocialState.isCallFullscreen;
+  if (typeof renderChaupalSocial === "function") renderChaupalSocial();
+  attachMediaStreamsToStage();
+}
+
 function renderActiveCallStageHTML(cs) {
   if (!cs) return "";
   var meObj = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
@@ -6953,9 +6970,8 @@ function renderActiveCallStageHTML(cs) {
   });
 
   var totalTiles = 1 + remoteList.length;
-  var isFs = !!chaupalSocialState.fullScreenMode;
   var cols = 1;
-  if (totalTiles === 2) cols = isFs && window.innerWidth < 600 ? 1 : 2;
+  if (totalTiles === 2) cols = 2;
   else if (totalTiles === 3 || totalTiles === 4) cols = 2;
   else if (totalTiles >= 5) cols = 3;
 
@@ -6963,12 +6979,8 @@ function renderActiveCallStageHTML(cs) {
     return (chaupalSocialState.peerStatuses[normConfEmail(r.email)] || r.status) === "connected";
   });
 
-  var tileStyle = isFs
-    ? "min-height:240px; height:calc((100vh - 220px) / " + Math.max(1, Math.ceil(totalTiles / cols)) + "); aspect-ratio:auto;"
-    : "min-height:215px; aspect-ratio:16 / 11;";
-
   var tilesHtml =
-    "<div class=\"video-box-tile\" style=\"" + tileStyle + "\">" +
+    "<div class=\"video-box-tile\">" +
       "<video id=\"local-rtc-video\" autoplay playsinline muted></video>" +
       "<span class=\"video-label-badge\">" + esc(myName) + " (आप)</span>" +
     "</div>";
@@ -6978,22 +6990,24 @@ function renderActiveCallStageHTML(cs) {
     var stVal = chaupalSocialState.peerStatuses[rpEm] || rp.status || "ringing";
     var stBadge = stVal === "connected" ? "🟢 जुड़ा" : (stVal === "left" ? "🚪 बाहर" : "🔔 रिंग...");
     tilesHtml +=
-      "<div class=\"video-box-tile\" style=\"" + tileStyle + "\">" +
+      "<div class=\"video-box-tile\">" +
         "<video id=\"remote-rtc-video-" + safeConfPeerKey(rpEm) + "\" autoplay playsinline></video>" +
         "<span class=\"video-label-badge\">" + esc(rp.name || rpEm) + " • " + stBadge + "</span>" +
       "</div>";
   });
 
+  var isFs = !!chaupalSocialState.isCallFullscreen;
+
   return (
-    "<div id=\"soc-call-stage-card\" class=\"call-stage-card" + (isFs ? " fullscreen-stage" : "") + "\">" +
+    "<div class=\"call-stage-card" + (isFs ? " is-call-fullscreen" : "") + "\">" +
       "<div style=\"display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;\">" +
         "<div>" +
           "<span class=\"live-pill-badge\"><span class=\"live-dot-anim\"></span> " + (isConnectedAny ? ("कॉल कनेक्टेड (" + totalTiles + " जुड़े)") : "घंटी जा रही है...") + "</span>" +
           "<h3 class=\"font-royal\" style=\"font-size:21px; color:#F7DC8B; margin:6px 0 0;\">" + esc(cs.target) + "</h3>" +
         "</div>" +
-        "<div style=\"display:flex; align-items:center; gap:8px; flex-wrap:wrap;\">" +
+        "<div style=\"display:flex; align-items:center; gap:7px; flex-wrap:wrap;\">" +
           "<span class=\"spotlight-badge\">" + (cs.type === "audio" ? "🎙️ ऑडियो कॉन्फ्रेंस" : "🎥 एचडी वीडियो कॉन्फ्रेंस") + "</span>" +
-          "<button type=\"button\" class=\"action-btn gold\" style=\"padding:6px 12px; font-size:12px; font-weight:700;\" onclick=\"toggleCallFullScreen()\">" + (isFs ? "🗗 सामान्य व्यू" : "⛶ फ़ुल स्क्रीन") + "</button>" +
+          "<button type=\"button\" class=\"call-ctrl-btn\" onclick=\"toggleCallFullScreenMode()\">" + (isFs ? "🗗 सामान्य स्क्रीन" : "⛶ फ़ुल स्क्रीन") + "</button>" +
         "</div>" +
       "</div>" +
       "<div class=\"video-stage-grid\" style=\"grid-template-columns:repeat(" + cols + ", minmax(0, 1fr));\">" +
@@ -7002,11 +7016,692 @@ function renderActiveCallStageHTML(cs) {
       "<div class=\"call-ctrl-bar\">" +
         "<button class=\"call-ctrl-btn " + (isAudioMuted ? "muted" : "") + "\" onclick=\"toggleCallAudioMute()\">" + (isAudioMuted ? "🔇 माइक बंद" : "🎙️ माइक चालू") + "</button>" +
         (cs.type === "video" ? ("<button class=\"call-ctrl-btn " + (isVideoMuted ? "muted" : "") + "\" onclick=\"toggleCallVideoMute()\">" + (isVideoMuted ? "📷 कैमरा बंद" : "🎥 कैमरा चालू") + "</button>") : "") +
-        "<button class=\"call-ctrl-btn\" onclick=\"toggleCallFullScreen()\">" + (isFs ? "🗗 सामान्य स्क्रीन" : "⛶ फ़ुल स्क्रीन") + "</button>" +
         "<button class=\"call-ctrl-btn hangup\" onclick=\"stopChaupalCallSession()\">📞 कॉल काटें</button>" +
       "</div>" +
     "</div>"
   );
+}
+
+function toggleSocialLiveBroadcast() {
+  if (!chaupalSocialState.activeCallSession) {
+    showToast("पहले कॉन्फ्रेंस या कॉल सत्र शुरू करें");
+    return;
+  }
+  var keyInp = document.getElementById("soc-live-key-in");
+  var platSel = document.getElementById("soc-live-plat-sel");
+  if (platSel) chaupalSocialState.livePlatform = platSel.value;
+  if (keyInp) chaupalSocialState.liveStreamKey = keyInp.value.trim();
+  chaupalSocialState.isLiveActive = !chaupalSocialState.isLiveActive;
+  renderChaupalSocial();
+  setTimeout(attachMediaToDom, 40);
+  showToast(chaupalSocialState.isLiveActive ? ("🔴 " + chaupalSocialState.livePlatform + " लाइव ब्रिज सक्रिय") : "लाइव स्ट्रीमिंग रोकी गई");
+}
+
+function ensureChaupalSocialCollections() {
+  if (!Array.isArray(state.socialChats)) state.socialChats = [];
+  if (!Array.isArray(state.socialGroups)) {
+    state.socialGroups = [
+      { id: "grp_chaupal_main", name: "काव्य चौपाल मुख्य मंच", topic: "काव्य चर्चा, छंद व गोष्ठी", ownerEmail: MASTER_UNRESTRICTED_ADMIN_EMAIL, ownerName: "राहुल द्विवेदी 'स्मित'", members: [], invites: [], createdAt: Date.now() }
+    ];
+  } else if (!state.socialGroups.length) {
+    state.socialGroups.push({ id: "grp_chaupal_main", name: "काव्य चौपाल मुख्य मंच", topic: "काव्य चर्चा, छंद व गोष्ठी", ownerEmail: MASTER_UNRESTRICTED_ADMIN_EMAIL, ownerName: "राहुल द्विवेदी 'स्मित'", members: [], invites: [], createdAt: Date.now() });
+  }
+  if (!Array.isArray(state.socialCallRequests)) state.socialCallRequests = [];
+  if (!Array.isArray(state.socialPermissions)) state.socialPermissions = [];
+}
+
+function getMySocialPermissionConfig() {
+  ensureChaupalSocialCollections();
+  var me = getCurrentMemberIdentity();
+  if (!me) return { mode: "open", allowGroupAuto: false };
+  var found = state.socialPermissions.find(function(p) { return (p.email || "").toLowerCase().trim() === me.email; });
+  return found ? Object.assign({ mode: "open", allowGroupAuto: false }, found) : { mode: "open", allowGroupAuto: false };
+}
+
+function saveMySocialPermissionConfig(modeVal, allowGroupAutoBool) {
+  ensureChaupalSocialCollections();
+  var me = getCurrentMemberIdentity();
+  if (!me) { showToast("कृपया पहले लॉगिन करें"); return; }
+  var rec = { id: "sperm_" + me.email.replace(/[^a-zA-Z0-9_@.-]/g, "_"), email: me.email, mode: modeVal || "open", allowGroupAuto: !!allowGroupAutoBool, updatedAt: Date.now() };
+  var idx = state.socialPermissions.findIndex(function(p) { return (p.email || "").toLowerCase().trim() === me.email; });
+  if (idx >= 0) state.socialPermissions[idx] = rec; else state.socialPermissions.unshift(rec);
+  cloudSaveDoc("social_permissions", rec.id, rec).then(function() {
+    renderChaupalSocial();
+    showToast("अनुमति सेटिंग सहेजी गई ✓");
+  });
+}
+
+function isPeerApprovedByTarget(targetEmail, requesterEmail) {
+  return true;
+}
+
+function requestChatOrCallPermission(targetEmail, targetName, desiredCallType) {
+  ensureChaupalSocialCollections();
+  var me = getCurrentMemberIdentity();
+  if (!me) { showToast("कृपया पहले लॉगिन करें"); return; }
+  var tEm = (targetEmail || "").toLowerCase().trim();
+  if (!tEm || tEm === me.email) { showToast("कृपया किसी अन्य सदस्य को चुनें"); return; }
+  var existing = state.socialCallRequests.find(function(r) {
+    return (r.fromEmail || "").toLowerCase().trim() === me.email && (r.toEmail || "").toLowerCase().trim() === tEm && r.status === "pending";
+  });
+  if (existing) { showToast("अनुरोध पहले से भेजा जा चुका है ⏳"); return; }
+  var id = "creq_" + Date.now();
+  var reqObj = {
+    id: id,
+    fromEmail: me.email,
+    fromName: me.name,
+    toEmail: tEm,
+    toName: targetName || tEm,
+    callType: desiredCallType || chaupalSocialState.callType || "video",
+    status: "pending",
+    createdAt: Date.now()
+  };
+  state.socialCallRequests.unshift(reqObj);
+  cloudSaveDoc("social_call_requests", id, reqObj).then(function() {
+    pushNotification("📞 कॉल / चैट अनुमति अनुरोध", me.name + " ने आपसे " + (reqObj.callType === "audio" ? "ऑडियो कॉल" : "वीडियो कॉल") + " व चैट की अनुमति माँगी है।", "info", "", tEm);
+    renderChaupalSocial();
+    showToast("अनुमति अनुरोध भेज दिया गया ✓");
+  });
+}
+
+function respondToCallRequest(reqId, acceptBool) {
+  ensureChaupalSocialCollections();
+  var req = state.socialCallRequests.find(function(x) { return x.id === reqId; });
+  if (!req) return;
+  req.status = acceptBool ? "accepted" : "declined";
+  req.respondedAt = Date.now();
+  cloudSaveDoc("social_call_requests", req.id, req).then(function() {
+    pushNotification(
+      acceptBool ? "✅ चैट व कॉल अनुमति स्वीकृत" : "✕ चैट व कॉल अनुमति अस्वीकृत",
+      (req.toName || req.toEmail) + " ने आपका अनुरोध " + (acceptBool ? "स्वीकार कर लिया है।" : "अस्वीकार कर दिया है।"),
+      "info",
+      "",
+      req.fromEmail || ""
+    );
+    renderChaupalSocial();
+    showToast(acceptBool ? "अनुमति स्वीकृत की गई ✓" : "अनुरोध अस्वीकार किया गया");
+  });
+}
+
+function sendSocialDirectChat() {
+  ensureChaupalSocialCollections();
+  var me = getCurrentMemberIdentity();
+  if (!me) { showToast("कृपया पहले लॉगिन करें"); return; }
+  var inp = document.getElementById("social-chat-input");
+  var txt = (inp ? inp.value : "").trim();
+  if (!txt) { showToast("कृपया संदेश लिखें"); return; }
+  var peerEm = (chaupalSocialState.selectedPeerEmail || "").toLowerCase().trim() || MASTER_UNRESTRICTED_ADMIN_EMAIL;
+  var id = "schat_" + Date.now();
+  var msgObj = {
+    id: id,
+    scope: "dm",
+    senderEmail: me.email,
+    senderName: me.name,
+    receiverEmail: peerEm,
+    text: txt,
+    createdAt: Date.now()
+  };
+  state.socialChats.push(msgObj);
+  if (inp) inp.value = "";
+  cloudSaveDoc("social_chats", id, msgObj).then(function() {
+    pushNotification("💬 नया संदेश: " + me.name, txt.slice(0, 60), "info", "", peerEm);
+    renderChaupalSocial();
+    showToast("संदेश भेजा गया ✓");
+  });
+}
+
+function createSocialGroup() {
+  ensureChaupalSocialCollections();
+  var me = getCurrentMemberIdentity();
+  if (!me) { showToast("कृपया पहले लॉगिन करें"); return; }
+  var nm = ((document.getElementById("soc-grp-name") || { value: "" }).value || "").trim();
+  var tp = ((document.getElementById("soc-grp-topic") || { value: "" }).value || "").trim();
+  if (!nm) { showToast("कृपया ग्रुप का नाम लिखें"); return; }
+  var id = "sgrp_" + Date.now();
+  var grpObj = {
+    id: id,
+    name: nm,
+    topic: tp || "काव्य चौपाल संवाद",
+    ownerEmail: me.email,
+    ownerName: me.name,
+    members: [me.email],
+    invites: [],
+    createdAt: Date.now()
+  };
+  state.socialGroups.unshift(grpObj);
+  chaupalSocialState.selectedGroupId = id;
+  cloudSaveDoc("social_groups", id, grpObj).then(function() {
+    renderChaupalSocial();
+    showToast("नया ग्रुप बन गया ✓");
+  });
+}
+
+function inviteMemberToSocialGroup() {
+  ensureChaupalSocialCollections();
+  var me = getCurrentMemberIdentity();
+  if (!me) { showToast("कृपया पहले लॉगिन करें"); return; }
+  var grp = state.socialGroups.find(function(g) { return g.id === chaupalSocialState.selectedGroupId; }) || state.socialGroups[0];
+  if (!grp) { showToast("कृपया ग्रुप चुनें"); return; }
+  var targetEm = (((document.getElementById("soc-grp-invite-sel") || { value: "" }).value) || "").toLowerCase().trim();
+  if (!targetEm) { showToast("कृपया सदस्य चुनें"); return; }
+  grp.invites = Array.isArray(grp.invites) ? grp.invites : [];
+  grp.members = Array.isArray(grp.members) ? grp.members : [];
+  if (grp.members.indexOf(targetEm) === -1 && grp.invites.indexOf(targetEm) === -1) {
+    grp.invites.push(targetEm);
+  }
+  cloudSaveDoc("social_groups", grp.id, grp).then(function() {
+    pushNotification("👥 ग्रुप निमंत्रण: “" + grp.name + "”", me.name + " ने आपको ग्रुप में आमंत्रित किया है।", "info", grp.id, targetEm);
+    renderChaupalSocial();
+    showToast("निमंत्रण भेजा गया ✓");
+  });
+}
+
+function respondToGroupInvite(grpId, joinBool) {
+  ensureChaupalSocialCollections();
+  var me = getCurrentMemberIdentity();
+  if (!me) return;
+  var grp = state.socialGroups.find(function(g) { return g.id === grpId; });
+  if (!grp) return;
+  grp.invites = (grp.invites || []).filter(function(e) { return (e || "").toLowerCase().trim() !== me.email; });
+  grp.members = Array.isArray(grp.members) ? grp.members : [];
+  if (joinBool && grp.members.indexOf(me.email) === -1) grp.members.push(me.email);
+  chaupalSocialState.selectedGroupId = grp.id;
+  cloudSaveDoc("social_groups", grp.id, grp).then(function() {
+    renderChaupalSocial();
+    showToast(joinBool ? "ग्रुप जुड़ गया ✓" : "निमंत्रण अस्वीकार किया गया");
+  });
+}
+
+function sendSocialGroupMessage() {
+  ensureChaupalSocialCollections();
+  var me = getCurrentMemberIdentity();
+  if (!me) { showToast("कृपया पहले लॉगिन करें"); return; }
+  var grp = state.socialGroups.find(function(g) { return g.id === chaupalSocialState.selectedGroupId; }) || state.socialGroups[0];
+  if (!grp) return;
+  var inp = document.getElementById("soc-grp-msg-in");
+  var txt = (inp ? inp.value : "").trim();
+  if (!txt) { showToast("कृपया संदेश लिखें"); return; }
+  var id = "sgrpmsg_" + Date.now();
+  var msgObj = {
+    id: id,
+    scope: "group",
+    groupId: grp.id,
+    senderEmail: me.email,
+    senderName: me.name,
+    text: txt,
+    createdAt: Date.now()
+  };
+  state.socialChats.push(msgObj);
+  if (inp) inp.value = "";
+  cloudSaveDoc("social_chats", id, msgObj).then(function() {
+    renderChaupalSocial();
+    showToast("ग्रुप संदेश भेजा गया ✓");
+  });
+}
+
+function openChaupalSocial() {
+  ensureChaupalSocialCollections();
+  try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(function() {}); } catch (e) {}
+  switchTab("social");
+  renderChaupalSocial();
+}
+
+function renderChaupalSocial() {
+  var box = document.getElementById("chaupal-social-body");
+  if (!box) return;
+  ensureChaupalSocialCollections();
+  var me = getCurrentMemberIdentity();
+  if (!me) {
+    box.innerHTML =
+      "<div class=\"auth-gate-box\" style=\"text-align:center;\">" +
+        "<div style=\"font-size:44px; margin-bottom:6px;\">🎙️</div>" +
+        "<h2 class=\"font-royal\" style=\"font-size:24px; color:var(--primary); margin:0 0 6px;\">चौपाल सोशल — चैट, ग्रुप व कॉल</h2>" +
+        "<p class=\"font-literary\" style=\"font-size:14px; color:var(--text-muted); margin:0 0 14px;\">तुरंत लाइव 1-ऑन-1 व ग्रुप चैट, असीमित-सदस्य ऑडियो/वीडियो कॉन्फ्रेंस कॉल, कमज़ोर नेटवर्क अनुकूल मोड और कॉन्फ्रेंस लाइव के लिए लॉगिन करें।</p>" +
+        "<button class=\"google-auth-btn\" style=\"max-width:340px; margin:0 auto 10px;\" onclick=\"signInWithGoogle(\'poet\')\"><span>🌐</span><span>Google से लॉगिन करें</span></button>" +
+        "<div><button class=\"action-btn primary\" onclick=\"openSubmitModal(\'poet\')\">ईमेल से लॉगिन करें →</button></div>" +
+      "</div>";
+    return;
+  }
+
+  var members = getAllCallableMembers(me.email);
+  if (!chaupalSocialState.selectedPeerEmail && members.length) {
+    chaupalSocialState.selectedPeerEmail = (members[0].email || "").toLowerCase().trim();
+  }
+  var activePeerEm = (chaupalSocialState.selectedPeerEmail || "").toLowerCase().trim();
+  var activePeerObj = members.find(function(pt) { return (pt.email || "").toLowerCase().trim() === activePeerEm; }) || null;
+  var approvedPeer = true;
+  if (chaupalSocialState.activeCallSession && Array.isArray(chaupalSocialState.activeCallSession.participants)) {
+    var hasRemoteConn = chaupalSocialState.activeCallSession.participants.some(function(ptx) {
+      var pe = (ptx.email || "").toLowerCase().trim();
+      return pe && pe !== me.email && (ptx.status === "connected" || ptx.status === "accepted");
+    });
+    if (hasRemoteConn) {
+      chaupalSocialState.activeCallSession.status = "connected";
+      stopRingtoneSynth();
+    }
+  }
+
+  var incomingReqs = state.socialCallRequests.filter(function(r) {
+    return (r.toEmail || "").toLowerCase().trim() === me.email && r.status === "pending";
+  });
+  var myInvites = state.socialGroups.filter(function(g) {
+    return Array.isArray(g.invites) && g.invites.some(function(e) { return (e || "").toLowerCase().trim() === me.email; });
+  });
+  var myGroups = state.socialGroups.filter(function(g) {
+    return !g.members || !g.members.length || g.members.indexOf(me.email) !== -1 || g.ownerEmail === me.email;
+  });
+  var curGroup = myGroups.find(function(g) { return g.id === chaupalSocialState.selectedGroupId; }) || myGroups[0] || null;
+  if (curGroup) chaupalSocialState.selectedGroupId = curGroup.id;
+
+  var permCfg = getMySocialPermissionConfig();
+  var netLabel = chaupalSocialState.networkMode === "uhd"
+    ? "✨ Ultra HD (तेज़ वाई-फ़ाई / 5G)"
+    : (chaupalSocialState.networkMode === "low_data" ? "📶 पुअर नेटवर्क ऑडियो-स्मूद (कम डेटा)" : "⚡ ऑटो-अडैप्टिव (नेटवर्क अनुसार स्वयं समायोजित)");
+
+  var incomingBannerHtml = "";
+  if (chaupalSocialState.incomingCallDoc) {
+    var incD = chaupalSocialState.incomingCallDoc;
+    incomingBannerHtml =
+      "<div class=\"call-stage-card\" style=\"border-color:#4ADE80; background:linear-gradient(155deg, #14532D 0%, #052E16 100%);\">" +
+        "<div style=\"font-size:12px; color:#86EFAC; font-weight:700;\">📞 आने वाली " + (incD.callType === "audio" ? "ऑडियो कॉल" : "वीडियो कॉल") + "</div>" +
+        "<h4 class=\"font-royal\" style=\"font-size:20px; color:#FFFDF7; margin:6px 0 8px;\">" + esc(incD.callerName || incD.callerEmail || "रचनाकार") + " आपसे जुड़ना चाहते हैं</h4>" +
+        "<div style=\"display:flex; gap:10px; flex-wrap:wrap;\">" +
+          "<button type=\"button\" class=\"btn-approve\" onclick=\"acceptIncomingCall()\">✅ कॉल स्वीकार करें</button>" +
+          "<button type=\"button\" class=\"btn-reject\" onclick=\"declineIncomingCall()\">❌ अस्वीकार करें</button>" +
+        "</div>" +
+      "</div>";
+  }
+
+  var subNavHtml =
+    "<div class=\"social-subnav\">" +
+      "<button type=\"button\" class=\"social-subbtn " + (chaupalSocialState.subTab === "chat" ? "active" : "") + "\" onclick=\"chaupalSocialState.subTab=\'chat\'; renderChaupalSocial()\">💬 सीधा चैट (सबके लिए लाइव)</button>" +
+      "<button type=\"button\" class=\"social-subbtn " + (chaupalSocialState.subTab === "groups" ? "active" : "") + "\" onclick=\"chaupalSocialState.subTab=\'groups\'; renderChaupalSocial()\">👥 ग्रुप व निमंत्रण (" + myInvites.length + ")</button>" +
+      "<button type=\"button\" class=\"social-subbtn " + (chaupalSocialState.subTab === "call" ? "active" : "") + "\" onclick=\"chaupalSocialState.subTab=\'call\'; renderChaupalSocial()\">🎥 कॉन्फ्रेंस कॉल (असीमित)</button>" +
+      "<button type=\"button\" class=\"social-subbtn " + (chaupalSocialState.subTab === "privacy" ? "active" : "") + "\" onclick=\"chaupalSocialState.subTab=\'privacy\'; renderChaupalSocial()\">🔒 मेरी अनुमतियाँ</button>" +
+    "</div>";
+
+  var callStageHtml = chaupalSocialState.activeCallSession
+    ? renderActiveCallStageHTML(chaupalSocialState.activeCallSession)
+    : "";
+
+  var paneHtml = "";
+  if (chaupalSocialState.subTab === "chat") {
+    var reqBoxes = incomingReqs.length ? ("<div class=\"form-box\" style=\"border-color:var(--gold);\"><h4 class=\"section-title\" style=\"font-size:15px; margin-bottom:8px;\">🔔 प्राप्त कॉल / चैट अनुमति अनुरोध</h4>" + incomingReqs.map(function(r) {
+      return "<div class=\"admin-list-item\"><div class=\"admin-item-info\"><div class=\"admin-item-title\">" + esc(r.fromName || r.fromEmail) + "</div><div class=\"admin-item-sub\">" + esc(r.callType === "audio" ? "ऑडियो कॉल व चैट अनुरोध" : "वीडियो कॉल व चैट अनुरोध") + "</div></div><div class=\"admin-item-btns\"><button type=\"button\" class=\"btn-approve\" onclick=\"respondToCallRequest(dec(\'" + arg(r.id) + "\'), true)\">✅ अनुमति दें</button><button type=\"button\" class=\"btn-reject\" onclick=\"respondToCallRequest(dec(\'" + arg(r.id) + "\'), false)\">✕ मना करें</button></div></div>";
+    }).join("") + "</div>") : "";
+
+    var threadMsgs = state.socialChats.filter(function(m) {
+      if (m.scope !== "dm") return false;
+      if (!activePeerEm && isMasterAdminEmail(me.email)) return (m.senderEmail || "").toLowerCase().trim() === me.email;
+      if (!activePeerEm) return false;
+      var sEm = (m.senderEmail || "").toLowerCase().trim();
+      var rEm = (m.receiverEmail || "").toLowerCase().trim();
+      return (sEm === me.email && rEm === activePeerEm) || (sEm === activePeerEm && rEm === me.email);
+    });
+
+    paneHtml = reqBoxes +
+      "<div class=\"form-box\">" +
+        "<div class=\"field\"><label>सदस्य चुनें (1-ऑन-1 चैट व कॉल)</label>" +
+          "<select onchange=\"chaupalSocialState.selectedPeerEmail=this.value; renderChaupalSocial()\">" +
+            (members.length ? members.map(function(pt) {
+              var pem = (pt.email || pt.ownerEmail || "").toLowerCase().trim();
+              return "<option value=\"" + esc(pem) + "\" " + (pem === activePeerEm ? "selected" : "") + ">" + esc(pt.name) + (pt.city ? (" • " + esc(pt.city)) : "") + "</option>";
+            }).join("") : "<option value=\"\">सभी सदस्य या सीधा चौपाल संवाद</option>") +
+          "</select>" +
+        "</div>" +
+        ((activePeerEm && approvedPeer) || isMasterAdminEmail(me.email)
+          ? ("<div style=\"display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;\">" +
+               "<span class=\"mini-badge\">" + (isMasterAdminEmail(me.email) ? "👑 मुख्य एडमिन सीधी पहुँच" : "✅ अनुमति स्वीकृत") + "</span>" +
+               "<button type=\"button\" class=\"action-btn gold\" style=\"padding:6px 12px; font-size:12px;\" onclick=\"startChaupalCallSession(\'audio\', dec(\'" + arg((activePeerObj && activePeerObj.name) || activePeerEm || "सदस्य") + "\'), dec(\'" + arg(activePeerEm) + "\'), dec(\'" + arg((activePeerObj && activePeerObj.name) || "") + "\'))\">🎙️ ऑडियो कॉल</button>" +
+               "<button type=\"button\" class=\"action-btn primary\" style=\"padding:6px 12px; font-size:12px;\" onclick=\"startChaupalCallSession(\'video\', dec(\'" + arg((activePeerObj && activePeerObj.name) || activePeerEm || "सदस्य") + "\'), dec(\'" + arg(activePeerEm) + "\'), dec(\'" + arg((activePeerObj && activePeerObj.name) || "") + "\'))\">🎥 वीडियो कॉल</button>" +
+             "</div>" +
+             "<div class=\"social-thread-box\">" +
+               (threadMsgs.length ? threadMsgs.map(function(m) {
+                 var mine = (m.senderEmail || "").toLowerCase().trim() === me.email;
+                 return "<div class=\"social-msg-bubble " + (mine ? "mine" : "") + "\"><div style=\"font-size:11.5px; font-weight:700; color:var(--primary);\">" + esc(mine ? "आप" : (m.senderName || m.senderEmail)) + " • " + formatTimeHi(m.createdAt) + "</div><div class=\"font-literary\" style=\"font-size:14px; margin-top:3px; white-space:pre-line;\">" + esc(m.text) + "</div></div>";
+               }).join("") : "<div style=\"text-align:center; color:var(--text-muted); font-size:13px; padding:16px;\">संवाद शुरू करने के लिए पहला संदेश लिखें।</div>") +
+             "</div>" +
+             "<div style=\"display:flex; gap:8px;\"><input id=\"social-chat-input\" placeholder=\"संदेश लिखें...\" style=\"flex:1; padding:10px 12px; border-radius:11px; border:1.5px solid var(--border); background:var(--bg); color:var(--text);\" onkeydown=\"if(event.key===\'Enter\') sendSocialDirectChat()\" /><button type=\"button\" class=\"action-btn primary\" onclick=\"sendSocialDirectChat()\">भेजें</button></div>")
+          : (activePeerEm
+              ? ("<div class=\"my-profile-card\" style=\"text-align:center;\"><div style=\"font-weight:700; color:var(--primary); margin-bottom:5px;\">🔒 चैट व कॉल के लिए अनुमति आवश्यक है</div><div style=\"font-size:12.5px; color:var(--text-muted); margin-bottom:10px;\">" + esc((activePeerObj && activePeerObj.name) || activePeerEm) + " को चैट व ऑडियो/वीडियो कॉल अनुरोध भेजें। स्वीकृति मिलते ही चैट व कॉल खुल जाएगी।</div><button type=\"button\" class=\"action-btn primary\" onclick=\"requestChatOrCallPermission(dec(\'" + arg(activePeerEm) + "\'), dec(\'" + arg((activePeerObj && activePeerObj.name) || activePeerEm) + "\'), \'video\')\">📩 चैट व कॉल अनुमति अनुरोध भेजें</button></div>")
+              : "")) +
+      "</div>";
+  } else if (chaupalSocialState.subTab === "groups") {
+    var invHtml = myInvites.length ? ("<div class=\"form-box\" style=\"border-color:var(--gold);\"><h4 class=\"section-title\" style=\"font-size:15px; margin-bottom:8px;\">✉️ ग्रुप में जुड़ने के निमंत्रण</h4>" + myInvites.map(function(g) {
+      return "<div class=\"admin-list-item\"><div class=\"admin-item-info\"><div class=\"admin-item-title\">" + esc(g.name) + "</div><div class=\"admin-item-sub\">" + esc(g.topic || "") + " • आमंत्रक: " + esc(g.ownerName || "") + "</div></div><div class=\"admin-item-btns\"><button type=\"button\" class=\"btn-approve\" onclick=\"respondToGroupInvite(dec(\'" + arg(g.id) + "\'), true)\">✅ जुड़ें</button><button type=\"button\" class=\"btn-reject\" onclick=\"respondToGroupInvite(dec(\'" + arg(g.id) + "\'), false)\">✕ अस्वीकार</button></div></div>";
+    }).join("") + "</div>") : "";
+
+    var grpMsgs = curGroup ? state.socialChats.filter(function(m) { return m.scope === "group" && m.groupId === curGroup.id; }) : [];
+    var grpMemberEmails = (curGroup && Array.isArray(curGroup.members) && curGroup.members.length)
+      ? curGroup.members.filter(function(e) { return (e || "").toLowerCase().trim() !== me.email; })
+      : members.map(function(m) { return m.email; });
+
+    paneHtml = invHtml +
+      "<div class=\"form-box\">" +
+        "<h4 class=\"section-title\" style=\"font-size:15px; margin-bottom:8px;\">➕ नया चौपाल ग्रुप बनाएँ</h4>" +
+        "<div class=\"two-fields\"><div class=\"field\"><label>ग्रुप का नाम *</label><input id=\"soc-grp-name\" placeholder=\"जैसे: छंद अभ्यास मंडल\" /></div><div class=\"field\"><label>विषय</label><input id=\"soc-grp-topic\" placeholder=\"जैसे: दोहा व गीत कार्यशाला\" /></div></div>" +
+        "<button type=\"button\" class=\"action-btn gold\" onclick=\"createSocialGroup()\">✓ ग्रुप बनाएँ</button>" +
+      "</div>" +
+      "<div class=\"form-box\">" +
+        "<div class=\"field\"><label>सक्रिय ग्रुप चुनें</label><select onchange=\"chaupalSocialState.selectedGroupId=this.value; renderChaupalSocial()\">" + myGroups.map(function(g) {
+          return "<option value=\"" + esc(g.id) + "\" " + (curGroup && curGroup.id === g.id ? "selected" : "") + ">" + esc(g.name) + "</option>";
+        }).join("") + "</select></div>" +
+        (curGroup ? (
+          "<div class=\"field\"><label>अनुमति द्वारा सदस्य को ग्रुप में आमंत्रित करें</label><div style=\"display:flex; gap:7px; flex-wrap:wrap;\"><select id=\"soc-grp-invite-sel\" style=\"flex:1; min-width:180px; padding:9px; border-radius:10px; border:1.5px solid var(--border); background:var(--bg); color:var(--text);\"><option value=\"\">— सदस्य चुनें —</option>" + members.map(function(pt) {
+            var pem = (pt.email || pt.ownerEmail || "").toLowerCase().trim();
+            return "<option value=\"" + esc(pem) + "\">" + esc(pt.name) + "</option>";
+          }).join("") + "</select><button type=\"button\" class=\"sm-btn\" onclick=\"inviteMemberToSocialGroup()\">📩 निमंत्रण भेजें</button></div></div>" +
+          "<div style=\"display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;\">" +
+            "<button type=\"button\" class=\"action-btn gold\" style=\"padding:6px 12px; font-size:12px;\" onclick=\"startGroupConferenceCall(\'audio\', dec(\'" + arg(curGroup.id) + "\'))\">🎙️ ग्रुप ऑडियो कॉल (" + (grpMemberEmails.length + 1) + ")</button>" +
+            "<button type=\"button\" class=\"action-btn primary\" style=\"padding:6px 12px; font-size:12px;\" onclick=\"startGroupConferenceCall(\'video\', dec(\'" + arg(curGroup.id) + "\'))\">🎥 ग्रुप वीडियो कॉन्फ्रेंस (" + (grpMemberEmails.length + 1) + ")</button>" +
+          "</div>" +
+          "<div class=\"social-thread-box\">" +
+            (grpMsgs.length ? grpMsgs.map(function(m) {
+              var mine = (m.senderEmail || "").toLowerCase().trim() === me.email;
+              return "<div class=\"social-msg-bubble " + (mine ? "mine" : "") + "\"><div style=\"font-size:11.5px; font-weight:700; color:var(--primary);\">" + esc(mine ? "आप" : (m.senderName || m.senderEmail)) + " • " + formatTimeHi(m.createdAt) + "</div><div class=\"font-literary\" style=\"font-size:14px; margin-top:3px; white-space:pre-line;\">" + esc(m.text) + "</div></div>";
+            }).join("") : "<div style=\"text-align:center; color:var(--text-muted); font-size:13px; padding:16px;\">इस ग्रुप में अभी कोई संदेश नहीं है।</div>") +
+          "</div>" +
+          "<div style=\"display:flex; gap:8px;\"><input id=\"soc-grp-msg-in\" placeholder=\"ग्रुप में संदेश लिखें...\" style=\"flex:1; padding:10px 12px; border-radius:11px; border:1.5px solid var(--border); background:var(--bg); color:var(--text);\" onkeydown=\"if(event.key===\'Enter\') sendSocialGroupMessage()\" /><button type=\"button\" class=\"action-btn primary\" onclick=\"sendSocialGroupMessage()\">भेजें</button></div>"
+        ) : "") +
+      "</div>";
+  } else if (chaupalSocialState.subTab === "call") {
+    var checkboxesHtml = members.length
+      ? ("<div style=\"display:flex; flex-direction:column; gap:6px; max-height:190px; overflow-y:auto; padding:8px; border-radius:12px; border:1px solid var(--border); background:var(--bg);\">" +
+          members.map(function(pt) {
+            var pem = (pt.email || pt.ownerEmail || "").toLowerCase().trim();
+            var checked = (pem === activePeerEm);
+            var isActCb = isPersonCurrentlyActive(pt);
+            return "<label style=\"display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; color:var(--text); margin:0;\">" +
+              "<input type=\"checkbox\" class=\"soc-multi-call-cb\" value=\"" + esc(pem) + "\" data-name=\"" + esc(pt.name || pem) + "\" " + (checked ? "checked" : "") + " style=\"width:auto; margin:0;\" />" +
+              "<span style=\"display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;\">" + (isActCb ? "<span title=\"सक्रिय\" style=\"width:9px; height:9px; border-radius:50%; background:#2563EB; box-shadow:0 0 7px #2563EB; display:inline-block;\"></span>" : "") + "<strong>" + esc(pt.name) + "</strong>" + (isActCb ? "<span style=\"color:#2563EB; font-size:11px; font-weight:700;\">(सक्रिय)</span>" : "") + (pt.city ? (" • <span style=\"color:var(--text-muted);\">" + esc(pt.city) + "</span>") : "") + "</span>" +
+            "</label>";
+          }).join("") +
+        "</div>")
+      : "<div style=\"font-size:12.5px; color:var(--text-muted);\">अन्य लॉगिन सदस्यों के जुड़ते ही वे यहाँ दिखेंगे।</div>";
+
+        var ongoingCardHtml = "";
+    if (!chaupalSocialState.activeCallSession && chaupalSocialState.ongoingConferenceDoc && chaupalSocialState.ongoingConferenceDoc.status !== "ended") {
+      var oc = chaupalSocialState.ongoingConferenceDoc;
+      var ocParts = Array.isArray(oc.participants) ? oc.participants : [];
+      var ocConnectedNames = ocParts.filter(function(p) { return p.status === "connected" || p.status === "accepted"; }).map(function(p) { return p.name || p.email; });
+      ongoingCardHtml =
+        "<div class=\"call-stage-card\" style=\"border-color:#4ADE80; background:linear-gradient(155deg, #1E3A2A 0%, #111D16 100%);\">" +
+          "<div style=\"font-size:11.5px; color:#86EFAC; font-weight:700;\">🟢 सक्रिय कॉन्फ्रेंस चल रही है (आप बाहर हैं या दोबारा जुड़ सकते हैं)</div>" +
+          "<h4 class=\"font-royal\" style=\"font-size:19px; color:#F7DC8B; margin:6px 0 4px;\">" + esc(oc.targetLabel || "काव्य चौपाल कॉन्फ्रेंस") + "</h4>" +
+          "<div style=\"font-size:12.5px; color:#FFF8EA; margin-bottom:10px;\">वर्तमान में जुड़े सदस्य (" + ocConnectedNames.length + "): <strong>" + esc(ocConnectedNames.join(", ") || "सदस्य") + "</strong></div>" +
+          "<button type=\"button\" class=\"btn-approve\" style=\"padding:10px 18px; font-size:14px;\" onclick=\"rejoinConferenceCall(dec(\'" + arg(oc.id) + "\'), false)\">🔄 कॉन्फ्रेंस कॉल में दोबारा जुड़ें (Rejoin)</button>" +
+        "</div>";
+    }
+
+    paneHtml = ongoingCardHtml +
+      "<div class=\"form-box\">" +
+        "<h4 class=\"section-title\" style=\"font-size:15px; margin-bottom:8px;\">📞 कॉन्फ्रेंस में किन सदस्यों को जोड़ना है? (2 या कितने भी सदस्य)</h4>" +
+        "<div class=\"field\"><label>एक या अधिक सदस्यों पर टिक करें</label>" + checkboxesHtml + "</div>" +
+        "<div style=\"display:flex; gap:7px; flex-wrap:wrap; margin-bottom:10px;\">" +
+          "<button type=\"button\" class=\"sm-btn\" onclick=\"selectAllCallMembers(true)\">☑ सभी चुनें</button>" +
+          "<button type=\"button\" class=\"sm-btn\" onclick=\"selectAllCallMembers(false)\">☐ साफ़ करें</button>" +
+        "</div>" +
+        "<h4 class=\"section-title\" style=\"font-size:15px; margin-bottom:8px;\">📶 नेटवर्क क्वालिटी व स्मूद कॉल मोड</h4>" +
+        "<div class=\"field\"><select onchange=\"chaupalSocialState.networkMode=this.value; renderChaupalSocial()\">" +
+          "<option value=\"auto\" " + (chaupalSocialState.networkMode === "auto" ? "selected" : "") + ">⚡ ऑटो-अडैप्टिव (कमज़ोर नेटवर्क पर स्वतः स्मूद व ऑडियो-फोकस्ड)</option>" +
+          "<option value=\"uhd\" " + (chaupalSocialState.networkMode === "uhd" ? "selected" : "") + ">✨ Ultra HD कॉन्फ्रेंस मोड (मज़बूत इंटरनेट हेतु)</option>" +
+          "<option value=\"low_data\" " + (chaupalSocialState.networkMode === "low_data" ? "selected" : "") + ">📶 पुअर नेटवर्क ऑडियो-स्मूद मोड (अत्यंत धीमे इंटरनेट हेतु)</option>" +
+        "</select></div>" +
+        "<div class=\"field\"><label style=\"display:inline-flex; align-items:center; gap:7px; cursor:pointer; color:var(--text);\"><input type=\"checkbox\" " + (chaupalSocialState.conferenceMode ? "checked" : "") + " onchange=\"chaupalSocialState.conferenceMode=this.checked; renderChaupalSocial()\" style=\"width:auto; margin:0;\" /><span>🏛️ कॉन्फ्रेंस मंच लेआउट (सभी प्रतिभागियों का ग्रिड)</span></label></div>" +
+        "<div style=\"display:flex; gap:8px; flex-wrap:wrap;\">" +
+          "<button type=\"button\" class=\"action-btn gold\" onclick=\"startMultiPartyCall(\'audio\')\">🎙️ ऑडियो कॉन्फ्रेंस शुरू करें</button>" +
+          "<button type=\"button\" class=\"action-btn primary\" onclick=\"startMultiPartyCall(\'video\')\">🎥 वीडियो कॉन्फ्रेंस शुरू करें</button>" +
+        "</div>" +
+      "</div>";
+  } else {
+    paneHtml =
+      "<div class=\"form-box\">" +
+        "<h4 class=\"section-title\" style=\"font-size:15px; margin-bottom:8px;\">🔒 मेरी कॉल, चैट व ग्रुप अनुमति सेटिंग्स</h4>" +
+        "<div class=\"field\"><label>1-ऑन-1 कॉल व चैट अनुमति नियम</label>" +
+          "<select id=\"soc-perm-mode-sel\"><option value=\"open\" " + (permCfg.mode === "open" ? "selected" : "") + ">पंजीकृत सदस्यों से सीधी अनुमति (तुरंत कॉल व चैट)</option><option value=\"request\" " + (permCfg.mode === "request" ? "selected" : "") + ">अनुमति अनुरोध अनिवार्य (सुरक्षित)</option></select>" +
+        "</div>" +
+        "<div class=\"field\"><label style=\"display:inline-flex; align-items:center; gap:7px; cursor:pointer; color:var(--text);\"><input type=\"checkbox\" id=\"soc-perm-grp-cb\" " + (permCfg.allowGroupAuto ? "checked" : "") + " style=\"width:auto; margin:0;\" /><span>ग्रुप निमंत्रण स्वतः स्वीकारें (अन्यथा स्वीकृति/अस्वीकार का विकल्प मिलेगा)</span></label></div>" +
+        "<button type=\"button\" class=\"action-btn primary\" onclick=\"saveMySocialPermissionConfig(document.getElementById(\'soc-perm-mode-sel\').value, document.getElementById(\'soc-perm-grp-cb\').checked)\">💾 अनुमति सेटिंग सहेजें</button>" +
+      "</div>";
+  }
+
+  box.innerHTML =
+    incomingBannerHtml +
+    "<div class=\"social-hub-hero\">" +
+      "<div style=\"font-size:11.5px; color:#F3D47E; letter-spacing:1px;\">🎙️ चौपाल सोशल • असीमित सदस्य कॉन्फ्रेंस व संवाद</div>" +
+      "<h2 class=\"profile-name\" style=\"margin-top:3px;\">" + esc(me.name) + "</h2>" +
+      "<div class=\"profile-sub\">" + esc(netLabel) + "</div>" +
+    "</div>" +
+    subNavHtml +
+    callStageHtml +
+    paneHtml;
+  if (chaupalSocialState.activeCallSession) {
+    setTimeout(attachMediaToDom, 30);
+  }
+  kcSyncLiteConferenceAfterRender();
+}
+
+
+function kcSyncLiteConferenceAfterRender() {
+  if (typeof attachMediaStreamsToStage === "function") attachMediaStreamsToStage();
+}
+
+function selectAllCallMembers(checkedBool) {
+  document.querySelectorAll(".soc-multi-call-cb").forEach(function(cb) { cb.checked = !!checkedBool; });
+}
+
+function startMultiPartyCall(modeType) {
+  var me = getCurrentMemberIdentity();
+  if (!me) { showToast("कृपया पहले लॉगिन करें"); return; }
+  var checked = Array.prototype.slice.call(document.querySelectorAll(".soc-multi-call-cb:checked"));
+  if (!checked.length) {
+    showToast("कृपया कम से कम एक सदस्य चुनें");
+    return;
+  }
+  var targets = checked.map(function(cb) {
+    var em = (cb.value || "").toLowerCase().trim();
+    return { email: em, name: cb.getAttribute("data-name") || em };
+  }).filter(function(x) { return !!x.email; });
+  var labelStr = targets.length > 1 ? (targets.length + " सदस्यों की कॉन्फ्रेंस") : targets[0].name;
+  startChaupalCallSession(modeType || "video", labelStr, targets[0].email, targets[0].name, targets);
+}
+
+function startGroupConferenceCall(modeType, groupId) {
+  var me = getCurrentMemberIdentity();
+  if (!me) { showToast("कृपया पहले लॉगिन करें"); return; }
+  var grp = (state.socialGroups || []).find(function(g) { return g.id === groupId; });
+  var members = getAllCallableMembers(me.email);
+  var rawEmails = (grp && Array.isArray(grp.members) && grp.members.length)
+    ? grp.members.filter(function(e) { return (e || "").toLowerCase().trim() !== me.email; })
+    : members.map(function(m) { return m.email; });
+  var targets = rawEmails.map(function(em) {
+    var clean = (em || "").toLowerCase().trim();
+    var found = members.find(function(m) { return (m.email || "").toLowerCase().trim() === clean; });
+    return { email: clean, name: (found && found.name) || clean };
+  }).filter(function(x) { return !!x.email; });
+  var first = targets[0] || { email: "", name: "ग्रुप कॉल" };
+  var labelStr = (grp && grp.name) || (targets.length > 1 ? (targets.length + " सदस्यों की ग्रुप कॉल") : first.name);
+  startChaupalCallSession(modeType || "video", labelStr, first.email, first.name, targets);
+}
+
+function normalizePersonMatchKey(str) {
+  return String(str || "")
+    .replace(/['‘’"]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function getLinkedPoetForAdmin(a) {
+  if (!a) return null;
+  var aNameKey = normalizePersonMatchKey(a.name);
+  var aEmail = (a.ownerEmail || "").toLowerCase().trim();
+  return state.poets.find(function(pt) {
+    if (a.linkedPoetId && pt.id === a.linkedPoetId) return true;
+    if (aEmail && (pt.ownerEmail || "").toLowerCase().trim() === aEmail) return true;
+    var pKey = normalizePersonMatchKey(pt.name);
+    if (aNameKey && pKey && (pKey === aNameKey || pKey.indexOf(aNameKey) === 0 || aNameKey.indexOf(pKey) === 0)) return true;
+    return false;
+  }) || null;
+}
+
+function getLinkedAdminForPoet(pt) {
+  if (!pt) return null;
+  var pNameKey = normalizePersonMatchKey(pt.name);
+  var pEmail = (pt.ownerEmail || "").toLowerCase().trim();
+  return state.admins.find(function(a) {
+    if (a.linkedPoetId && a.linkedPoetId === pt.id) return true;
+    if (pEmail && (a.ownerEmail || "").toLowerCase().trim() === pEmail) return true;
+    var aKey = normalizePersonMatchKey(a.name);
+    if (aKey && pNameKey && (aKey === pNameKey || aKey.indexOf(pNameKey) === 0 || pNameKey.indexOf(aKey) === 0)) return true;
+    return false;
+  }) || null;
+}
+
+function syncAdminToLinkedPoet(admObj) {
+  if (!admObj) return;
+  var aName = (admObj.name || "").trim();
+  var aEmail = (admObj.ownerEmail || "").toLowerCase().trim();
+  var matchedPoet = getLinkedPoetForAdmin(admObj);
+  if (matchedPoet) {
+    matchedPoet.name = aName || matchedPoet.name;
+    if (admObj.city) matchedPoet.city = admObj.city;
+    if (admObj.photo) matchedPoet.photo = admObj.photo;
+    if (aEmail) matchedPoet.ownerEmail = aEmail;
+    if (admObj.designation) matchedPoet.occupation = admObj.designation;
+    if (admObj.role || admObj.bio) matchedPoet.special = admObj.role || admObj.bio;
+    if (admObj.bio) matchedPoet.bio = admObj.bio;
+    admObj.linkedPoetId = matchedPoet.id;
+    cloudSaveDoc("poets", matchedPoet.id, matchedPoet);
+    cloudSaveDoc("admins", admObj.id, admObj);
+  } else if (aName) {
+    var newPoetId = "poet_" + Date.now();
+    var newPoet = {
+      id: newPoetId,
+      name: aName,
+      ownerEmail: aEmail,
+      mobile: "",
+      birth: "",
+      city: admObj.city || "भारत",
+      education: "",
+      occupation: admObj.designation || "कवि एवं एडमिन मण्डल",
+      mainGenres: "गीत, कविता, छंद",
+      publications: "",
+      awards: "",
+      special: admObj.role || admObj.bio || "",
+      quote: "",
+      socialLink: "",
+      photo: admObj.photo || "",
+      bio: admObj.bio || ""
+    };
+    state.poets.push(newPoet);
+    admObj.linkedPoetId = newPoetId;
+    cloudSaveDoc("poets", newPoetId, newPoet);
+    cloudSaveDoc("admins", admObj.id, admObj);
+  }
+}
+
+function syncPoetToLinkedAdmin(ptObj) {
+  if (!ptObj) return;
+  var linkedAdm = getLinkedAdminForPoet(ptObj);
+  if (!linkedAdm) return;
+  var changed = false;
+  if (ptObj.photo && !linkedAdm.photo) { linkedAdm.photo = ptObj.photo; changed = true; }
+  if (ptObj.city && !linkedAdm.city) { linkedAdm.city = ptObj.city; changed = true; }
+  if (ptObj.ownerEmail && !linkedAdm.ownerEmail) { linkedAdm.ownerEmail = ptObj.ownerEmail; changed = true; }
+  if (!linkedAdm.linkedPoetId && ptObj.id && ptObj.id.indexOf("auto_") !== 0) {
+    linkedAdm.linkedPoetId = ptObj.id;
+    changed = true;
+  }
+  if (changed) {
+    cloudSaveDoc("admins", linkedAdm.id, linkedAdm);
+  }
+}
+
+function reconcileAllPoetAdminLinks() {
+  (state.admins || []).forEach(function(a) {
+    var pt = getLinkedPoetForAdmin(a);
+    if (pt) {
+      if (!a.linkedPoetId && pt.id && pt.id.indexOf("auto_") !== 0) a.linkedPoetId = pt.id;
+      if (pt.photo && !a.photo) a.photo = pt.photo;
+      if (a.photo && !pt.photo) pt.photo = a.photo;
+      if (pt.ownerEmail && !a.ownerEmail) a.ownerEmail = pt.ownerEmail;
+      if (a.ownerEmail && !pt.ownerEmail) pt.ownerEmail = a.ownerEmail;
+      if (pt.city && !a.city) a.city = pt.city;
+      if (a.city && !pt.city) pt.city = a.city;
+    }
+  });
+}
+
+function renderAdminsDirectory() {
+  var qEl = document.getElementById("admin-search");
+  var q = (qEl ? qEl.value : "").trim().toLowerCase();
+  var list = state.admins.filter(function(a) { return !q || (a.name + " " + (a.designation || "") + " " + (a.city || "")).toLowerCase().indexOf(q) !== -1; });
+  var cntEl = document.getElementById("admins-dir-count"); if (cntEl) cntEl.textContent = list.length + " सदस्य";
+  var grid = document.getElementById("admins-dir-grid"); if (!grid) return;
+  grid.innerHTML = list.map(function(a) {
+    var lPt = getLinkedPoetForAdmin(a);
+    var photoSrc = a.photo || (lPt && lPt.photo) || "";
+    var isActAdm = isPersonCurrentlyActive(a) || (lPt && isPersonCurrentlyActive(lPt));
+    return "<div class=\"person-card\" onclick=\"openAdminDetail(dec('" + arg(a.id) + "'))\"><div class=\"avatar-md\" style=\"position:relative;\">" + (photoSrc ? ("<img src=\"" + photoSrc + "\">") : esc(initials(a.name))) + (isActAdm ? "<span title=\"सक्रिय\" style=\"position:absolute; right:-3px; bottom:-3px; width:13px; height:13px; border-radius:50%; background:#2563EB; border:2px solid #fff; box-shadow:0 0 8px #2563EB;\"></span>" : "") + "</div><div class=\"person-info\"><div style=\"display:flex; align-items:center; gap:6px; flex-wrap:wrap;\"><h3 class=\"person-name\" style=\"margin:0;\">" + esc(a.name) + "</h3>" + activeBlueDotHTML(isActAdm, "सक्रिय") + "</div><div class=\"person-role\">👑 " + esc(a.designation || "") + "</div><div class=\"person-meta\"><span>📍 " + esc(a.city || (lPt && lPt.city) || "") + "</span></div></div></div>";
+  }).join("");
+}
+function openAdminDetail(id) { pushAppView("admin"); state.activeAdminId = id; document.getElementById("admins-list-view").style.display = "none"; document.getElementById("admin-detail-view").style.display = "block"; renderAdminDetail(id); }
+function closeAdminDetail(fromPop) { state.activeAdminId = null; document.getElementById("admin-detail-view").style.display = "none"; document.getElementById("admins-list-view").style.display = "block"; if (!fromPop) syncBackAfterUiClose(); }
+function renderAdminDetail(id) {
+  var a = state.admins.find(function(x) { return x.id === id; }); var c = document.getElementById("admin-detail-view"); if (!a || !c) return;
+  var linkedPt = getLinkedPoetForAdmin(a);
+  if (linkedPt) syncPoetToLinkedAdmin(linkedPt);
+  var merged = Object.assign({}, linkedPt || {}, a, {
+    photo: a.photo || (linkedPt && linkedPt.photo) || "",
+    city: a.city || (linkedPt && linkedPt.city) || "",
+    birth: (linkedPt && linkedPt.birth) || a.birth || "",
+    birthPlace: (linkedPt && linkedPt.birthPlace) || a.birthPlace || "",
+    education: (linkedPt && linkedPt.education) || a.education || "",
+    occupation: a.designation || (linkedPt && linkedPt.occupation) || "",
+    mainGenres: (linkedPt && linkedPt.mainGenres) || a.mainGenres || "",
+    publications: (linkedPt && linkedPt.publications) || a.publications || "",
+    awards: (linkedPt && linkedPt.awards) || a.awards || "",
+    special: a.role || (linkedPt && linkedPt.special) || "",
+    bio: a.bio || (linkedPt && linkedPt.bio) || "",
+    quote: (linkedPt && linkedPt.quote) || a.quote || ""
+  });
+  var av = merged.photo ? ("<img src=\"" + merged.photo + "\" alt=\"" + esc(merged.name) + "\">") : esc(initials(merged.name));
+  var poetPoems = linkedPt ? state.poems.filter(function(p) { return p.poet === linkedPt.name; }) : [];
+  var poetLinkBtn = linkedPt
+    ? ("<button type=\"button\" class=\"action-btn gold\" style=\"padding:7px 13px; font-size:12.5px; border-radius:99px; margin-top:8px;\" onclick=\"openPoetProfile(dec('" + arg(linkedPt.name) + "'))\">✒️ कवि कॉर्नर व रचनाएँ देखें (" + poetPoems.length + ")</button>")
+    : "";
+  c.innerHTML =
+    "<button class=\"back-bar\" onclick=\"closeAdminDetail()\">← वापस</button>" +
+    "<div class=\"profile-hero\">" +
+      "<div class=\"profile-top\">" +
+        "<div class=\"avatar-lg\">" + av + "</div>" +
+        "<div style=\"flex:1; min-width:0;\">" +
+          "<h2 class=\"profile-name\">" + esc(merged.name) + "</h2>" +
+          "<div class=\"profile-sub\" style=\"color:#FCE29A; font-weight:700;\">👑 " + esc(a.designation || "") + "</div>" +
+          "<div class=\"profile-sub\">📍 " + esc(merged.city || "") + "</div>" +
+          poetLinkBtn +
+          buildProfileChatCallButtonsHTML(merged) +
+        "</div>" +
+      "</div>" +
+      (merged.quote ? ("<div class=\"profile-quote\">“" + esc(merged.quote) + "”</div>") : "") +
+    "</div>" +
+    renderStructuredBioCard(merged, "प्रबन्धकीय एवं साहित्यिक परिचय", false);
+}
+function renderSocialLinks() {
+  var s = state.settings.socials || DEFAULT_SETTINGS.socials;
+  var grid = document.getElementById("social-grid"); if (!grid) return;
+  var list = [
+    { url: s.facebook, cls: "s-fb", title: "फ़ेसबुक पेज", desc: "लाइव कवि सम्मेलन" },
+    { url: s.youtube, cls: "s-yt", title: "यूट्यूब चैनल", desc: "काव्य पाठ एवं वीडियो" },
+    { url: s.instagram, cls: "s-ig", title: "इंस्टाग्राम", desc: "भाव-चित्र एवं रील्स" },
+    { url: s.x, cls: "s-x", title: "एक्स (X)", desc: "दोहे एवं विचार" },
+    { url: s.whatsappCommunity, cls: "s-wa", title: "WhatsApp कम्युनिटी", desc: "रचनाकार परिवार" },
+    { url: s.whatsappChannel, cls: "s-wac", title: "WhatsApp चैनल", desc: "दैनिक अपडेट" }
+  ];
+  grid.innerHTML = list.filter(function(i) { return i.url; }).map(function(i) {
+    return "<a class=\"social-card\" href=\"" + esc(i.url) + "\" target=\"_blank\" rel=\"noopener noreferrer\"><div class=\"social-icon " + i.cls + "\">✦</div><div><div class=\"social-title\">" + i.title + "</div><div class=\"social-desc\">" + i.desc + "</div></div></a>";
+  }).join("");
 }
 
 /* ================= NOTIFICATIONS MODAL ================= */
