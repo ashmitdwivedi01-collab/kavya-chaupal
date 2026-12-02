@@ -6350,10 +6350,10 @@ function acceptIncomingCall(explicitCallId, ev) {
   }
 
   stopIncomingRingTone();
-  stopOutgoingRingTone();
+  stopRingtoneSynth();
   pendingIncomingRingCall = null;
   if (typeof stopIncomingRingTone === "function") stopIncomingRingTone();
-  if (typeof stopOutgoingRingTone === "function") stopOutgoingRingTone();
+  if (typeof stopOutgoingRingTone === "function") stopRingtoneSynth();
   try { dismissSplash(true); } catch (e) {}
   document.querySelectorAll(".modal-overlay.open").forEach(function(m) { m.classList.remove("open"); });
 
@@ -6544,7 +6544,7 @@ function ensureUnlockedAudioContext(existingCtx) {
 })();
 
 function startOutgoingRingTone() {
-  stopOutgoingRingTone();
+  stopRingtoneSynth();
   callRingAudioCtx = ensureUnlockedAudioContext(callRingAudioCtx);
   if (!callRingAudioCtx) return;
   try {
@@ -6577,7 +6577,7 @@ function startOutgoingRingTone() {
   } catch (e) {}
 }
 
-function stopOutgoingRingTone() {
+function stopRingtoneSynth() {
   clearInterval(callRingTimer);
   callRingTimer = null;
   if (callRingAudioCtx) {
@@ -6730,7 +6730,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
       chaupalSocialState.remoteStreamsMap[pEm] = { stream: ms, name: peerName || pEm, hasRemoteTrack: true };
       chaupalSocialState.peerStatusMap[pEm] = "connected";
       if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
-      stopOutgoingRingTone();
+      stopRingtoneSynth();
       attachMediaToDom();
       setTimeout(attachMediaToDom, 150);
       setTimeout(attachMediaToDom, 500);
@@ -6743,7 +6743,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
         if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
         chaupalSocialState._iceBadSinceMap = chaupalSocialState._iceBadSinceMap || {};
         delete chaupalSocialState._iceBadSinceMap[pEm];
-        stopOutgoingRingTone();
+        stopRingtoneSynth();
         attachMediaToDom();
       } else if (st === "checking") {
         // Watchdog: if ICE stays in checking > 2.4s on mobile CGNAT, trigger ICE restart automatically
@@ -6787,7 +6787,7 @@ function ensureMeshPeerConnection(callId, peerEmail, peerName, roleSide, offerTo
       if (cst === "connected") {
         chaupalSocialState.peerStatusMap[pEm] = "connected";
         if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
-        stopOutgoingRingTone();
+        stopRingtoneSynth();
       }
       attachMediaToDom();
     };
@@ -8175,7 +8175,7 @@ function renderChaupalSocial() {
     });
     if (hasRemoteConn) {
       chaupalSocialState.activeCallSession.status = "connected";
-      stopOutgoingRingTone();
+      stopRingtoneSynth();
     }
   }
 
@@ -8314,8 +8314,13 @@ function renderChaupalSocial() {
         "</div>" +
         "<h4 class=\"font-royal\" style=\"font-size:19px; color:#F7DC8B; margin:8px 0 4px;\">" + esc(cs.target) + "</h4>" +
         "<div style=\"font-size:12px; color:#FCE49C; margin-bottom:8px;\">कुल सदस्य: <strong>" + (activeParts.length || 1) + "</strong> • स्थिति: <strong>" + esc(cs.status === "connected" ? "🟢 कॉन्फ्रेंस सक्रिय" : "🔔 रिंग / प्रतीक्षा...") + "</strong></div>" +
-        remVideoTilesHtml +
-        addMoreSelectHtml +
+                "<div class=\"video-stage-grid" + (cs.type === "audio" ? "" : " two-peers") + "\">" +
+          (cs.type === "video"
+            ? ("<div class=\"video-box-tile\"><video id=\"local-rtc-video\" autoplay muted playsinline></video><span class=\"video-label-badge\">🎤 आप (" + esc(me.name) + ")</span></div>")
+            : ("<div class=\"video-box-tile\" style=\"aspect-ratio:auto; min-height:84px; padding:12px;\"><video id=\"local-rtc-video\" autoplay muted playsinline style=\"display:none;\"></video><span class=\"video-label-badge\" style=\"position:static;\">🎙️ आप (" + esc(me.name) + ") • " + (isAudioMuted ? "माइक बंद" : "माइक चालू") + "</span></div>")) +
+          "<div class=\"video-box-tile\" style=\"min-height:84px;\"><video id=\"remote-rtc-video\" autoplay playsinline></video><span class=\"video-label-badge\">🎧 " + esc(cs.target || "दूसरा सदस्य") + " • " + (cs.status === "connected" ? "🟢 जुड़ा" : "🔔 रिंग...") + "</span></div>" +
+        "</div>" +
+        remVideoTilesHtml + addMoreSelectHtml +
         "<div style=\"display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;\">" +
           "<button type=\"button\" class=\"sm-btn\" onclick=\"toggleCallMute()\">" + (chaupalSocialState.isMuted ? "🔇 माइक बंद (चालू करें)" : "🎤 माइक चालू") + "</button>" +
           (cs.type === "video" ? ("<button type=\"button\" class=\"sm-btn\" onclick=\"toggleCallCamera()\">" + (chaupalSocialState.isCamOff ? "📷 कैमरा बंद (चालू करें)" : "📹 कैमरा चालू") + "</button>") : "") +
