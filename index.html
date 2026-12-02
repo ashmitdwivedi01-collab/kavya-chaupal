@@ -6251,11 +6251,11 @@ function renderEbooksPane() {
       cats.map(function(c) { return "<option value=\"" + esc(c) + "\" " + (state.ebookCategoryFilter === c ? "selected" : "") + ">" + (c === "सभी" ? "📚 सभी श्रेणियाँ (ड्रॉप-डाउन)" : ("📖 श्रेणी: " + esc(c))) + "</option>"; }).join("") +
     "</select></div>" +
     "<div class=\"cards-grid\">" + (filtered.length ? filtered.map(function(b) {
-      var hasPdf = !!(b.hasLocalPdf || b.pdfData || (b.link && /\.pdf(\?|$)/i.test(b.link)));
-      var btnHtml = (b.hasLocalPdf || b.pdfData)
+      var hasPdf = !!(b.hasLocalPdf || b.hasCloudChunks || b.pdfUrl || b.pdfData || (b.link && /\.pdf(\?|$)/i.test(b.link)));
+      var btnHtml = (b.hasLocalPdf || b.hasCloudChunks || b.pdfUrl || b.pdfData)
         ? ("<div style=\"display:flex; gap:7px; flex-wrap:wrap; margin-top:8px;\">" +
-            "<button class=\"action-btn primary\" style=\"padding:7px 12px; font-size:12.5px;\" onclick=\"openPdfReader(dec(\'" + arg(b.id) + "\'))\">📖 इन-ऐप PDF पढ़ें" + (b.pdfSizeKb ? (" (" + b.pdfSizeKb + " KB)") : "") + "</button>" +
-            (b.pdfData ? ("<a class=\"action-btn gold\" style=\"padding:7px 12px; font-size:12.5px;\" href=\"" + b.pdfData + "\" download=\"" + esc((b.title || "pustak") + ".pdf") + "\">⬇️ PDF डाउनलोड</a>") : "") +
+            "<button class=\"action-btn primary\" style=\"padding:7px 12px; font-size:12.5px;\" onclick=\"openPdfReader(dec(\'" + arg(b.id) + "\'))\">📖 पुस्तक पन्ने पलटकर पढ़ें" + (b.pdfSizeKb ? (" (" + b.pdfSizeKb + " KB)") : "") + "</button>" +
+            ((b.pdfData || b.pdfUrl) ? ("<a class=\"action-btn gold\" style=\"padding:7px 12px; font-size:12.5px;\" href=\"" + esc(b.pdfUrl || b.pdfData) + "\" target=\"_blank\" rel=\"noopener\" download=\"" + esc((b.title || "pustak") + ".pdf") + "\">⬇️ PDF</a>") : "") +
            "</div>")
         : (b.link ? ("<div style=\"display:flex; gap:7px; flex-wrap:wrap; margin-top:8px;\">" +
             (hasPdf ? ("<button class=\"action-btn primary\" style=\"padding:7px 12px; font-size:12.5px;\" onclick=\"openPdfReader(dec(\'" + arg(b.id) + "\'))\">📖 PDF पढ़ें</button>") : "") +
@@ -6482,6 +6482,21 @@ function openPdfReader(id) {
     } else if (b.pdfData) {
       setupDownloadLink(b.pdfData);
       loadWithPdfJs(b.pdfData);
+    } else if (b.hasCloudChunks && b.cloudChunkCount) {
+      pagesWrap.innerHTML = "<div class=\"empty-box\">☁️ क्लाउड से पुस्तक के पन्ने लोड हो रहे हैं...</div>";
+      downloadPdfFromFirestoreChunks(id, b.cloudChunkCount).then(function(chunkBlob) {
+        if (!chunkBlob) {
+          if (remotePdfUrl) { setupDownloadLink(remotePdfUrl); loadWithPdfJs(remotePdfUrl); }
+          else { pagesWrap.innerHTML = "<div class=\"empty-box\">क्लाउड PDF लोड नहीं हो सकी। कृपया इंटरनेट जाँचें।</div>"; }
+          return;
+        }
+        savePdfToIndexedDb(id, chunkBlob, (b.title || "pustak") + ".pdf");
+        var cUrl = URL.createObjectURL(chunkBlob);
+        setupDownloadLink(cUrl);
+        chunkBlob.arrayBuffer().then(function(buf) {
+          loadWithPdfJs({ data: new Uint8Array(buf) });
+        });
+      });
     } else if (remotePdfUrl) {
       setupDownloadLink(remotePdfUrl);
       loadWithPdfJs(remotePdfUrl);
@@ -9307,27 +9322,96 @@ function dataUrlToBlob(dataUrl) {
   }
 }
 
+function blobToBase64String(blob) {
+  return new Promise(function(resolve) {
+    if (!blob) return resolve("");
+    var fr = new FileReader();
+    fr.onload = function() {
+      var res = String(fr.result || "");
+      var idx = res.indexOf(",");
+      resolve(idx !== -1 ? res.slice(idx + 1) : res);
+    };
+    fr.onerror = function() { resolve(""); };
+    fr.readAsDataURL(blob);
+  });
+}
+
+async function uploadPdfChunksToFirestore(id, blobToUpload, fileName) {
+  if (!db || !id || !blobToUpload) return null;
+  try {
+    // Cap Firestore chunked PDF at ~6 MB (8 chunks * 750 KB) so Firestore stays fast & reliable even without Firebase Storage
+    if (blobToUpload.size > 6 * 1024 * 1024) return null;
+    var b64 = await blobToBase64String(blobToUpload);
+    if (!b64) return null;
+    var chunkSize = 720000;
+    var totalChunks = Math.ceil(b64.length / chunkSize);
+    if (totalChunks > 10) return null;
+    var colRef = db.collection(ROOT_COL).doc("ebook_pdf_chunks").collection(id);
+    for (var i = 0; i < totalChunks; i++) {
+      var slice = b64.slice(i * chunkSize, (i + 1) * chunkSize);
+      await colRef.doc("part_" + i).set({
+        idx: i,
+        total: totalChunks,
+        name: fileName || (id + ".pdf"),
+        data: slice
+      });
+    }
+    return { chunkCount: totalChunks, mimeType: "application/pdf" };
+  } catch (e) {
+    return null;
+  }
+}
+
+async function downloadPdfFromFirestoreChunks(id, chunkCount) {
+  if (!db || !id || !chunkCount) return null;
+  try {
+    var colRef = db.collection(ROOT_COL).doc("ebook_pdf_chunks").collection(id);
+    var parts = [];
+    for (var i = 0; i < chunkCount; i++) {
+      var snap = await colRef.doc("part_" + i).get();
+      if (!snap.exists) return null;
+      var d = snap.data() || {};
+      parts.push(String(d.data || ""));
+    }
+    var fullB64 = parts.join("");
+    if (!fullB64) return null;
+    var bin = atob(fullB64);
+    var arr = new Uint8Array(bin.length);
+    for (var j = 0; j < bin.length; j++) arr[j] = bin.charCodeAt(j);
+    return new Blob([arr], { type: "application/pdf" });
+  } catch (e) {
+    return null;
+  }
+}
+
 function uploadPdfToCloudStorage(id, pdfPayload, fileName) {
-  if (!storage || !pdfPayload) return Promise.resolve("");
+  if (!pdfPayload) return Promise.resolve({ url: "", chunkMeta: null });
   var blobToUpload = null;
   if (pdfPayload instanceof Blob) {
     blobToUpload = pdfPayload;
   } else if (typeof pdfPayload === "string" && pdfPayload.indexOf("data:") === 0) {
     blobToUpload = dataUrlToBlob(pdfPayload);
   }
-  if (!blobToUpload) return Promise.resolve("");
-  try {
-    var safeName = (fileName || (id + ".pdf")).replace(/[^a-zA-Z0-9_.-]/g, "_");
-    var ref = storage.ref().child("kavya_chaupal_pdfs/" + id + "_" + safeName);
-    return ref.put(blobToUpload, { contentType: "application/pdf" }).then(function(snap) {
-      return snap.ref.getDownloadURL();
-    }).catch(function(err) {
-      console.warn("PDF Storage upload fallback:", err);
-      return "";
-    });
-  } catch (e) {
-    return Promise.resolve("");
+  if (!blobToUpload) return Promise.resolve({ url: "", chunkMeta: null });
+
+  var storagePromise = Promise.resolve("");
+  if (storage) {
+    try {
+      var safeName = (fileName || (id + ".pdf")).replace(/[^a-zA-Z0-9_.-]/g, "_");
+      var ref = storage.ref().child("kavya_chaupal_pdfs/" + id + "_" + safeName);
+      storagePromise = ref.put(blobToUpload, { contentType: "application/pdf" })
+        .then(function(snap) { return snap.ref.getDownloadURL(); })
+        .catch(function() { return ""; });
+    } catch (e) {
+      storagePromise = Promise.resolve("");
+    }
   }
+
+  return storagePromise.then(async function(dlUrl) {
+    if (dlUrl) return { url: dlUrl, chunkMeta: null };
+    var cMeta = await uploadPdfChunksToFirestore(id, blobToUpload, fileName);
+    return { url: "", chunkMeta: cMeta };
+  });
 }
 
 function saveEbookForm() {
@@ -9361,9 +9445,15 @@ function saveEbookForm() {
     showToast("PDF क्लाउड पर अपलोड हो रही है, कृपया प्रतीक्षा करें... ⏳");
   }
 
-  var proceedAfterLocalAndCloud = function(uploadedUrl) {
+  var proceedAfterLocalAndCloud = function(cloudRes) {
+    var uploadedUrl = (cloudRes && cloudRes.url) || "";
+    var chunkMeta = (cloudRes && cloudRes.chunkMeta) || null;
     if (uploadedUrl) {
       item.pdfUrl = uploadedUrl;
+    }
+    if (chunkMeta && chunkMeta.chunkCount) {
+      item.hasCloudChunks = true;
+      item.cloudChunkCount = chunkMeta.chunkCount;
     }
     state.ebooks.unshift(item);
     var cloudItem = Object.assign({}, item);
@@ -9378,10 +9468,10 @@ function saveEbookForm() {
       pushNotification("पुस्तक लाइब्रेरी में नई पुस्तक जुड़ी 📚", "“" + title + "” — " + author, "info", id, "");
       renderAll();
       renderAdminStudio();
-      if (hasLocalPdf && !uploadedUrl) {
-        showToast("PDF लोकल में जुड़ी; यदि अन्य डिवाइस पर खोलनी हो तो वेब/ड्राइव लिंक या Storage नियम जाँचें ⚠️");
+      if (hasLocalPdf && !uploadedUrl && !chunkMeta) {
+        showToast("PDF लोकल में जुड़ी; कृपया वेब/ड्राइव लिंक या Storage नियम जाँचें ⚠️");
       } else {
-        showToast("PDF पुस्तक लाइब्रेरी में जुड़ गई 📚✓");
+        showToast("PDF पुस्तक हर डिवाइस पर पढ़ने हेतु जुड़ गई 📚✓");
       }
     });
   };
@@ -9395,7 +9485,7 @@ function saveEbookForm() {
     : Promise.resolve("");
 
   Promise.all([localPromise, uploadPromise]).then(function(resPair) {
-    proceedAfterLocalAndCloud(resPair[1] || "");
+    proceedAfterLocalAndCloud(resPair[1] || { url: "", chunkMeta: null });
   });
 }
 function deleteEbook(id) { state.ebooks = state.ebooks.filter(function(x) { return x.id !== id; }); cloudDeleteDoc("ebooks", id).then(function() { renderAll(); renderAdminStudio(); }); }
@@ -17192,7 +17282,58 @@ window.renderAdminStudio = function() {
   });
 };
 
-  registerChaupalServiceWorker();
+
+  var _kcSeenOutboxIds = {};
+  function startRealtimePushOutboxListener() {
+    if (!db) return;
+    var boundKey = "__kcOutboxBound";
+    if (window[boundKey]) return;
+    window[boundKey] = true;
+    var bootTs = Date.now() - 15000;
+    db.collection(ROOT_COL).doc("push_outbox").collection("items").onSnapshot(function(snap) {
+      var myEm = ((state && state.currentUser && state.currentUser.email) || "").toLowerCase().trim();
+      if (!myEm) return;
+      snap.docChanges().forEach(function(chg) {
+        if (chg.type !== "added" && chg.type !== "modified") return;
+        var d = Object.assign({ id: chg.doc.id }, chg.doc.data() || {});
+        if (_kcSeenOutboxIds[d.id]) return;
+        if (Number(d.createdAt || 0) < bootTs) return;
+        var targets = Array.isArray(d.targets) ? d.targets.map(function(x) { return String(x || "").toLowerCase().trim(); }) : [];
+        if (targets.indexOf(myEm) === -1) return;
+        _kcSeenOutboxIds[d.id] = true;
+
+        if (d.kind === "incoming_call") {
+          if (typeof showIncomingCallSystemNotification === "function") {
+            showIncomingCallSystemNotification({
+              id: d.roomId || d.id,
+              callerName: d.callerName || "काव्य चौपाल सदस्य",
+              callType: d.callType || "video"
+            });
+          }
+          if (typeof playSubtleNotifChime === "function") playSubtleNotifChime();
+          try { if (navigator.vibrate) navigator.vibrate([500, 200, 500, 200, 500]); } catch (e) {}
+        } else {
+          if (typeof triggerDeviceSystemNotification === "function") {
+            triggerDeviceSystemNotification({
+              id: d.id,
+              title: d.title || "काव्य चौपाल",
+              body: d.body || "नई सूचना प्राप्त हुई है",
+              type: d.type || "info",
+              targetId: d.targetId || "",
+              targetEmail: myEm
+            });
+          }
+        }
+      });
+    });
+  }
+
+  setTimeout(startRealtimePushOutboxListener, 1200);
+  if (typeof auth !== "undefined" && auth && auth.onAuthStateChanged) {
+    auth.onAuthStateChanged(function() { setTimeout(startRealtimePushOutboxListener, 400); });
+  }
+
+    registerChaupalServiceWorker();
   renderHomePushSetupBanner();
   handleIncomingNotifUrlParams();
 })();
