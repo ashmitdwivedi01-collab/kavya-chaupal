@@ -4657,19 +4657,6 @@ function renderGlobalActiveCallBanner() {
       "</div>";
     return;
   }
-  if (chaupalSocialState.lastLeftCallSession && chaupalSocialState.lastLeftCallSession.id) {
-    var lcs = chaupalSocialState.lastLeftCallSession;
-    b.style.display = "block";
-    b.innerHTML =
-      "<div style=\"padding:10px 14px; border-radius:15px; background:var(--bg-elevated); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;\">" +
-        "<div style=\"font-size:12.5px; color:var(--text);\">🚪 आप <strong>" + esc(lcs.target || lcs.callerName || "काव्य चौपाल कॉल") + "</strong> से बाहर निकले थे।</div>" +
-        "<div style=\"display:flex; gap:7px;\">" +
-          "<button type=\"button\" class=\"action-btn gold\" style=\"padding:6px 12px; font-size:12px;\" onclick=\"rejoinLastLeftCall()\">🔄 दोबारा जुड़ें</button>" +
-          "<button type=\"button\" class=\"sm-btn\" onclick=\"chaupalSocialState.lastLeftCallSession=null; renderGlobalActiveCallBanner()\">✕</button>" +
-        "</div>" +
-      "</div>";
-    return;
-  }
   b.style.display = "none";
   b.innerHTML = "";
 }
@@ -6264,17 +6251,17 @@ var chaupalSocialState = {
   liveStreamKey: "",
   isLiveActive: false,
   activeCallSession: null,
-  lastLeftCallSession: null,
   incomingCallDoc: null,
   isCallFullscreen: false,
   spotlightPeerKey: "",
-  cameraFacing: "user",
+  facingMode: "user",
   peerConnections: {},
   remoteStreams: {},
   peerStatuses: {},
   processedSignals: {},
   queuedCandidates: {},
-  pendingOffers: {}
+  lastOfferSentAt: {},
+  mutedPeers: {}
 };
 
 var rtcPeerConn = null;
@@ -6288,6 +6275,7 @@ var ringToneTimer = null;
 var isAudioMuted = false;
 var isVideoMuted = false;
 var _callRenderRafId = null;
+var _callKeepaliveTimer = null;
 
 var RTC_ICE_CONFIG = {
   iceServers: [
@@ -6296,9 +6284,7 @@ var RTC_ICE_CONFIG = {
     { urls: "stun:stun2.l.google.com:19302" },
     { urls: "stun:stun3.l.google.com:19302" }
   ],
-  iceCandidatePoolSize: 6,
-  bundlePolicy: "max-bundle",
-  rtcpMuxPolicy: "require"
+  iceCandidatePoolSize: 4
 };
 
 function normConfEmail(em) {
@@ -6319,9 +6305,36 @@ function scheduleCallStageRefresh() {
   _callRenderRafId = requestAnimationFrame(function() {
     _callRenderRafId = null;
     if (typeof renderChaupalSocial === "function") renderChaupalSocial();
-    if (typeof renderGlobalActiveCallBanner === "function") renderGlobalActiveCallBanner();
     attachMediaStreamsToStage();
   });
+}
+
+function startCallKeepaliveLoop(roomId, myEmail) {
+  stopCallKeepaliveLoop();
+  var myEm = normConfEmail(myEmail);
+  if (!roomId || !myEm) return;
+  _callKeepaliveTimer = setInterval(function() {
+    if (!chaupalSocialState.activeCallSession || chaupalSocialState.activeCallSession.roomId !== roomId) {
+      stopCallKeepaliveLoop();
+      return;
+    }
+    if (localMediaStream && localMediaStream.active) {
+      localMediaStream.getAudioTracks().forEach(function(t) {
+        if (t.readyState === "live") t.enabled = !isAudioMuted;
+      });
+      localMediaStream.getVideoTracks().forEach(function(t) {
+        if (t.readyState === "live") t.enabled = !isVideoMuted;
+      });
+    }
+    attachMediaStreamsToStage();
+  }, 3500);
+}
+
+function stopCallKeepaliveLoop() {
+  if (_callKeepaliveTimer) {
+    clearInterval(_callKeepaliveTimer);
+    _callKeepaliveTimer = null;
+  }
 }
 
 /* ================= रिंगटोन सिंथेसाइज़र (Web Audio API) ================= */
@@ -6380,8 +6393,11 @@ function listenForIncomingCalls(myEmail) {
         if (!inParts && !isCallee && !isCaller) return;
 
         var myEntry = parts.find(function(p) { return normConfEmail(p.email) === me; });
-        if (myEntry && myEntry.status === "left" && !chaupalSocialState.activeCallSession) {
-          chaupalSocialState.lastLeftCallSession = d;
+        if (myEntry && (myEntry.status === "left" || myEntry.status === "removed")) {
+          if (chaupalSocialState.activeCallSession && chaupalSocialState.activeCallSession.roomId === d.id) {
+            stopChaupalCallSession(true);
+            if (myEntry.status === "removed") showToast("आपको कॉल से हटा दिया गया है");
+          }
           return;
         }
 
@@ -6391,12 +6407,14 @@ function listenForIncomingCalls(myEmail) {
           parts.forEach(function(pt) {
             var pe = normConfEmail(pt.email);
             if (pe && pe !== me) {
-              chaupalSocialState.peerStatuses[pe] = pt.status || "ringing";
-              if (pt.status === "left" || pt.status === "declined" || pt.status === "removed") {
-                closeSinglePeerConnection(pe, true);
-              } else if (pt.status === "connected" || pt.status === "accepted") {
+              var stP = pt.status || "ringing";
+              chaupalSocialState.peerStatuses[pe] = stP;
+              if (stP === "left" || stP === "removed" || stP === "declined") {
+                cleanupPeerConnectionOnly(pe);
+              } else if (stP === "connected" || stP === "accepted") {
                 anyConn = true;
-                ensureConfPeerConnection(d.id, pe, pt.name || pe, me > pe);
+                var shouldInitiate = (!chaupalSocialState.peerConnections[pe]) && (myEm > pe);
+                ensureConfPeerConnection(d.id, pe, pt.name || pe, shouldInitiate);
               }
             }
           });
@@ -6453,7 +6471,29 @@ function hideIncomingCallOverlay() {
   if (ov) ov.style.display = "none";
 }
 
-/* ================= उच्च-स्पष्टता लोकल मीडिया (ऑडियो + वीडियो) एवं स्ट्रीम बाइंडिंग ================= */
+/* ================= लोकल माइक/कैमरा स्ट्रीम, कैमरा फ्लिप एवं वीडियो अटैचमेंट ================= */
+function buildMediaConstraints(callType, facingMode) {
+  var fm = facingMode || chaupalSocialState.facingMode || "user";
+  return {
+    audio: {
+      echoCancellation: { ideal: true },
+      noiseSuppression: { ideal: true },
+      autoGainControl: { ideal: true },
+      channelCount: { ideal: 1 },
+      sampleRate: { ideal: 48000 },
+      sampleSize: { ideal: 16 }
+    },
+    video: callType === "video"
+      ? {
+          width: { ideal: 640, max: 960 },
+          height: { ideal: 480, max: 720 },
+          frameRate: { ideal: 24, max: 30 },
+          facingMode: { ideal: fm }
+        }
+      : false
+  };
+}
+
 async function setupLocalMedia(callType) {
   try {
     if (localMediaStream && localMediaStream.active) {
@@ -6466,19 +6506,7 @@ async function setupLocalMedia(callType) {
     if (localMediaStream) {
       localMediaStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
     }
-    var audioOpts = {
-      echoCancellation: { ideal: true },
-      noiseSuppression: { ideal: true },
-      autoGainControl: { ideal: true },
-      channelCount: { ideal: 1 },
-      sampleRate: { ideal: 48000 }
-    };
-    var facing = chaupalSocialState.cameraFacing || "user";
-    var videoOpts = callType === "video"
-      ? { width: { ideal: 640, max: 960 }, height: { ideal: 360, max: 540 }, frameRate: { ideal: 24, max: 30 }, facingMode: { ideal: facing } }
-      : false;
-
-    localMediaStream = await navigator.mediaDevices.getUserMedia({ audio: audioOpts, video: videoOpts });
+    localMediaStream = await navigator.mediaDevices.getUserMedia(buildMediaConstraints(callType, chaupalSocialState.facingMode));
     isAudioMuted = false;
     isVideoMuted = false;
 
@@ -6501,9 +6529,73 @@ async function setupLocalMedia(callType) {
   }
 }
 
+async function flipCallCameraFacing() {
+  var cs = chaupalSocialState.activeCallSession;
+  if (!cs || cs.type !== "video") {
+    showToast("कैमरा फ़्लिप केवल वीडियो कॉल में उपलब्ध है");
+    return;
+  }
+  var nextFacing = (chaupalSocialState.facingMode === "environment") ? "user" : "environment";
+  try {
+    var tempStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        width: { ideal: 640, max: 960 },
+        height: { ideal: 480, max: 720 },
+        frameRate: { ideal: 24, max: 30 },
+        facingMode: { exact: nextFacing }
+      }
+    }).catch(function() {
+      return navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          width: { ideal: 640, max: 960 },
+          height: { ideal: 480, max: 720 },
+          frameRate: { ideal: 24, max: 30 },
+          facingMode: { ideal: nextFacing }
+        }
+      });
+    });
+    if (!tempStream) return;
+    var newVidTrack = tempStream.getVideoTracks()[0];
+    if (!newVidTrack) return;
+
+    // Replace sender video track on all active peer connections without breaking audio/call
+    Object.keys(chaupalSocialState.peerConnections || {}).forEach(function(pKey) {
+      var pc = chaupalSocialState.peerConnections[pKey];
+      if (pc && pc.signalingState !== "closed" && pc.getSenders) {
+        var vidSender = pc.getSenders().find(function(s) { return s.track && s.track.kind === "video"; });
+        if (vidSender && vidSender.replaceTrack) {
+          vidSender.replaceTrack(newVidTrack).catch(function() {});
+        } else {
+          try { pc.addTrack(newVidTrack, localMediaStream || tempStream); } catch (e) {}
+        }
+      }
+    });
+
+    if (localMediaStream) {
+      localMediaStream.getVideoTracks().forEach(function(oldT) {
+        try { oldT.stop(); localMediaStream.removeTrack(oldT); } catch (e) {}
+      });
+      localMediaStream.addTrack(newVidTrack);
+    } else {
+      localMediaStream = tempStream;
+    }
+
+    chaupalSocialState.facingMode = nextFacing;
+    isVideoMuted = false;
+    newVidTrack.enabled = true;
+    attachMediaStreamsToStage();
+    scheduleCallStageRefresh();
+    showToast(nextFacing === "environment" ? "📷 बैक कैमरा चालू" : "🤳 फ्रंट कैमरा चालू");
+  } catch (e) {
+    showToast("कैमरा बदला नहीं जा सका: " + (e.message || ""));
+  }
+}
+
 function attachMediaStreamsToStage() {
   var locEl = document.getElementById("local-rtc-video");
-  if (locEl && localMediaStream) {
+  if (locEl && localMediaStream && localMediaStream.active) {
     locEl.muted = true;
     locEl.defaultMuted = true;
     locEl.playsInline = true;
@@ -6518,8 +6610,9 @@ function attachMediaStreamsToStage() {
     var remEl = document.getElementById("remote-rtc-video-" + safeConfPeerKey(peerEm));
     var rStream = chaupalSocialState.remoteStreams[peerEm];
     if (remEl && rStream) {
-      remEl.muted = false;
-      remEl.volume = 1.0;
+      var isMutedByMe = !!(chaupalSocialState.mutedPeers && chaupalSocialState.mutedPeers[peerEm]);
+      remEl.muted = isMutedByMe;
+      remEl.volume = isMutedByMe ? 0 : 1.0;
       remEl.playsInline = true;
       if (remEl.srcObject !== rStream) {
         remEl.srcObject = rStream;
@@ -6532,23 +6625,7 @@ function attachMediaStreamsToStage() {
 }
 var attachMediaToDom = attachMediaStreamsToStage;
 
-/* ================= ऑडियो व वीडियो क्वालिटी ट्यूनिंग (Opus DTX/FEC + Video Bitrate) ================= */
-function optimizeSdpForClearVoice(sdpStr) {
-  if (!sdpStr) return sdpStr;
-  // Boost Opus bitrate & enable FEC/inbandfec for crisp, crackle-free voice on mobile/Wi-Fi
-  return sdpStr
-    .replace(/a=fmtp:(\d+) ([^
-]+)/g, function(full, pt, params) {
-      if (params.indexOf("minptime=") !== -1 || params.indexOf("useinbandfec=") !== -1) {
-        var nextP = params;
-        if (nextP.indexOf("useinbandfec=1") === -1) nextP += ";useinbandfec=1";
-        if (nextP.indexOf("maxaveragebitrate=") === -1) nextP += ";maxaveragebitrate=48000";
-        return "a=fmtp:" + pt + " " + nextP;
-      }
-      return full;
-    });
-}
-
+/* ================= मल्टी-पीयर WebRTC मेश कनेक्शन, HD/क्लियर ऑडियो एवं सिग्नलिंग ================= */
 function tuneRtpSenderParams(pc) {
   try {
     if (!pc || !pc.getSenders) return;
@@ -6557,53 +6634,58 @@ function tuneRtpSenderParams(pc) {
       var params = sender.getParameters();
       if (!params.encodings || !params.encodings.length) params.encodings = [{}];
       if (sender.track.kind === "audio") {
-        params.encodings[0].maxBitrate = 48000;
+        // High-clarity voice bitrate (64kbps Opus) without clipping/distortion
+        params.encodings[0].maxBitrate = 64000;
         params.encodings[0].priority = "high";
+        params.encodings[0].networkPriority = "high";
+        sender.setParameters(params).catch(function() {});
       } else if (sender.track.kind === "video") {
-        params.encodings[0].maxBitrate = 550000;
+        // Smooth multi-peer video cap so 3+ participants never choke or freeze
+        params.encodings[0].maxBitrate = 450000;
         params.encodings[0].maxFramerate = 24;
+        sender.setParameters(params).catch(function() {});
       }
-      sender.setParameters(params).catch(function() {});
     });
   } catch (e) {}
 }
 
-function closeSinglePeerConnection(peerEm, keepStatus) {
-  var pKey = normConfEmail(peerEm);
-  if (!pKey) return;
-  if (chaupalSocialState.peerConnections && chaupalSocialState.peerConnections[pKey]) {
-    try { chaupalSocialState.peerConnections[pKey].close(); } catch (e) {}
-    delete chaupalSocialState.peerConnections[pKey];
+function cleanupPeerConnectionOnly(peerEm) {
+  var k = normConfEmail(peerEm);
+  if (!k) return;
+  if (chaupalSocialState.peerConnections && chaupalSocialState.peerConnections[k]) {
+    try { chaupalSocialState.peerConnections[k].close(); } catch (e) {}
+    delete chaupalSocialState.peerConnections[k];
   }
-  if (chaupalSocialState.remoteStreams && chaupalSocialState.remoteStreams[pKey]) {
-    try {
-      chaupalSocialState.remoteStreams[pKey].getTracks().forEach(function(tr) { try { tr.stop(); } catch (e) {} });
-    } catch (e) {}
-    delete chaupalSocialState.remoteStreams[pKey];
+  if (chaupalSocialState.remoteStreams && chaupalSocialState.remoteStreams[k]) {
+    delete chaupalSocialState.remoteStreams[k];
   }
-  if (!keepStatus && chaupalSocialState.peerStatuses) {
-    delete chaupalSocialState.peerStatuses[pKey];
+  if (chaupalSocialState.queuedCandidates && chaupalSocialState.queuedCandidates[k]) {
+    delete chaupalSocialState.queuedCandidates[k];
   }
 }
 
-/* ================= मल्टी-पीयर WebRTC मेश कनेक्शन एवं सिग्नलिंग ================= */
 function sendPeerOffer(roomId, myEm, peerEm, peerName, pc) {
   var roomRef = getConfRoomRef(roomId);
   var sigCol = roomRef ? roomRef.collection("signals") : null;
   if (!sigCol || !pc) return;
+  var nowTs = Date.now();
+  var legKey = myEm + "->" + peerEm;
+  if (chaupalSocialState.lastOfferSentAt[legKey] && (nowTs - chaupalSocialState.lastOfferSentAt[legKey] < 2000)) {
+    return;
+  }
+  chaupalSocialState.lastOfferSentAt[legKey] = nowTs;
   var meObj = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
-  var legId = [myEm, peerEm].sort().join("__").replace(/[^a-zA-Z0-9_@.-]/g, "_");
+  var legId = (myEm + "__to__" + peerEm).replace(/[^a-zA-Z0-9_@.-]/g, "_");
   pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true }).then(function(offer) {
-    var tunedOffer = { type: offer.type, sdp: optimizeSdpForClearVoice(offer.sdp) };
-    return pc.setLocalDescription(tunedOffer).then(function() {
+    return pc.setLocalDescription(offer).then(function() {
       tuneRtpSenderParams(pc);
       return sigCol.doc("offer_" + legId).set({
         type: "offer",
         fromEmail: myEm,
         fromName: (meObj && meObj.name) || (state.currentUser && state.currentUser.displayName) || myEm.split("@")[0],
         toEmail: peerEm,
-        sdp: tunedOffer,
-        updatedAt: Date.now()
+        sdp: { type: offer.type, sdp: offer.sdp },
+        updatedAt: nowTs
       });
     });
   }).catch(function() {});
@@ -6616,11 +6698,11 @@ function ensureConfPeerConnection(roomId, peerEmail, peerName, createOfferBool) 
   if (!roomId || !peerEm || !myEm || peerEm === myEm) return null;
 
   var existing = chaupalSocialState.peerConnections[peerEm];
-  if (existing && existing.signalingState !== "closed" && existing.connectionState !== "failed") {
+  if (existing && existing.signalingState !== "closed") {
     if (localMediaStream && existing.getSenders) {
       var senders = existing.getSenders();
       localMediaStream.getTracks().forEach(function(track) {
-        if (track.readyState === "live" && !senders.some(function(s) { return s.track && s.track.id === track.id; })) {
+        if (!senders.some(function(s) { return s.track && s.track.id === track.id; })) {
           try { existing.addTrack(track, localMediaStream); } catch (e) {}
         }
       });
@@ -6628,10 +6710,6 @@ function ensureConfPeerConnection(roomId, peerEmail, peerName, createOfferBool) 
     }
     rtcPeerConn = existing;
     return existing;
-  }
-
-  if (existing) {
-    try { existing.close(); } catch (e) {}
   }
 
   var pc = new RTCPeerConnection(RTC_ICE_CONFIG);
@@ -6644,9 +6722,7 @@ function ensureConfPeerConnection(roomId, peerEmail, peerName, createOfferBool) 
 
   if (localMediaStream) {
     localMediaStream.getTracks().forEach(function(track) {
-      if (track.readyState === "live") {
-        try { pc.addTrack(track, localMediaStream); } catch (e) {}
-      }
+      try { pc.addTrack(track, localMediaStream); } catch (e) {}
     });
     tuneRtpSenderParams(pc);
   }
@@ -6686,7 +6762,10 @@ function ensureConfPeerConnection(roomId, peerEmail, peerName, createOfferBool) 
       chaupalSocialState.peerStatuses[peerEm] = "connected";
       if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
       scheduleCallStageRefresh();
-    } else if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+    } else if (pc.connectionState === "failed") {
+      if (pc.restartIce) { try { pc.restartIce(); } catch (e) {} }
+      sendPeerOffer(roomId, myEm, peerEm, peerName, pc);
+    } else if (pc.connectionState === "closed") {
       chaupalSocialState.peerStatuses[peerEm] = "left";
       scheduleCallStageRefresh();
     }
@@ -6732,20 +6811,18 @@ function subscribeConfRoomSignals(roomId, myEmail) {
       if (!pc || !s.sdp) return;
 
       if (s.type === "offer") {
-        var remoteOffer = { type: s.sdp.type, sdp: optimizeSdpForClearVoice(s.sdp.sdp) };
-        pc.setRemoteDescription(new RTCSessionDescription(remoteOffer)).then(function() {
+        var ansId = (myEm + "__to__" + fromEm).replace(/[^a-zA-Z0-9_@.-]/g, "_");
+        pc.setRemoteDescription(new RTCSessionDescription(s.sdp)).then(function() {
           flushConfQueuedCandidates(fromEm);
           return pc.createAnswer();
         }).then(function(ans) {
-          var tunedAns = { type: ans.type, sdp: optimizeSdpForClearVoice(ans.sdp) };
-          return pc.setLocalDescription(tunedAns).then(function() {
+          return pc.setLocalDescription(ans).then(function() {
             tuneRtpSenderParams(pc);
-            var legId = [myEm, fromEm].sort().join("__").replace(/[^a-zA-Z0-9_@.-]/g, "_");
-            return roomRef.collection("signals").doc("answer_" + legId).set({
+            return roomRef.collection("signals").doc("answer_" + ansId).set({
               type: "answer",
               fromEmail: myEm,
               toEmail: fromEm,
-              sdp: tunedAns,
+              sdp: { type: ans.type, sdp: ans.sdp },
               updatedAt: Date.now()
             });
           });
@@ -6756,8 +6833,7 @@ function subscribeConfRoomSignals(roomId, myEmail) {
         }).catch(function() {});
       } else if (s.type === "answer") {
         if (pc.signalingState === "have-local-offer" || !pc.currentRemoteDescription) {
-          var remoteAns = { type: s.sdp.type, sdp: optimizeSdpForClearVoice(s.sdp.sdp) };
-          pc.setRemoteDescription(new RTCSessionDescription(remoteAns)).then(function() {
+          pc.setRemoteDescription(new RTCSessionDescription(s.sdp)).then(function() {
             flushConfQueuedCandidates(fromEm);
             tuneRtpSenderParams(pc);
             chaupalSocialState.peerStatuses[fromEm] = "connected";
@@ -6796,9 +6872,8 @@ function subscribeConfRoomSignals(roomId, myEmail) {
       return;
     }
     var parts = Array.isArray(d.participants) ? d.participants : [];
-    var myPart = parts.find(function(x) { return normConfEmail(x.email) === myEm; });
-    if (myPart && myPart.status === "removed") {
-      showToast("आपको कॉल से हटा दिया गया है");
+    var meEntry = parts.find(function(p) { return normConfEmail(p.email) === myEm; });
+    if (meEntry && (meEntry.status === "left" || meEntry.status === "removed")) {
       stopChaupalCallSession(true);
       return;
     }
@@ -6809,12 +6884,14 @@ function subscribeConfRoomSignals(roomId, myEmail) {
     parts.forEach(function(pt) {
       var pe = normConfEmail(pt.email);
       if (!pe || pe === myEm) return;
-      chaupalSocialState.peerStatuses[pe] = pt.status || "ringing";
-      if (pt.status === "left" || pt.status === "declined" || pt.status === "removed") {
-        closeSinglePeerConnection(pe, true);
-      } else if (pt.status === "connected" || pt.status === "accepted") {
+      var stP = pt.status || "ringing";
+      chaupalSocialState.peerStatuses[pe] = stP;
+      if (stP === "left" || stP === "removed" || stP === "declined") {
+        cleanupPeerConnectionOnly(pe);
+      } else if (stP === "connected" || stP === "accepted") {
         anyConnected = true;
-        ensureConfPeerConnection(roomId, pe, pt.name || pe, myEm > pe);
+        var shouldInitiate = (!chaupalSocialState.peerConnections[pe]) && (myEm > pe);
+        ensureConfPeerConnection(roomId, pe, pt.name || pe, shouldInitiate);
       }
     });
     if (anyConnected && chaupalSocialState.activeCallSession) {
@@ -6868,7 +6945,6 @@ async function startChaupalCallSession(callType, label, peerEmail, peerName, ext
   chaupalSocialState.subTab = "call";
   chaupalSocialState.callType = callType;
   chaupalSocialState.callMode = callType;
-  chaupalSocialState.lastLeftCallSession = null;
   chaupalSocialState.peerStatuses = {};
   targetList.forEach(function(t) { chaupalSocialState.peerStatuses[t.email] = "ringing"; });
 
@@ -6886,6 +6962,7 @@ async function startChaupalCallSession(callType, label, peerEmail, peerName, ext
   if (typeof renderChaupalSocial === "function") renderChaupalSocial();
   if (typeof renderGlobalActiveCallBanner === "function") renderGlobalActiveCallBanner();
   attachMediaStreamsToStage();
+  startCallKeepaliveLoop(roomId, me);
 
   var roomRef = getConfRoomRef(roomId);
   if (!roomRef) {
@@ -6935,18 +7012,18 @@ async function rejoinActiveRoomSession(callDoc) {
   chaupalSocialState.subTab = "call";
   chaupalSocialState.callType = cType;
   chaupalSocialState.callMode = cType;
-  chaupalSocialState.lastLeftCallSession = null;
   chaupalSocialState.activeCallSession = {
     roomId: callDoc.id,
     type: cType,
     target: callDoc.callerName || callDoc.calleeName || "काव्य चौपाल कॉन्फ्रेंस",
     participants: parts,
     status: "connected",
-    isCaller: false
+    isCaller: normConfEmail(callDoc.callerEmail) === me
   };
   if (typeof switchTab === "function") switchTab("social");
   if (typeof renderChaupalSocial === "function") renderChaupalSocial();
   attachMediaStreamsToStage();
+  startCallKeepaliveLoop(callDoc.id, me);
 
   var roomRef = getConfRoomRef(callDoc.id);
   if (roomRef) {
@@ -6954,26 +7031,48 @@ async function rejoinActiveRoomSession(callDoc) {
   }
   subscribeConfRoomSignals(callDoc.id, me);
 
+  // Re-establish peer connections and send offers to active peers so refresh restores bidirectional audio & video
   parts.forEach(function(pt) {
     var pe = normConfEmail(pt.email);
-    if (pe && pe !== me && pt.status !== "declined" && pt.status !== "left" && pt.status !== "removed") {
-      chaupalSocialState.peerStatuses[pe] = pt.status || "connected";
+    if (pe && pe !== me && (pt.status === "connected" || pt.status === "accepted")) {
+      chaupalSocialState.peerStatuses[pe] = pt.status;
       var pc = ensureConfPeerConnection(callDoc.id, pe, pt.name || pe, false);
-      if (pc && (pt.status === "connected" || pt.status === "accepted")) {
-        sendPeerOffer(callDoc.id, me, pe, pt.name || pe, pc);
-      }
+      if (pc) sendPeerOffer(callDoc.id, me, pe, pt.name || pe, pc);
     }
   });
 }
 
-async function rejoinLastLeftCall() {
-  var lastDoc = chaupalSocialState.lastLeftCallSession;
-  if (!lastDoc || !lastDoc.id) {
-    showToast("दोबारा जुड़ने के लिए कोई पिछली कॉल उपलब्ध नहीं है");
+async function rejoinCurrentCallManually() {
+  var cs = chaupalSocialState.activeCallSession;
+  if (!cs || !cs.roomId) {
+    showToast("पुनः जुड़ने के लिए कोई कॉल रूम नहीं मिला");
     return;
   }
-  await rejoinActiveRoomSession(lastDoc);
-  showToast("🔄 कॉल में दोबारा जुड़ गए हैं");
+  var meObj = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
+  var me = normConfEmail((meObj && meObj.email) || (state.currentUser && state.currentUser.email) || "");
+  await setupLocalMedia(cs.type || "video");
+  var roomRef = getConfRoomRef(cs.roomId);
+  var parts = Array.isArray(cs.participants) ? cs.participants.slice() : [];
+  if (me) {
+    var hasMe = false;
+    parts = parts.map(function(p) {
+      if (normConfEmail(p.email) === me) { hasMe = true; return Object.assign({}, p, { status: "connected" }); }
+      return p;
+    });
+    if (!hasMe) parts.push({ email: me, name: (meObj && meObj.name) || me.split("@")[0], status: "connected" });
+    if (roomRef) await roomRef.update({ status: "connected", participants: parts }).catch(function() {});
+    subscribeConfRoomSignals(cs.roomId, me);
+    parts.forEach(function(pt) {
+      var pe = normConfEmail(pt.email);
+      if (pe && pe !== me && (pt.status === "connected" || pt.status === "accepted")) {
+        var pc = ensureConfPeerConnection(cs.roomId, pe, pt.name || pe, false);
+        if (pc) sendPeerOffer(cs.roomId, me, pe, pt.name || pe, pc);
+      }
+    });
+  }
+  attachMediaStreamsToStage();
+  scheduleCallStageRefresh();
+  showToast("🔄 कॉल स्ट्रीम दोबारा जोड़ी गई");
 }
 
 /* ================= इनकमिंग कॉल स्वीकार करना (Callee / Conference Join) ================= */
@@ -7017,7 +7116,7 @@ async function acceptIncomingCall() {
     peerEmail: callDoc.callerEmail || "",
     participants: parts,
     status: "connected",
-    isCaller: false
+    isCaller: normConfEmail(callDoc.callerEmail) === me
   };
   chaupalSocialState.incomingCallDoc = null;
 
@@ -7025,6 +7124,7 @@ async function acceptIncomingCall() {
   if (typeof renderChaupalSocial === "function") renderChaupalSocial();
   if (typeof renderGlobalActiveCallBanner === "function") renderGlobalActiveCallBanner();
   attachMediaStreamsToStage();
+  startCallKeepaliveLoop(callDoc.id, me);
 
   var roomRef = getConfRoomRef(callDoc.id);
   if (roomRef) {
@@ -7041,101 +7141,7 @@ async function acceptIncomingCall() {
   });
 }
 
-/* ================= कॉल लेफ्ट होना, सदस्य हटाना, कैमरा फ़्लिप, म्यूट व कॉल समाप्ति ================= */
-async function leaveCurrentCallOnly() {
-  var cs = chaupalSocialState.activeCallSession;
-  var meObj = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
-  var myEm = normConfEmail((meObj && meObj.email) || (state.currentUser && state.currentUser.email) || "");
-  if (cs && cs.roomId) {
-    chaupalSocialState.lastLeftCallSession = Object.assign({}, cs, { id: cs.roomId });
-    var roomRef = getConfRoomRef(cs.roomId);
-    if (roomRef && myEm) {
-      var parts = Array.isArray(cs.participants) ? cs.participants.slice() : [];
-      parts = parts.map(function(p) {
-        if (normConfEmail(p.email) === myEm) return Object.assign({}, p, { status: "left" });
-        return p;
-      });
-      var activeRemaining = parts.filter(function(p) {
-        var st = p.status || "";
-        return st === "connected" || st === "accepted" || st === "ringing";
-      });
-      if (activeRemaining.length <= 1) {
-        await roomRef.update({ status: "ended", participants: parts }).catch(function() {});
-      } else {
-        await roomRef.update({ participants: parts }).catch(function() {});
-      }
-    }
-  }
-  stopChaupalCallSession(true);
-  showToast("🚪 आप कॉल से बाहर आ गए हैं (दोबारा जुड़ने का विकल्प उपलब्ध है)");
-}
-
-async function removeMemberFromActiveCall(peerEmail, peerName) {
-  var cs = chaupalSocialState.activeCallSession;
-  if (!cs || !cs.roomId) return;
-  var tEm = normConfEmail(peerEmail);
-  var tNm = (peerName || tEm || "सदस्य").trim();
-  if (!tEm) return;
-
-  closeSinglePeerConnection(tEm, false);
-  chaupalSocialState.peerStatuses[tEm] = "removed";
-  var parts = Array.isArray(cs.participants) ? cs.participants.slice() : [];
-  parts = parts.map(function(p) {
-    if (normConfEmail(p.email) === tEm) return Object.assign({}, p, { status: "removed" });
-    return p;
-  });
-  cs.participants = parts;
-
-  var roomRef = getConfRoomRef(cs.roomId);
-  if (roomRef) {
-    await roomRef.update({ participants: parts }).catch(function() {});
-  }
-  scheduleCallStageRefresh();
-  showToast("🚫 " + tNm + " को कॉल से हटा दिया गया");
-}
-
-async function flipCallCameraFacing() {
-  if (!localMediaStream || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-  var nextFacing = (chaupalSocialState.cameraFacing === "environment") ? "user" : "environment";
-  try {
-    var newVidStream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640, max: 960 }, height: { ideal: 360, max: 540 }, frameRate: { ideal: 24, max: 30 }, facingMode: { exact: nextFacing } }
-    }).catch(function() {
-      return navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640, max: 960 }, height: { ideal: 360, max: 540 }, frameRate: { ideal: 24, max: 30 }, facingMode: nextFacing }
-      });
-    });
-
-    var newTrack = newVidStream && newVidStream.getVideoTracks && newVidStream.getVideoTracks()[0];
-    if (!newTrack) return;
-    newTrack.enabled = !isVideoMuted;
-    chaupalSocialState.cameraFacing = nextFacing;
-
-    var oldTracks = localMediaStream.getVideoTracks();
-    oldTracks.forEach(function(ot) {
-      localMediaStream.removeTrack(ot);
-      try { ot.stop(); } catch (e) {}
-    });
-    localMediaStream.addTrack(newTrack);
-
-    Object.keys(chaupalSocialState.peerConnections || {}).forEach(function(pKey) {
-      var pc = chaupalSocialState.peerConnections[pKey];
-      if (pc && pc.signalingState !== "closed" && pc.getSenders) {
-        pc.getSenders().forEach(function(sender) {
-          if (sender && sender.track && sender.track.kind === "video") {
-            sender.replaceTrack(newTrack).catch(function() {});
-          }
-        });
-      }
-    });
-
-    attachMediaStreamsToStage();
-    showToast(nextFacing === "environment" ? "🔄 रियर (पीछे का) कैमरा चालू" : "🔄 फ्रंट (आगे का) कैमरा चालू");
-  } catch (err) {
-    showToast("कैमरा फ़्लिप नहीं हो सका");
-  }
-}
-
+/* ================= कॉल से लेफ्ट होना, सदस्य हटाना, म्यूट/कैमरा व कॉल समाप्त करना ================= */
 function declineIncomingCall() {
   var callDoc = chaupalSocialState.incomingCallDoc;
   hideIncomingCallOverlay();
@@ -7160,6 +7166,60 @@ function declineIncomingCall() {
   }
 }
 
+async function leaveCurrentCallSession() {
+  var cs = chaupalSocialState.activeCallSession;
+  var meObj = (typeof getCurrentMemberIdentity === "function") ? getCurrentMemberIdentity() : null;
+  var me = normConfEmail((meObj && meObj.email) || (state.currentUser && state.currentUser.email) || "");
+  if (cs && cs.roomId && db && me) {
+    var roomRef = getConfRoomRef(cs.roomId);
+    if (roomRef) {
+      var parts = Array.isArray(cs.participants) ? cs.participants.slice() : [];
+      parts = parts.map(function(p) {
+        return normConfEmail(p.email) === me ? Object.assign({}, p, { status: "left" }) : p;
+      });
+      var remainingActive = parts.filter(function(p) {
+        var pe = normConfEmail(p.email);
+        return pe && pe !== me && (p.status === "connected" || p.status === "accepted" || p.status === "ringing");
+      });
+      if (!remainingActive.length) {
+        await roomRef.update({ status: "ended", participants: parts }).catch(function() {});
+      } else {
+        await roomRef.update({ participants: parts }).catch(function() {});
+      }
+    }
+  }
+  stopChaupalCallSession(true);
+  showToast("🚪 आप कॉल से बाहर निकल गए हैं");
+}
+
+async function removeParticipantFromActiveCall(peerEmail, peerName) {
+  var cs = chaupalSocialState.activeCallSession;
+  var tEm = normConfEmail(peerEmail);
+  if (!cs || !cs.roomId || !tEm) return;
+  cleanupPeerConnectionOnly(tEm);
+  chaupalSocialState.peerStatuses[tEm] = "removed";
+  var parts = Array.isArray(cs.participants) ? cs.participants.slice() : [];
+  parts = parts.map(function(p) {
+    return normConfEmail(p.email) === tEm ? Object.assign({}, p, { status: "removed" }) : p;
+  });
+  cs.participants = parts;
+  var roomRef = getConfRoomRef(cs.roomId);
+  if (roomRef) {
+    await roomRef.update({ participants: parts }).catch(function() {});
+  }
+  scheduleCallStageRefresh();
+  showToast("🚫 " + (peerName || tEm) + " को कॉल से हटा दिया गया");
+}
+
+function toggleRemotePeerAudioMute(peerEmail) {
+  var pe = normConfEmail(peerEmail);
+  if (!pe) return;
+  chaupalSocialState.mutedPeers[pe] = !chaupalSocialState.mutedPeers[pe];
+  attachMediaStreamsToStage();
+  scheduleCallStageRefresh();
+  showToast(chaupalSocialState.mutedPeers[pe] ? "🔇 सदस्य की आवाज़ म्यूट की गई" : "🔊 सदस्य की आवाज़ चालू की गई");
+}
+
 function toggleCallAudioMute() {
   if (!localMediaStream) return;
   isAudioMuted = !isAudioMuted;
@@ -7177,6 +7237,7 @@ function toggleCallVideoMute() {
 var toggleCallCamera = toggleCallVideoMute;
 
 function stopChaupalCallSession(fromRemote) {
+  stopCallKeepaliveLoop();
   var cs = chaupalSocialState.activeCallSession;
   if (!fromRemote && cs && cs.roomId && db) {
     db.collection(ROOT_COL).doc("live_calls").collection("rooms").doc(cs.roomId).update({ status: "ended" }).catch(function() {});
@@ -7193,7 +7254,8 @@ function stopChaupalCallSession(fromRemote) {
   chaupalSocialState.peerStatuses = {};
   chaupalSocialState.processedSignals = {};
   chaupalSocialState.queuedCandidates = {};
-  chaupalSocialState.pendingOffers = {};
+  chaupalSocialState.lastOfferSentAt = {};
+  chaupalSocialState.mutedPeers = {};
   rtcPeerConn = null;
 
   if (localMediaStream) {
@@ -7290,14 +7352,14 @@ function renderActiveCallStageHTML(cs) {
 
   if (!remoteList.length) {
     var fallbackPeerEm = normConfEmail(cs.peerEmail);
-    if (fallbackPeerEm && fallbackPeerEm !== myEm) {
+    if (fallbackPeerEm && fallbackPeerEm !== myEm && chaupalSocialState.peerStatuses[fallbackPeerEm] !== "removed") {
       remoteList.push({ email: fallbackPeerEm, name: cs.target || fallbackPeerEm, status: cs.status || "ringing" });
     }
   }
 
   Object.keys(chaupalSocialState.remoteStreams || {}).forEach(function(rEm) {
     var cleanR = normConfEmail(rEm);
-    if (cleanR && cleanR !== myEm && !remoteList.some(function(x) { return normConfEmail(x.email) === cleanR; })) {
+    if (cleanR && cleanR !== myEm && chaupalSocialState.peerStatuses[cleanR] !== "removed" && !remoteList.some(function(x) { return normConfEmail(x.email) === cleanR; })) {
       remoteList.push({ email: cleanR, name: cleanR, status: "connected" });
     }
   });
@@ -7330,13 +7392,15 @@ function renderActiveCallStageHTML(cs) {
     var stBadge = stVal === "connected" ? "🟢 जुड़ा" : (stVal === "left" ? "🚪 बाहर" : "🔔 रिंग...");
     var rKey = "rem_" + safeConfPeerKey(rpEm);
     var isRSpot = (spotKey === rKey);
+    var isPeerMuted = !!(chaupalSocialState.mutedPeers && chaupalSocialState.mutedPeers[rpEm]);
     tilesHtml +=
       "<div class=\"video-box-tile" + (isRSpot ? " spotlight-peer" : "") + "\">" +
         "<video id=\"remote-rtc-video-" + safeConfPeerKey(rpEm) + "\" autoplay playsinline></video>" +
-        "<span class=\"video-label-badge\">" + esc(rp.name || rpEm) + " • " + stBadge + "</span>" +
-        "<div style=\"position:absolute; top:8px; right:8px; display:flex; gap:5px;\">" +
+        "<span class=\"video-label-badge\">" + esc(rp.name || rpEm) + " • " + stBadge + (isPeerMuted ? " • 🔇" : "") + "</span>" +
+        "<div style=\"position:absolute; top:8px; right:8px; display:flex; gap:5px; flex-wrap:wrap;\">" +
+          "<button type=\"button\" class=\"call-ctrl-btn\" style=\"padding:4px 8px; font-size:11px;\" onclick=\"toggleRemotePeerAudioMute(dec('" + arg(rpEm) + "'))\">" + (isPeerMuted ? "🔊" : "🔇") + "</button>" +
           "<button type=\"button\" class=\"call-ctrl-btn\" style=\"padding:4px 9px; font-size:11px;\" onclick=\"toggleSpotlightCallTile(dec('" + arg(rKey) + "'))\">" + (isRSpot ? "🗗 छोटा करें" : "🔍 बड़ी स्क्रीन") + "</button>" +
-          "<button type=\"button\" class=\"call-ctrl-btn hangup\" style=\"padding:4px 8px; font-size:11px;\" title=\"सदस्य को हटाएँ\" onclick=\"removeMemberFromActiveCall(dec('" + arg(rpEm) + "'), dec('" + arg(rp.name || rpEm) + "'))\">✕ हटाएँ</button>" +
+          "<button type=\"button\" class=\"call-ctrl-btn hangup\" style=\"padding:4px 8px; font-size:11px;\" onclick=\"removeParticipantFromActiveCall(dec('" + arg(rpEm) + "'), dec('" + arg(rp.name || rpEm) + "'))\">🚫 हटाएँ</button>" +
         "</div>" +
       "</div>";
   });
@@ -7347,10 +7411,7 @@ function renderActiveCallStageHTML(cs) {
     var mEm = normConfEmail(m.email);
     if (!mEm || mEm === myEm || seenInv[mEm]) return false;
     seenInv[mEm] = true;
-    return !parts.some(function(p) {
-      var pe = normConfEmail(p.email);
-      return pe === mEm && p.status !== "declined" && p.status !== "left" && p.status !== "removed";
-    });
+    return !parts.some(function(p) { return normConfEmail(p.email) === mEm && p.status !== "declined" && p.status !== "removed"; });
   });
 
   var inviteBarHtml = "";
@@ -7383,7 +7444,8 @@ function renderActiveCallStageHTML(cs) {
           "<h3 class=\"font-royal\" style=\"font-size:21px; color:#F7DC8B; margin:6px 0 0;\">" + esc(cs.target) + "</h3>" +
         "</div>" +
         "<div style=\"display:flex; align-items:center; gap:7px; flex-wrap:wrap;\">" +
-          "<span class=\"spotlight-badge\">" + (cs.type === "audio" ? "🎙️ ऑडियो कॉन्फ्रेंस" : "🎥 एचडी वीडियो कॉन्फ्रेंस") + "</span>" +
+          "<span class=\"spotlight-badge\">" + (cs.type === "audio" ? "🎙️ एचडी ऑडियो कॉन्फ्रेंस" : "🎥 स्मूद वीडियो कॉन्फ्रेंस") + "</span>" +
+          "<button type=\"button\" class=\"call-ctrl-btn\" onclick=\"rejoinCurrentCallManually()\">🔄 पुनः जुड़ें</button>" +
           "<button type=\"button\" class=\"call-ctrl-btn\" onclick=\"toggleCallFullScreenMode()\">" + (isFs ? "🗗 सामान्य स्क्रीन" : "⛶ फ़ुल स्क्रीन") + "</button>" +
         "</div>" +
       "</div>" +
@@ -7394,9 +7456,9 @@ function renderActiveCallStageHTML(cs) {
       "<div class=\"call-ctrl-bar\">" +
         "<button class=\"call-ctrl-btn " + (isAudioMuted ? "muted" : "") + "\" onclick=\"toggleCallAudioMute()\">" + (isAudioMuted ? "🔇 माइक बंद" : "🎙️ माइक चालू") + "</button>" +
         (cs.type === "video" ? ("<button class=\"call-ctrl-btn " + (isVideoMuted ? "muted" : "") + "\" onclick=\"toggleCallVideoMute()\">" + (isVideoMuted ? "📷 कैमरा बंद" : "🎥 कैमरा चालू") + "</button>") : "") +
-        (cs.type === "video" ? ("<button class=\"call-ctrl-btn\" onclick=\"flipCallCameraFacing()\">🔄 कैमरा फ़्लिप</button>") : "") +
-        "<button class=\"call-ctrl-btn\" onclick=\"leaveCurrentCallOnly()\">🚪 कॉल से बाहर निकलें</button>" +
-        "<button class=\"call-ctrl-btn hangup\" onclick=\"stopChaupalCallSession()\">📞 कॉल समाप्त करें</button>" +
+        (cs.type === "video" ? ("<button class=\"call-ctrl-btn\" onclick=\"flipCallCameraFacing()\">🔄 कैमरा फ्लिप</button>") : "") +
+        "<button class=\"call-ctrl-btn\" onclick=\"leaveCurrentCallSession()\">🚪 लेफ्ट हों</button>" +
+        "<button class=\"call-ctrl-btn hangup\" onclick=\"stopChaupalCallSession()\">📞 कॉल समाप्त</button>" +
       "</div>" +
     "</div>"
   );
