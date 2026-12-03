@@ -2853,89 +2853,6 @@
   color: var(--primary);
 }
 
-
-/* ================= v12.44 — UNRESTRICTED SMOOTH VERTICAL TOUCH SCROLLING ================= */
-html {
-  overflow-x: clip;
-  overflow-y: auto !important;
-  -webkit-overflow-scrolling: touch;
-  height: auto !important;
-  max-height: none !important;
-}
-body {
-  overflow-x: clip !important;
-  overflow-y: visible !important;
-  -webkit-overflow-scrolling: touch;
-  height: auto !important;
-  min-height: 100vh;
-  max-height: none !important;
-}
-.app-main, .tab-view, .tab-view.active, #tab-poems, #tab-kosh, #tab-manch, #tab-corner, #tab-about {
-  overflow-y: visible !important;
-  height: auto !important;
-  max-height: none !important;
-}
-.modal-overlay {
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-}
-.modal-body {
-  overflow-y: auto !important;
-  -webkit-overflow-scrolling: touch;
-}
-* {
-  -webkit-tap-highlight-color: transparent;
-}
-#kc-native-ptr-spinner {
-  position: fixed;
-  top: 72px;
-  left: 50%;
-  transform: translateX(-50%) translateY(-70px) scale(0.75);
-  z-index: 10150;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #5B1118 0%, #36080E 100%);
-  border: 2px solid #F7DC8B;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
-  display: grid;
-  place-items: center;
-  opacity: 0;
-  pointer-events: none;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
-}
-#kc-native-ptr-spinner.visible {
-  transform: translateX(-50%) translateY(6px) scale(1);
-  opacity: 1;
-}
-.kc-spin-ring {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 3px solid rgba(247, 220, 139, 0.25);
-  border-top-color: #F7DC8B;
-  animation: kcNativeSpin 0.72s linear infinite;
-}
-@keyframes kcNativeSpin {
-  to { transform: rotate(360deg); }
-}
-.kc-acct-row {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 11px 13px;
-  border-radius: 15px;
-  background: var(--bg-elevated);
-  border: 1.5px solid var(--border);
-  margin-bottom: 9px;
-  cursor: pointer;
-  transition: transform 0.12s ease, border-color 0.15s ease;
-}
-.kc-acct-row:active {
-  transform: scale(0.98);
-  border-color: var(--gold);
-}
-
 </style>
 </head>
 <body>
@@ -5635,7 +5552,7 @@ function switchTab(tabName, fromPop) {
     document.getElementById("admins-list-view").style.display = "block";
     document.getElementById("admin-detail-view").style.display = "none";
   }
-  window.scrollTo(0, 0);
+  window.scrollTo({ top: 0, behavior: "smooth" });
   renderAll();
 }
 
@@ -6389,7 +6306,7 @@ function openPoetProfile(poetName) {
   if (listV) listV.style.display = "none";
   if (detV) detV.style.display = "block";
   try { renderPoetDetail(nm); } catch (e) {}
-  try { window.scrollTo(0, 0); } catch (e) {}
+  try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
 }
 function closePoetDetail(fromPop) { state.activePoetName = null; document.getElementById("poet-detail-view").style.display = "none"; document.getElementById("poets-list-view").style.display = "block"; if (!fromPop) syncBackAfterUiClose(); }
 
@@ -12219,9 +12136,7 @@ function detectVarnikChhandMatch(lineStats) {
     }
   }
 
-  // Only exact pattern12 matches should be declared as Varnik Chhands to avoid false positives on Matrik/Urdu lines
-  return null;
-  var countMatches = [];
+  var countMatches = VARNIK_CHHAND_CATALOG.filter(function(cat) { return cat.varnaCount === vCount; });
   if (countMatches.length === 1) {
     var solo = countMatches[0];
     return {
@@ -18470,342 +18385,301 @@ function renderStudioPane() {
 
 
 
+
+
 <script>
 /* ============================================================================
-   KAVYA CHAUPAL v12.45 — PHONETIC & PROSODIC PRECISION ENGINE
-   - Phonetic spoken-syllable weight (बहुत = 12, सचिन = 12, सम्हलकर = 122, टहलकर = 122, ग़ज़ल = 12)
-   - Keyboard Apostrophe `'` Matra-Patan support (wherever `'` or `~` or `⌄` appears -> weight = 1)
-   - Maapni-Yukt (`1+1 -> 2` for Matrik & Urdu Bahar; strict non-collapsing for Varnik Chhand)
-   - Exact Chhand / Bahar / Vidha identification + line-by-line phonetic breakdown & fixes
-   - Detailed yet crystal-clear Vidha guide (छंद, कविता, गीत, नवगीत, गीतिका vs ग़ज़ल, मुक्तक, नज़्म, क़ता, रदीफ़-क़ाफ़िया, सामांत-पदांत)
+   KAVYA CHAUPAL v12.42 — ZERO-FALSE-POSITIVE CHHAND, MAAPNI, VACHIK & BAHAR ENGINE
    ============================================================================ */
 (function() {
-  /* ---------------- A. PHONETIC SYLLABLE & MATRA WEIGHT ENGINE ---------------- */
-  var PHONETIC_WORD_MAP = {
-    "बहुत": [{ text: "ब", weight: 1 }, { text: "हुत", weight: 2 }],
-    "बहूत": [{ text: "ब", weight: 1 }, { text: "हूत", weight: 2 }],
-    "सचिन": [{ text: "स", weight: 1 }, { text: "चिन", weight: 2 }],
-    "ग़ज़ल": [{ text: "ग़", weight: 1 }, { text: "ज़ल", weight: 2 }],
-    "ग़ज़ल": [{ text: "ग़", weight: 1 }, { text: "ज़ल", weight: 2 }],
-    "गजल": [{ text: "ग", weight: 1 }, { text: "जल", weight: 2 }],
-    "सम्हलकर": [{ text: "स", weight: 1 }, { text: "म्ह", weight: 2 }, { text: "लकर", weight: 2 }],
-    "संभलकर": [{ text: "सं", weight: 1 }, { text: "भ", weight: 2 }, { text: "लकर", weight: 2 }],
-    "टहलकर": [{ text: "ट", weight: 1 }, { text: "हल", weight: 2 }, { text: "कर", weight: 2 }]
-  };
+  // 1. Tokenize line supporting Matra-Patan markers (`'`, `’`, `~`, `⌄`, `ˇ`) AND direct numeric maapni input (`1` and `2`)
+  function parseInputTokens(line) {
+    var trimmed = String(line || "").trim();
+    if (!trimmed) return [];
 
-  function phoneticTokenizeWord(rawToken) {
-    var tok = String(rawToken || "").trim();
-    if (!tok) return [];
-    var hasMark = /['’~⌄ˇ]/.test(tok);
-    var clean = tok.replace(/['’~⌄ˇ]/g, "");
-    if (!clean) return [];
-
-    var list = [];
-    if (PHONETIC_WORD_MAP[clean]) {
-      list = PHONETIC_WORD_MAP[clean].map(function(x) { return { text: x.text, weight: x.weight }; });
-    } else if (typeof analyzeHindiWord === "function") {
-      list = analyzeHindiWord(clean).map(function(x) { return { text: x.text, weight: x.weight }; });
-      // Spoken cadence refinement: in 2-syllable words where first is short (1) and second has short vowel,
-      // spoken weight often pairs as 1 + 2 when followed by consonant cluster/ending
-      if (list.length === 2 && list[0].weight === 1 && list[1].weight === 1 && clean.length >= 3) {
-        list[1].weight = 2;
-      }
+    // Check if user entered pure numeric maapni like "1222 1222 1222 1222" or "1 2 2 2"
+    var strippedDigits = trimmed.replace(/\s+/g, "");
+    if (/^[12]+$/.test(strippedDigits)) {
+      return strippedDigits.split("").map(function(d) {
+        return { text: d === "2" ? "२" : "१", weight: d === "2" ? 2 : 1, isNumericMaapni: true };
+      });
     }
 
-    if (hasMark && list.length > 0) {
-      // Apply `'` (matra-patan) to the syllable marked with `'` or the long/last syllable in the word
-      var applied = false;
-      for (var i = list.length - 1; i >= 0; i--) {
-        if (list[i].weight === 2) {
-          list[i].weight = 1;
-          list[i].text = list[i].text + "'";
-          applied = true;
-          break;
+    var words = trimmed.split(/[\s,।॥;!?“”"()\-—]+/).filter(Boolean);
+    var out = [];
+    words.forEach(function(word) {
+      // Matra-patan (`'`, `’`, `~`, `⌄`, `ˇ`) reduces the marked/last long syllable or word weight to 1 (laghu)
+      var hasPatan = /['’~⌄ˇ]/.test(word);
+      var cleanWord = word.replace(/['’~⌄ˇ]/g, "");
+      var toks = (typeof analyzeHindiWord === "function") ? analyzeHindiWord(cleanWord) : [];
+      if (hasPatan && toks.length > 0) {
+        var applied = false;
+        for (var k = toks.length - 1; k >= 0; k--) {
+          if (toks[k].weight === 2) {
+            toks[k] = { text: toks[k].text + "⌄", weight: 1, patanApplied: true };
+            applied = true;
+            break;
+          }
+        }
+        if (!applied) {
+          var lastIdx = toks.length - 1;
+          toks[lastIdx] = { text: toks[lastIdx].text + "⌄", weight: 1, patanApplied: true };
         }
       }
-      if (!applied) {
-        list[list.length - 1].weight = 1;
-        list[list.length - 1].text = list[list.length - 1].text + "'";
+      toks.forEach(function(t) { out.push(t); });
+    });
+    return out;
+  }
+
+  // Collapse consecutive `1 1` -> `2` for Maapni-Yukt / Bahar pattern matching (excluding pure Varnik)
+  function collapseTwoLaghuToGuru(weightsArr) {
+    var res = [];
+    var i = 0;
+    while (i < weightsArr.length) {
+      if (weightsArr[i] === 1 && i + 1 < weightsArr.length && weightsArr[i + 1] === 1) {
+        res.push(2);
+        i += 2;
+      } else {
+        res.push(weightsArr[i]);
+        i += 1;
       }
     }
-    return list;
+    return res.join("");
   }
 
-  function tokenizeLinePhonetic(line) {
-    var raw = String(line || "").trim();
-    if (!raw) return [];
-    var words = raw.split(/[\s,।॥;!?“”"‘’()\-—]+/).filter(Boolean);
-    var tokens = [];
-    words.forEach(function(w) {
-      var wToks = phoneticTokenizeWord(w);
-      wToks.forEach(function(t) { tokens.push(t); });
-    });
-    return tokens;
-  }
+  // 2. Comprehensive Maapni-Yukt & Vachik Chhand Catalog (Including all 11 Maapni families x 2/3/4/8 + Vidhata + Geetika + Harigeetika)
+  var COMPREHENSIVE_MAAPNI_CHHANDS = [
+    // Vidhata & Geetika & Harigeetika
+    { id: "m_vidhata", type: "मापनी-युक्त मात्रिक छंद", name: "विधाता छंद (बह्र-ए-हज़ज मुसम्मन सालिम समतुल्य)", maapni: "1222122212221222", disp: "१२२२  १२२२  १२२२  १२२२", note: "चार बार '१२२२' (28 मात्राएँ)। उर्दू में यही बह्र-ए-हज़ज मुसम्मन सालिम है।" },
+    { id: "m_gitika", type: "मापनी-युक्त / सम मात्रिक छंद", name: "गीतिका छंद (26 मात्रा • 14+12 यति)", maapni: "212221222122212", disp: "२१२२  २१२२  २१२२  २१२", note: "26 मात्राएँ (14 व 12 पर यति)। मापनी '२१२२ २१२२ २१२२ २१२' और अंत में लघु-गुरु (१ २)।" },
+    { id: "m_harigitika", type: "मापनी-युक्त / सम मात्रिक छंद", name: "हरिगीतिका छंद (28 मात्रा • 16+12 यति)", maapni: "11212112121121211212", disp: "११२१२  ११२१२  ११२१२  ११२१२", note: "28 मात्राएँ (16 व 12 पर यति)। सलगालगा × 4 (११२१२ × 4) और पदांत में लघु-गुरु (१ २)।" },
+    { id: "m_shrigitika", type: "मापनी-युक्त मात्रिक छंद", name: "श्रीगीतिका छंद (28 मात्रा)", maapni: "2212221222122212", disp: "२२१२  २२१२  २२१२  २२१२", note: "चार बार '२२१२' (ताराजगा × 4 = 28 मात्राएँ)।" },
+    { id: "m_dwimanoram", type: "मापनी-युक्त मात्रिक छंद", name: "द्विमनोरम / माधव मालती छंद (28 मात्रा)", maapni: "2122212221222122", disp: "२१२२  २१२२  २१२२  २१२२", note: "चार बार '२१२२' (राजभागा × 4 = 28 मात्राएँ)।" },
 
-  function matchesMaapniYukt(rawSeq, maapniPattern) {
-    if (!rawSeq || !maapniPattern) return false;
-    var rx = "^";
-    for (var i = 0; i < maapniPattern.length; i++) {
-      var ch = maapniPattern.charAt(i);
-      if (ch === "1") rx += "1";
-      else if (ch === "2") rx += "(?:2|11)";
-    }
-    rx += "$";
-    try {
-      return new RegExp(rx).test(rawSeq);
-    } catch (e) {
-      return rawSeq === maapniPattern;
-    }
-  }
+    // (1) Rajbha (212) Vachik Series
+    { id: "v_vimoha_2", type: "वाचिक छंद (राजभा × 2)", name: "वाचिक विमोहा छंद (दो राजभा)", maapni: "212212", disp: "२१२  २१२", note: "राजभा (२१२) की 2 आवृत्तियाँ।" },
+    { id: "v_mahalakshmi_3", type: "वाचिक छंद (राजभा × 3)", name: "वाचिक महालक्ष्मी छंद (तीन राजभा)", maapni: "212212212", disp: "२१२  २१२  २१२", note: "राजभा (२१२) की 3 आवृत्तियाँ।" },
+    { id: "v_sragvini_4", type: "वाचिक छंद (राजभा × 4)", name: "वाचिक स्रग्विणी छंद (चार राजभा)", maapni: "212212212212", disp: "२१२  २१२  २१२  २१२", note: "राजभा (२१२) की 4 आवृत्तियाँ।" },
+    { id: "v_gangodak_8", type: "वाचिक छंद (राजभा × 8)", name: "वाचिक गंगोदक छंद (आठ राजभा)", maapni: "212212212212212212212212", disp: "२१२ × 8", note: "राजभा (२१२) की 8 आवृत्तियाँ।" },
 
-  /* ---------------- B. COMPLETE CHHAND, BAHAR & VIDHA KNOWLEDGE BASE ---------------- */
-  var MAAPNI_YUKT_LIST = [
-    { id: "my_vidhata", name: "विधाता छंद (मापनी-युक्त • बह्र-ए-हज़ज मुसम्मन सालिम)", maapni: "1222122212221222", display: "१२२२  १२२२  १२२२  १२२२ (28 मात्रा)", desc: "प्रत्येक चरण/मिसरे में चार बार '१२२२' (मफ़ाईलुन × 4 = 28 मात्रा) का क्रम। उर्दू अरूज़ में यही बह्र-ए-हज़ज मुसम्मन सालिम कहलाती है।" },
-    { id: "my_gitika", name: "गीतिका छंद (मापनी-युक्त • 26 मात्रा • 14+12 यति)", maapni: "212221222122212", display: "२१२२  २१२२  २१२२  २१२ (26 मात्रा)", desc: "26 मात्राएँ (14 व 12 पर यति), मापनी '२१२२ २१२२ २१२२ २१२' और अंत में लघु-गुरु (१ २) अनिवार्य।" },
-    { id: "my_harigitika", name: "हरिगीतिका छंद (मापनी-युक्त • 28 मात्रा • 16+12 यति)", maapni: "11212112121121211212", display: "११२१२  ११२१२  ११२१२  ११२१२ (28 मात्रा)", desc: "28 मात्राएँ (16 व 12 पर यति), मापनी '११२१२ × 4' तथा पदांत में लघु-गुरु (१ २) अनिवार्य।" },
-    { id: "my_panchchamar", name: "पञ्चचामर छंद (मापनी-युक्त • 24 मात्रा)", maapni: "1212121212121212", display: "१२१२  १२१२  १२१२  १२१२ (24 मात्रा)", desc: "आठ बार लघु-गुरु (१ २) के नियमित क्रम से 24 मात्राओं वाला छंद।" },
-    { id: "my_shrigitika", name: "श्रीगीतिका छंद (मापनी-युक्त • 28 मात्रा)", maapni: "2212221222122212", display: "२२१२  २२१२  २२१२  २२१२ (28 मात्रा)", desc: "चार बार '२२१२' (28 मात्रा) का मापनी-युक्त छंद।" },
-    { id: "my_dwimanoram", name: "द्विमनोरम / माधव मालती छंद (मापनी-युक्त • 28 मात्रा)", maapni: "2122212221222122", display: "२१२२  २१२२  २१२२  २१२२ (28 मात्रा)", desc: "चार बार '२१२२' (फ़ाइलातुन × 4 = 28 मात्रा) की मापनी।" }
+    // (2) Yamata (122) Vachik Series
+    { id: "v_somraji_2", type: "वाचिक छंद (यमाता × 2)", name: "वाचिक सोमराजी छंद (दो यमाता)", maapni: "122122", disp: "१२२  १२२", note: "यमाता (१२२) की 2 आवृत्तियाँ।" },
+    { id: "v_sardd_somraji_3", type: "वाचिक छंद (यमाता × 3)", name: "वाचिक सार्द्ध सोमराजी छंद (तीन यमाता)", maapni: "122122122", disp: "१२२  १२२  १२२", note: "यमाता (१२२) की 3 आवृत्तियाँ।" },
+    { id: "v_bhujang_4", type: "वाचिक छंद (यमाता × 4)", name: "वाचिक भुजंगप्रयात छंद (चार यमाता)", maapni: "122122122122", disp: "१२२  १२२  १२२  १२२", note: "यमाता (१२२) की 4 आवृत्तियाँ।" },
+    { id: "v_mahabhujang_8", type: "वाचिक छंद (यमाता × 8)", name: "वाचिक महाभुजंगप्रयात छंद (आठ यमाता)", maapni: "122122122122122122122122", disp: "१२२ × 8", note: "यमाता (१२२) की 8 आवृत्तियाँ।" },
+
+    // (3) Yamataga (1222) Series
+    { id: "m_vijat_2", type: "मापनी-युक्त छंद (यमातागा × 2)", name: "विजात छंद (दो यमातागा)", maapni: "12221222", disp: "१२२२  १२२२", note: "यमातागा (१२२२) की 2 आवृत्तियाँ।" },
+    { id: "m_sindhu_3", type: "मापनी-युक्त छंद (यमातागा × 3)", name: "सिन्धु छंद (तीन यमातागा)", maapni: "122212221222", disp: "१२२२  १२२२  १२२२", note: "यमातागा (१२२२) की 3 आवृत्तियाँ।" },
+    { id: "m_dvividhata_8", type: "मापनी-युक्त छंद (यमातागा × 8)", name: "द्विविधाता छंद (आठ यमातागा)", maapni: "12221222122212221222122212221222", disp: "१२२२ × 8", note: "यमातागा (१२२२) की 8 आवृत्तियाँ।" },
+
+    // (4) Rajbhaga (2122) Series
+    { id: "m_manoram_2", type: "मापनी-युक्त छंद (राजभागा × 2)", name: "मनोरम छंद (दो राजभागा)", maapni: "21222122", disp: "२१२२  २१२२", note: "राजभागा (२१२२) की 2 आवृत्तियाँ।" },
+    { id: "m_sardd_manoram_3", type: "मापनी-युक्त छंद (राजभागा × 3)", name: "सार्द्ध मनोरम छंद (तीन राजभागा)", maapni: "212221222122", disp: "२१२२  २१२२  २१२२", note: "राजभागा (२१२२) की 3 आवृत्तियाँ।" },
+    { id: "m_chaturmanoram_8", type: "मापनी-युक्त छंद (राजभागा × 8)", name: "चतुर्मनोरम छंद (आठ राजभागा)", maapni: "21222122212221222122212221222122", disp: "२१२२ × 8", note: "राजभागा (२१२२) की 8 आवृत्तियाँ।" },
+
+    // (5) Tarajga (2212) Series
+    { id: "m_madhumalati_2", type: "मापनी-युक्त छंद (ताराजगा × 2)", name: "मधुमालती छंद (दो ताराजगा)", maapni: "22122212", disp: "२२१२  २२१२", note: "ताराजगा (२२१२) की 2 आवृत्तियाँ।" },
+    { id: "m_sardd_madhumalati_3", type: "मापनी-युक्त छंद (ताराजगा × 3)", name: "सार्द्ध मधुमालती छंद (तीन ताराजगा)", maapni: "221222122212", disp: "२२१२  २२१२  २२१२", note: "ताराजगा (२२१२) की 3 आवृत्तियाँ।" },
+
+    // (6) Salgalga (11212) Vachik Series
+    { id: "v_sanyut_2", type: "वाचिक छंद (सलगालगा × 2)", name: "वाचिक संयुत / संयुक्ता छंद (दो सलगालगा)", maapni: "1121211212", disp: "११२१२  ११२१२", note: "सलगालगा (११२१२) की 2 आवृत्तियाँ।" },
+    { id: "v_manhans_3", type: "वाचिक छंद (सलगालगा × 3)", name: "वाचिक मनहंस छंद (तीन सलगालगा)", maapni: "112121121211212", disp: "११२१२  ११२१२  ११२१२", note: "सलगालगा (११२१२) की 3 आवृत्तियाँ।" },
+    { id: "v_munishekhar_4", type: "वाचिक छंद (सलगालगा × 4)", name: "वाचिक मुनिशेखर / गीतिका छंद (चार सलगालगा)", maapni: "11212112121121211212", disp: "११२१२ × 4", note: "सलगालगा (११२१२) की 4 आवृत्तियाँ।" },
+
+    // (7) Jabhanlaga (12112) Vachik Series
+    { id: "v_jajbhaga_2", type: "वाचिक छंद (जभानलगा × 2)", name: "वाचिक जजभगा छंद (दो जभानलगा)", maapni: "1211212112", disp: "१२११२  १२११२", note: "जभानलगा (१२११२) की 2 आवृत्तियाँ।" },
+    { id: "v_sardd_jajbhaga_3", type: "वाचिक छंद (जभानलगा × 3)", name: "वाचिक सार्द्ध जजभगा छंद (तीन जभानलगा)", maapni: "121121211212112", disp: "१२११२ × 3", note: "जभानलगा (१२११२) की 3 आवृत्तियाँ।" },
+    { id: "v_dvijajbhaga_4", type: "वाचिक छंद (जभानलगा × 4)", name: "वाचिक द्विजजभगा छंद (चार जभानलगा)", maapni: "12112121121211212112", disp: "१२११२ × 4", note: "जभानलगा (१२११२) की 4 आवृत्तियाँ।" },
+
+    // (8) Jabhangaga (12122) Vachik Series
+    { id: "v_jatarga_2", type: "वाचिक छंद (जभानगागा × 2)", name: "वाचिक जतरगा छंद (दो जभानगागा)", maapni: "1212212122", disp: "१२१२२  १२१२२", note: "जभानगागा (१२१२२) की 2 आवृत्तियाँ।" },
+    { id: "v_sardd_jatarga_3", type: "वाचिक छंद (जभानगागा × 3)", name: "वाचिक सार्द्धजतरगा छंद (तीन जभानगागा)", maapni: "121221212212122", disp: "१२१२२ × 3", note: "जभानगागा (१२१२२) की 3 आवृत्तियाँ।" },
+    { id: "v_dvijatarga_4", type: "वाचिक छंद (जभानगागा × 4)", name: "वाचिक द्विजतरगा छंद (चार जभानगागा)", maapni: "12122121221212212122", disp: "१२१२२ × 4", note: "जभानगागा (१२१२२) की 4 आवृत्तियाँ।" },
+
+    // (9) Bhansaga (2112) Vachik Series
+    { id: "v_manavak_2", type: "वाचिक छंद (भानसगा × 2)", name: "वाचिक माणवक छंद (दो भानसगा)", maapni: "21122112", disp: "२११२  २११२", note: "भानसगा (२११२) की 2 आवृत्तियाँ।" },
+    { id: "v_sardd_manavak_3", type: "वाचिक छंद (भानसगा × 3)", name: "वाचिक सार्द्धमाणवक छंद (तीन भानसगा)", maapni: "211221122112", disp: "२११२ × 3", note: "भानसगा (२११२) की 3 आवृत्तियाँ।" },
+    { id: "m_saras_4", type: "मापनी-युक्त छंद (भानसगा × 4)", name: "सारस छंद (चार भानसगा)", maapni: "2112211221122112", disp: "२११२ × 4", note: "भानसगा (२११२) की 4 आवृत्तियाँ।" },
+
+    // (10) Jabhanga (1212) Vachik Series
+    { id: "v_pramanika_2", type: "वाचिक छंद (जभानगा × 2)", name: "वाचिक प्रमाणिका छंद (दो जभानगा)", maapni: "12121212", disp: "१२१२  १२१२", note: "जभानगा (१२१२) की 2 आवृत्तियाँ।" },
+    { id: "v_sardd_pramanika_3", type: "वाचिक छंद (जभानगा × 3)", name: "वाचिक सार्द्धप्रमाणिका छंद (तीन जभानगा)", maapni: "121212121212", disp: "१२१२ × 3", note: "जभानगा (१२१२) की 3 आवृत्तियाँ।" },
+    { id: "v_panchchamar_4", type: "वाचिक छंद (जभानगा × 4)", name: "वाचिक पञ्चचामर छंद (चार जभानगा)", maapni: "1212121212121212", disp: "१२१२ × 4", note: "जभानगा (१२१२) की 4 आवृत्तियाँ।" },
+
+    // (11) Rajbhal (2121) Vachik Series
+    { id: "v_mallika_2", type: "वाचिक छंद (राजभाल × 2)", name: "वाचिक मल्लिका छंद (दो राजभाल)", maapni: "21212121", disp: "२१२१  २१२१", note: "राजभाल (२१२१) की 2 आवृत्तियाँ।" },
+    { id: "v_sardd_mallika_3", type: "वाचिक छंद (राजभाल × 3)", name: "वाचिक सार्द्धमल्लिका छंद (तीन राजभाल)", maapni: "212121212121", disp: "२१२१ × 3", note: "राजभाल (२१२१) की 3 आवृत्तियाँ।" },
+    { id: "v_chanchala_4", type: "वाचिक छंद (राजभाल × 4)", name: "वाचिक चंचला छंद (चार राजभाल)", maapni: "2121212121212121", disp: "२१२१ × 4", note: "राजभाल (२१२१) की 4 आवृत्तियाँ।" }
   ];
 
-  var URDU_BAHAR_COSH = [
-    { id: "ub_1", group: "19 मूल अरूज़ बहरें", name: "बह्र-ए-हज़ज मुसम्मन सालिम (हिंदी: विधाता छंद)", arkan: "मफ़ाईलुन × 4", maapni: "1222122212221222", display: "१२२२  १२२२  १२२२  १२२२", matra: 28, def: "मूल बहरों में अत्यंत प्रमुख। हिंदी मापनी-युक्त 'विधाता छंद' इसी के समतुल्य है।" },
-    { id: "ub_2", group: "19 मूल अरूज़ बहरें", name: "बह्र-ए-रमल मुसम्मन सालिम (हिंदी: द्विमनोरम)", arkan: "फ़ाइलातुन × 4", maapni: "2122212221222122", display: "२१२२  २१२२  २१२२  २१२२", matra: 28, def: "मूल रुक्न 'फ़ाइलातुन (२१२२)' की चार आवृत्तियाँ।" },
-    { id: "ub_3", group: "19 मूल अरूज़ बहरें", name: "बह्र-ए-रजज़ मुसम्मन सालिम (हिंदी: श्रीगीतिका)", arkan: "मुस्तफ़इलुन × 4", maapni: "2212221222122212", display: "२२१२  २२१२  २२१२  २२१२", matra: 28, def: "मूल रुक्न 'मुस्तफ़इलुन (२२१२)' की चार आवृत्तियाँ।" },
-    { id: "ub_4", group: "प्रचलित ग़ज़ल बहरें", name: "बह्र-ए-रमल मुसम्मन महज़ूफ़ (हिंदी: गीतिका)", arkan: "फ़ाइलातुन × 3 + फ़ाइलुन", maapni: "212221222122212", display: "२१२२  २१२२  २१२२  २१२", matra: 26, def: "ग़ज़ल की सर्वाधिक लोकप्रिय बहर, जो हिंदी गीतिका की मापनी के समतुल्य है।" },
-    { id: "ub_5", group: "प्रचलित ग़ज़ल बहरें", name: "बह्र-ए-रमल मुसम्मन मख़बून महज़ूफ़", arkan: "फ़ाइलातुन • फ़इलातुन × 2 + फ़ेलुन", maapni: "21221122112222", display: "२१२२  ११२२  ११२२  २२", matra: 24, def: "दुष्यंत कुमार व अनेक समकालीन शायरों की प्रिय ग़ज़ल बहर।" },
-    { id: "ub_6", group: "प्रचलित ग़ज़ल बहरें", name: "बह्र-ए-हज़ज मुसम्मन अख़रब मक्फ़ूफ़ महज़ूफ़", arkan: "मफ़ऊलु • मफ़ाईलु × 2 + फ़ऊलुन", maapni: "22112211221122", display: "२२१  १२२१  १२२१  १२२", matra: 24, def: "ग़ालिब व मीर की सुप्रसिद्ध दार्शनिक ग़ज़ल बहर।" },
-    { id: "ub_7", group: "प्रचलित ग़ज़ल बहरें", name: "बह्र-ए-हज़ज मुसम्मन मक़्बूज़ (हिंदी: पञ्चचामर)", arkan: "मुफ़ाइलुन × 4", maapni: "1212121212121212", display: "१२१२  १२१२  १२१२  १२१२", matra: 24, def: "मुफ़ाइलुन (१२१२) की चार आवृत्तियों वाली बहर।" }
-  ];
-
-  var VIDHA_DETAILED_GUIDE = [
-    {
-      name: "1. छंद (Chhand) — मात्रा, वर्ण व मापनी का अनुशासन",
-      category: "हिंदी पद्य शास्त्र",
-      structure: "लघु (१) व गुरु (२) मात्रा / वर्ण + यति (विराम) + गति (लय) + तुक।",
-      detail: "• छंद क्या है: किसी रचना को लय, प्रवाह और शास्त्रीय सुव्यवस्था प्रदान करने वाला पद्य-विधान छंद कहलाता है।\n• मात्रिक छंद (दो रूप):\n  1) मापनी-युक्त छंद: जहाँ मात्राओं की संख्या के साथ लघु-गुरु का निश्चित क्रम (मापनी) होता है और क्रमिक दो लघु (१+१) को गुरु (२) गिना जाता है। उदाहरण: विधाता (१२२२×4 = 28 मात्रा), गीतिका (२१२२×3+२१२ = 26 मात्रा), हरिगीतिका (११२१२×4 = 28 मात्रा), पञ्चचामर (१२१२×4 = 24 मात्रा)।\n  2) मापनी-मुक्त छंद: जहाँ कुल मात्रा व यति प्रमुख होती है। उदाहरण: दोहा (13+11), सोरठा (11+13), चौपाई (16 मात्रा प्रति चरण), रोला (24 मात्रा; 11+13 यति), बरवै (12+7), कुण्डलिया (6 चरण), छप्पय (6 चरण)।\n• वर्णिक छंद: जहाँ वर्णों की संख्या और गण-क्रम ('यमाताराजभानसलगा' के 8 गण) निश्चित होते हैं। यहाँ १+१ को २ नहीं गिना जाता।"
-    },
-    {
-      name: "2. कविता (Kavita) — भाव, कल्पना व बिंब की रचना",
-      category: "हिंदी साहित्य • पद्य विधा",
-      structure: "भाव / संवेदना + बिंब (दृश्य-चित्र) + प्रतीक + आंतरिक लय।",
-      detail: "• कविता क्या है: हृदय की संवेदना, विचार और सौंदर्यबोध को कलात्मक भाषा में पिरोने वाली विधा कविता है।\n• छंदबद्ध कविता, छंदमुक्त कविता, नई कविता और अतुकांत कविता इसके प्रमुख रूप हैं।"
-    },
-    {
-      name: "3. गीत व नवगीत (Geet & Navgeet) — संगीतात्मक व गेय विधा",
-      category: "हिंदी साहित्य • गेय विधा",
-      structure: "स्थाई (मुखड़ा / टेक) + 2 या अधिक अंतरे + गेय लय।",
-      detail: "• गीत: जिसका प्राण उसकी गेयता (संगीतात्मकता) हो। इसमें प्रारंभ में 'मुखड़ा' (स्थाई) और बाद में 'अंतरे' होते हैं जो लय व भाव से मुखड़े को जोड़ते हैं।\n• नवगीत: आधुनिक समय के यथार्थ, लोक-लय और नए बिंबों से संवरकर आया गीत का विकसित रूप।"
-    },
-    {
-      name: "4. गीतिका बनाम ग़ज़ल (Geetika vs Ghazal) — समानता व अंतर",
-      category: "तुलनात्मक विधा शास्त्र",
-      structure: "गीतिका = हिंदी छंद व हिंदी व्याकरण • ग़ज़ल = उर्दू बहर, क़ाफ़िया व रदीफ़।",
-      detail: "• समानता: दोनों में मुखड़ा/मतला, युग्म/शेर, तुकांतता और प्रभावशाली कहन की रचनात्मक लय पाई जाती है।\n• प्रमुख अंतर:\n  1) छंद/बहर: गीतिका हिंदी मात्रिक व वर्णिक छंदों पर चलती है, जबकि ग़ज़ल उर्दू की बहरों (अरूज़) पर आधारित होती है।\n  2) तुक व्यवस्था: ग़ज़ल में 'क़ाफ़िया' (समान तुकांत ध्वनि) और 'रदीफ़' (अंत में दोहराया जाने वाला शब्द/वाक्यांश) होते हैं, जबकि गीतिका में 'सामांत' (समान स्वर/अंत) व 'पदांत' (चरण के अंत की लय व लघु-गुरु विधान) का विशेष महत्व रहता है।\n  3) भाषा व व्याकरण: गीतिका में हिंदी व्याकरण व देशज/तत्सम संस्कार प्रधान होते हैं; ग़ज़ल में उर्दू व्याकरण, अलिफ़-वस्ल, हर्फ़-ए-ख़ारिज व नुक़्ता का विधान रहता है।"
-    },
-    {
-      name: "5. मुक्तक (Muktak) — चार पंक्तियों की स्वतंत्र व पूर्ण चोट",
-      category: "हिंदी साहित्य • स्वतंत्र पद्य",
-      structure: "4 पंक्तियाँ • 1, 2 और 4 पंक्ति में तुक • 3 अतुकांत • चौथी पंक्ति में निष्कर्ष/चमत्कार।",
-      detail: "• मुक्तक अपने आप में स्वतंत्र और पूर्ण होता है। इसकी पहली, दूसरी और चौथी पंक्ति तुकांत होती हैं और तीसरी पंक्ति भाव को मोड़ देकर चौथी पंक्ति में मार्मिक या चमत्कारी अर्थ स्थापित करती है।"
-    },
-    {
-      name: "6. नज़्म व क़ता (Nazm & Qata) — उर्दू की प्रमुख विधाएँ",
-      category: "उर्दू साहित्य",
-      structure: "नज़्म = एक केंद्रीय विषय पर क्रमिक रचना • क़ता = 4 मिसरों का वैचारिक खंड।",
-      detail: "• नज़्म: ग़ज़ल के विपरीत इसका एक शीर्षक और एक ही केंद्रीय विषय होता है, जो आरंभ से अंत तक एक सूत्र में आगे बढ़ता है (पाबंद, मुअर्रा व आज़ाद नज़्म)।\n• क़ता: चार मिसरों (दो शेरों) की बहरबद्ध रचना, जिसमें दूसरे व चौथे मिसरे में क़ाफ़िया-रदीफ़ होता है और चारों मिसरे एक ही विचार को पूरा करते हैं।"
-    }
-  ];
-
-  /* ---------------- C. EXACT ANALYZER WITH ZERO FALSE CHHANDS & CONFIRMED-ONLY TIPS ---------------- */
+  // Strict Zero-False-Positive Analyzer:
+  // Never guesses a Varnik chhand by syllable count alone; only reports a chhand/bahar when matched accurately!
   window.analyzeFullPoemOrText = function(rawText, explicitGenre) {
     var txt = String(rawText || "").trim();
     var lines = txt.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(Boolean);
 
     var lineAnalyses = lines.map(function(ln) {
-      var toks = tokenizeLinePhonetic(ln);
+      var toks = parseInputTokens(ln);
       var total = toks.reduce(function(s, t) { return s + t.weight; }, 0);
-      var rawWeights = toks.map(function(t) { return t.weight; });
-      var rawSeq = rawWeights.join("");
+      var weights = toks.map(function(t) { return t.weight; });
+      var rawSeq = weights.join("");
+      var collapsedSeq = collapseTwoLaghuToGuru(weights);
       var charans = (typeof splitCharanMatras === "function") ? splitCharanMatras(ln) : [{ text: ln, total: total, tokens: toks }];
       return {
         line: ln,
         total: total,
         tokens: toks,
         charans: charans,
-        rawSeq: rawSeq
+        rawSeq: rawSeq,
+        collapsedSeq: collapsedSeq,
+        groupedRaw: rawSeq.replace(/(.{4})/g, "$1 ").trim(),
+        groupedCollapsed: collapsedSeq.replace(/(.{4})/g, "$1 ").trim()
       };
     });
 
     var totalAllMatra = lineAnalyses.reduce(function(acc, x) { return acc + x.total; }, 0);
     var firstLA = lineAnalyses[0] || null;
     var firstRaw = firstLA ? firstLA.rawSeq : "";
+    var firstCollapsed = firstLA ? firstLA.collapsedSeq : "";
 
-    var matchedMaapniChhand = MAAPNI_YUKT_LIST.find(function(mc) {
-      return firstLA && matchesMaapniYukt(firstRaw, mc.maapni);
-    }) || null;
+    // 1. Check exact match in COMPREHENSIVE_MAAPNI_CHHANDS (against collapsed `1+1->2` or exact raw)
+    var matchedMaapni = firstLA ? (COMPREHENSIVE_MAAPNI_CHHANDS.find(function(m) {
+      return m.maapni === firstCollapsed || m.maapni === firstRaw;
+    }) || null) : null;
 
-    var matchedBahar = URDU_BAHAR_COSH.find(function(ub) {
-      return firstLA && matchesMaapniYukt(firstRaw, ub.maapni);
-    }) || null;
+    // 2. Check exact match in URDU_BAHAR_FULL_CATALOG
+    var matchedBahar = firstLA ? ((window.URDU_BAHAR_FULL_CATALOG || []).find(function(b) {
+      return b.maapni === firstCollapsed || b.maapni === firstRaw;
+    }) || null) : null;
 
-    var matchedVarnik = (!matchedMaapniChhand && !matchedBahar && firstLA && Array.isArray(window.VARNIK_CHHAND_CATALOG))
-      ? window.VARNIK_CHHAND_CATALOG.find(function(vc) { return vc.pattern12 === firstRaw; })
-      : null;
+    // 3. Check exact Varnik pattern match ONLY (never guess by syllable count!)
+    var matchedVarnik = firstLA ? ((window.VARNIK_CHHAND_CATALOG || []).find(function(vc) {
+      return vc.pattern12 && (vc.pattern12 === firstRaw || vc.pattern12 === firstCollapsed);
+    }) || null) : null;
 
-    var coreDet = (typeof detectChhandFromLines === "function") ? detectChhandFromLines(lines) : null;
-    var confirmedChhand = matchedMaapniChhand || matchedBahar || matchedVarnik || ((coreDet && coreDet.id) ? coreDet : null);
+    // 4. Check exact Maapni-Mukt Matrik Chhands (Doha 13+11, Soratha 11+13, Chaupai 16, Rola 24, Geetika 26, Harigeetika 28, Barvai 12+7)
+    var matchedMatrikMukt = null;
+    if (!matchedMaapni && !matchedBahar && !matchedVarnik && firstLA) {
+      var c0 = firstLA.charans.map(function(c) { return c.total; });
+      if (c0.length === 2 && c0[0] === 13 && c0[1] === 11) {
+        matchedMatrikMukt = { name: "दोहा छंद (मापनी-मुक्त अर्द्धसम मात्रिक • 13 + 11)", mode: "मापनी-मुक्त (मात्रा व यति)", disp: "13 + 11 = 24 मात्रा", note: "विषम चरण में 13 और सम चरण में 11 मात्राएँ (13+11 यति)।" };
+      } else if (c0.length === 2 && c0[0] === 11 && c0[1] === 13) {
+        matchedMatrikMukt = { name: "सोरठा छंद (मापनी-मुक्त अर्द्धसम मात्रिक • 11 + 13)", mode: "मापनी-मुक्त (मात्रा व यति)", disp: "11 + 13 = 24 मात्रा", note: "विषम चरण में 11 और सम चरण में 13 मात्राएँ (दोहा का प्रतिलोम)।" };
+      } else if (c0.length === 2 && c0[0] === 12 && c0[1] === 7) {
+        matchedMatrikMukt = { name: "बरवै छंद (मापनी-मुक्त अर्द्धसम मात्रिक • 12 + 7)", mode: "मापनी-मुक्त (मात्रा व यति)", disp: "12 + 7 = 19 मात्रा", note: "विषम चरण में 12 और सम चरण में 7 मात्राएँ।" };
+      } else if (firstLA.total === 16) {
+        matchedMatrikMukt = { name: "चौपाई छंद (मापनी-मुक्त सम मात्रिक • 16 मात्रा)", mode: "मापनी-मुक्त (मात्रा)", disp: "16 मात्रा प्रति चरण", note: "प्रत्येक चरण में 16 मात्राएँ।" };
+      } else if (firstLA.total === 24 && c0.length === 2 && c0[0] === 11 && c0[1] === 13) {
+        matchedMatrikMukt = { name: "रोला छंद (मापनी-मुक्त सम मात्रिक • 24 मात्रा)", mode: "मापनी-मुक्त (11+13 यति)", disp: "11 + 13 = 24 मात्रा", note: "प्रत्येक चरण में 24 मात्राएँ (11 व 13 पर यति)।" };
+      } else if (firstLA.total === 26) {
+        matchedMatrikMukt = { name: "गीतिका छंद (मापनी-मुक्त/सम मात्रिक • 26 मात्रा)", mode: "मापनी-मुक्त (14+12 यति)", disp: "14 + 12 = 26 मात्रा", note: "प्रत्येक चरण में 26 मात्राएँ (14 व 12 पर यति)।" };
+      } else if (firstLA.total === 28) {
+        matchedMatrikMukt = { name: "हरिगीतिका छंद (मापनी-मुक्त/सम मात्रिक • 28 मात्रा)", mode: "मापनी-मुक्त (16+12 यति)", disp: "16 + 12 = 28 मात्रा", note: "प्रत्येक चरण में 28 मात्राएँ (16 व 12 पर यति)।" };
+      }
+    }
 
     var detectedChhandName = "";
-    var maapniFormula = "";
-    var chhandNote = "";
-    var confirmedRaw = "";
-    var confirmedGrouped = "";
+    var detectedModeLabel = "";
+    var detectedMaapniFormula = "";
+    var detectedNote = "";
 
-    if (matchedMaapniChhand) {
-      confirmedRaw = matchedMaapniChhand.maapni;
-      confirmedGrouped = confirmedRaw.replace(/(.{4})/g, "$1 ").trim();
-      detectedChhandName = matchedMaapniChhand.name + (matchedBahar ? (" • उर्दू समतुल्य: " + matchedBahar.name) : "");
-      maapniFormula = matchedMaapniChhand.display + (matchedBahar ? (" • अरकान: " + matchedBahar.arkan) : "");
-      chhandNote = matchedMaapniChhand.desc;
-    } else if (matchedBahar) {
-      confirmedRaw = matchedBahar.maapni;
-      confirmedGrouped = confirmedRaw.replace(/(.{4})/g, "$1 ").trim();
+    if (matchedMaapni && matchedBahar && (explicitGenre === "ग़ज़ल" || explicitGenre === "नज़्म" || explicitGenre === "क़ता")) {
       detectedChhandName = matchedBahar.name + " (उर्दू बह्र)";
-      maapniFormula = matchedBahar.display + " • अरकान: " + matchedBahar.arkan;
-      chhandNote = matchedBahar.def;
+      detectedModeLabel = "मापनी-युक्त उर्दू बह्र (१+१→२ व मात्रा-पतन ' / ~ / ⌄ समर्थित)";
+      detectedMaapniFormula = matchedBahar.maapniDisplay + " • अरकान: " + matchedBahar.arkan;
+      detectedNote = matchedBahar.def;
+    } else if (matchedMaapni) {
+      detectedChhandName = matchedMaapni.name;
+      detectedModeLabel = matchedMaapni.type + " (१+१→२ व मात्रा-पतन ' / ~ / ⌄ समर्थित)";
+      detectedMaapniFormula = matchedMaapni.disp;
+      detectedNote = matchedMaapni.note;
+    } else if (matchedBahar) {
+      detectedChhandName = matchedBahar.name + " (उर्दू बह्र)";
+      detectedModeLabel = "मापनी-युक्त उर्दू बह्र (१+१→२ व मात्रा-पतन ' / ~ / ⌄ समर्थित)";
+      detectedMaapniFormula = matchedBahar.maapniDisplay + " • अरकान: " + matchedBahar.arkan;
+      detectedNote = matchedBahar.def;
     } else if (matchedVarnik) {
-      detectedChhandName = matchedVarnik.name + " (वर्णिक छंद)";
-      maapniFormula = matchedVarnik.laghuGuruStr + " • " + matchedVarnik.ganaFormula;
-      chhandNote = matchedVarnik.def;
-    } else if (coreDet && coreDet.id) {
-      detectedChhandName = coreDet.name;
-      maapniFormula = firstLA ? (firstLA.charans.length > 1 ? ("चरण-मात्रा: " + firstLA.charans.map(function(c) { return c.total; }).join(" + ")) : ("कुल मात्रा: " + firstLA.total)) : "";
-      chhandNote = coreDet.reason || "";
+      detectedChhandName = matchedVarnik.name;
+      detectedModeLabel = "मापनी-युक्त वर्णिक छंद (गण-क्रम)";
+      detectedMaapniFormula = matchedVarnik.laghuGuruStr + " • " + matchedVarnik.ganaFormula;
+      detectedNote = matchedVarnik.def;
+    } else if (matchedMatrikMukt) {
+      detectedChhandName = matchedMatrikMukt.name;
+      detectedModeLabel = matchedMatrikMukt.mode;
+      detectedMaapniFormula = matchedMatrikMukt.disp;
+      detectedNote = matchedMatrikMukt.note;
     } else {
-      detectedChhandName = "निश्चित छंद/बह्र अभी तय नहीं (संभावित विकल्प नीचे देखें)";
-      maapniFormula = firstLA ? ("प्राप्त मात्रा क्रम: " + firstRaw.replace(/(.{4})/g, "$1 ").trim()) : "";
-      chhandNote = "दी गई पंक्ति का मात्रा या गण-विधान किसी एक शास्त्रीय छंद/बह्र से पूर्णतः मेल नहीं खाया।";
+      // Honest, transparent result when not matching a fixed preset chhand/bahar — NEVER a fake guess!
+      detectedChhandName = "स्वतंत्र / गेय / फिल्मी लय (निर्धारित मानक छंद-कोड से भिन्न)";
+      detectedModeLabel = "मापनी-मुक्त / स्वतंत्र लय (मात्रा व लघु-गुरु क्रम नीचे देखें)";
+      detectedMaapniFormula = firstLA ? ("मात्रा क्रम: " + firstLA.groupedRaw + " • संकुचित (१+१→२): " + firstLA.groupedCollapsed) : "";
+      detectedNote = "दी गई पंक्ति का लघु-गुरु क्रम किसी निश्चित मानक छंद या बह्र से हूबहू मेल नहीं खा रहा है (अतः कोई गलत छंद नाम नहीं थोपा गया है)। आवश्यकतानुसार मात्रा-पतन (' / ~ / ⌄) या शब्द-संयोजन से मापनी मिलाई जा सकती है।";
     }
 
     var detectedVidha = (explicitGenre && explicitGenre.trim()) ? explicitGenre.trim() : "";
     if (!detectedVidha) {
-      if (matchedBahar && !matchedMaapniChhand) detectedVidha = "ग़ज़ल / क़ता";
-      else if (matchedMaapniChhand && matchedMaapniChhand.id === "my_gitika") detectedVidha = "गीतिका";
-      else if (confirmedChhand) detectedVidha = "छंद";
+      if (matchedBahar && !matchedMaapni) detectedVidha = "ग़ज़ल";
+      else if (matchedMaapni && matchedMaapni.id === "m_gitika") detectedVidha = "गीतिका";
+      else if (matchedMaapni || matchedVarnik || matchedMatrikMukt) detectedVidha = "छंद";
       else if (lines.length === 4) detectedVidha = "मुक्तक / गीत";
-      else detectedVidha = "कविता";
+      else detectedVidha = "कविता / गीत";
     }
 
-    var vidhaInfo = VIDHA_DETAILED_GUIDE.find(function(v) {
+    var vidhaInfo = (window.COMPLETE_VIDHA_ENCYCLOPEDIA || []).find(function(v) {
       return v.name.indexOf(detectedVidha) !== -1;
-    }) || VIDHA_DETAILED_GUIDE[0];
+    }) || {
+      category: "हिंदी / उर्दू साहित्य",
+      name: detectedVidha,
+      detail: "भाव, लय और शिल्प से युक्त काव्य रचना।"
+    };
 
-    // STRICT RULE: Only give suggestions for the CONFIRMED chhand!
-    // If NO chhand is confirmed, show "अन्य संभावित छंद व निकटतम सुझाव"!
-    var confirmedErrors = [];
-    var possibleSuggestions = [];
-
-    if (confirmedChhand) {
-      if (confirmedRaw && lineAnalyses.length >= 2) {
-        lineAnalyses.forEach(function(la, idx) {
-          if (idx === 0) return;
-          if (!matchesMaapniYukt(la.rawSeq, confirmedRaw)) {
-            confirmedErrors.push("पंक्ति " + (idx + 1) + " (" + detectedChhandName + "): मापनी ‘" + confirmedGrouped + "’ के अनुरूप समायोजित करें (वर्तमान मात्रा: " + la.total + ")।");
+    var issuesAndTips = [];
+    if (lineAnalyses.length >= 2 && firstLA) {
+      var expectedPat = matchedMaapni ? matchedMaapni.maapni : (matchedBahar ? matchedBahar.maapni : firstCollapsed);
+      lineAnalyses.forEach(function(la, idx) {
+        if (idx === 0) return;
+        if (matchedMaapni || matchedBahar || matchedVarnik) {
+          if (la.collapsedSeq !== expectedPat && la.rawSeq !== expectedPat) {
+            var diffM = la.total - firstLA.total;
+            issuesAndTips.push(diffM > 0
+              ? ("पंक्ति " + (idx + 1) + " में प्रथम पंक्ति से " + diffM + " मात्रा अधिक है—अतिरिक्त शब्द हटाएँ या मात्रा-पतन (' / ~ / ⌄) का प्रयोग करें।")
+              : (diffM < 0
+                ? ("पंक्ति " + (idx + 1) + " में प्रथम पंक्ति से " + Math.abs(diffM) + " मात्रा कम है—सार्थक शब्द जोड़कर मापनी (‘" + (firstLA.groupedCollapsed || firstLA.groupedRaw) + "’) से मिलाएँ।")
+                : ("पंक्ति " + (idx + 1) + " की कुल मात्रा समान है, पर लघु-गुरु क्रम (‘" + la.groupedCollapsed + "’) वांछित मापनी (‘" + (firstLA.groupedCollapsed || firstLA.groupedRaw) + "’) से भिन्न है।")));
           }
-        });
-      }
-    } else if (firstLA) {
-      var tot = firstLA.total;
-      if (tot < 16) possibleSuggestions.push("चौपाई (16 मात्रा प्रति चरण): अभी " + tot + " मात्राएँ हैं; " + (16 - tot) + " मात्रा बढ़ाएँ और अंत में दो गुरु (२२) रखें।");
-      else if (tot > 16 && tot <= 18) possibleSuggestions.push("चौपाई (16 मात्रा): अभी " + tot + " मात्राएँ हैं; " + (tot - 16) + " मात्रा कम करें (अंत में २२)।");
-      if (Math.abs(tot - 24) <= 3) possibleSuggestions.push("दोहा / रोला (24 मात्रा): दोहा के लिए 13+11 यति (अंत २१) या रोला के लिए 11+13 यति रखें।");
-      if (Math.abs(tot - 26) <= 3) possibleSuggestions.push("गीतिका (26 मात्रा • २१२२×3+२१२): 14+12 यति व अंत में लघु-गुरु (१ २) रखें।");
-      if (Math.abs(tot - 28) <= 3) possibleSuggestions.push("विधाता (१२२२×4) या हरिगीतिका (28 मात्रा • 16+12 यति): निर्धारित मापनी या यति से मिलाएँ।");
+        } else if (firstLA.total > 0 && Math.abs(la.total - firstLA.total) > 2) {
+          issuesAndTips.push("पंक्ति " + (idx + 1) + " में " + la.total + " मात्राएँ हैं जबकि प्रथम पंक्ति में " + firstLA.total + " मात्राएँ हैं—लय व मात्रा संतुलन जाँचें।");
+        }
+      });
     }
 
     return {
-      isConfirmed: !!confirmedChhand,
+      chhandModeLabel: detectedModeLabel,
       detectedChhand: detectedChhandName,
-      maapniFormula: maapniFormula,
-      chhandNote: chhandNote,
-      confirmedRaw: confirmedRaw,
-      confirmedGrouped: confirmedGrouped,
+      maapniFormula: detectedMaapniFormula,
+      chhandNote: detectedNote,
       detectedVidha: detectedVidha,
       vidhaInfo: vidhaInfo,
       totalAllMatra: totalAllMatra,
       lineAnalyses: lineAnalyses,
-      confirmedErrors: confirmedErrors,
-      possibleSuggestions: possibleSuggestions
+      errors: issuesAndTips
     };
   };
 
-  window.buildPoemAnalysisHTML = function(rawText, explicitGenre) {
-    var res = analyzeFullPoemOrText(rawText, explicitGenre);
-    var linesHtml = res.lineAnalyses.map(function(la, i) {
-      var lineMaapni = (res.confirmedGrouped && res.confirmedRaw && matchesMaapniYukt(la.rawSeq, res.confirmedRaw))
-        ? res.confirmedGrouped
-        : la.rawSeq.replace(/(.{4})/g, "$1 ").trim();
-      var chips = la.tokens.map(function(sy) {
-        return "<span class=\"syl-chip\"><span class=\"syl-wt " + (sy.weight >= 2 ? "guru" : "") + "\">" + (sy.weight >= 2 ? "२" : "१") + "</span><span class=\"syl-ch\">" + esc(sy.text) + "</span></span>";
-      }).join("");
-      return "<div class=\"kc-line-diag-item\">" +
-        "<div style=\"display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;\">" +
-          "<strong style=\"font-size:13px; color:var(--primary);\">पंक्ति " + (i + 1) + ": " + esc(la.line) + "</strong>" +
-          "<span class=\"mini-badge\">" + la.total + " मात्रा • " + la.tokens.length + " उच्चारण-खंड</span>" +
-        "</div>" +
-        (chips ? ("<div class=\"syllable-wrap\">" + chips + "</div>") : "") +
-        "<div style=\"font-size:11.5px; color:var(--text-muted); margin-top:4px;\">📐 <strong>मापनी:</strong> <span class=\"kc-maapni-code\">" + esc(lineMaapni || "—") + "</span></div>" +
-      "</div>";
-    }).join("");
-
-    var feedbackHtml = "";
-    if (res.isConfirmed) {
-      if (res.confirmedErrors.length) {
-        feedbackHtml = "<div class=\"kc-fix-tip-box\"><strong style=\"color:#B45309;\">🛠️ " + esc(res.detectedChhand) + " हेतु सुधार सुझाव:</strong><ul style=\"margin:6px 0 0; padding-left:18px;\">" +
-          res.confirmedErrors.map(function(e) { return "<li style=\"margin-bottom:4px;\">" + esc(e) + "</li>"; }).join("") +
-        "</ul></div>";
-      } else {
-        feedbackHtml = "<div class=\"kc-ok-banner\">✓ " + esc(res.detectedChhand) + " — मात्रा व मापनी विधान सटीक है।</div>";
-      }
-    } else if (res.possibleSuggestions.length) {
-      feedbackHtml = "<div class=\"kc-fix-tip-box\"><strong style=\"color:var(--primary);\">💡 अन्य संभावित छंद व निकटतम सुझाव:</strong><ul style=\"margin:6px 0 0; padding-left:18px;\">" +
-        res.possibleSuggestions.map(function(s) { return "<li style=\"margin-bottom:4px;\">" + esc(s) + "</li>"; }).join("") +
-      "</ul></div>";
+  // Update Matra-Patan hint in Ganak pane to include `'` (apostrophe), `~`, and `⌄`
+  var _prevRenderMatraV42 = window.renderMatraPane;
+  window.renderMatraPane = function() {
+    if (typeof _prevRenderMatraV42 === "function") _prevRenderMatraV42();
+    var box = document.getElementById("manch-matra");
+    if (!box || chhandHubTab !== "ganak") return;
+    var pNote = box.querySelector("#kc-patan-rule-note");
+    if (pNote) {
+      pNote.innerHTML = "<span class=\"kc-patan-legend\">✂️ मात्रा-पतन चिह्न: <code>'</code> , <code>~</code> या <code>⌄</code> (जहाँ लगा हो वहाँ <strong>1</strong> लघु पढ़ा जाएगा • मापनी-युक्त में <code>1+1</code> → <code>2</code>)</span>";
     }
-
-    return "<div class=\"kc-chhand-report-box\">" +
-      "<div class=\"section-head\" style=\"margin-top:0;\"><h4 class=\"section-title\">📊 छंद, मापनी व विधा विश्लेषण</h4><span class=\"mini-badge\">कुल " + res.totalAllMatra + " मात्रा</span></div>" +
-      "<div class=\"kc-chhand-grid\">" +
-        "<div class=\"kc-chhand-stat\">" +
-          "<div class=\"kc-chhand-stat-lbl\">पहचाना गया छंद / बह्र</div>" +
-          "<strong>" + esc(res.detectedChhand) + "</strong>" +
-          (res.maapniFormula ? ("<div style=\"margin-top:5px;\"><span class=\"kc-maapni-code\">" + esc(res.maapniFormula) + "</span></div>") : "") +
-          (res.chhandNote ? ("<div style=\"font-size:12px; color:var(--text-muted); margin-top:5px; line-height:1.55;\">" + esc(res.chhandNote) + "</div>") : "") +
-        "</div>" +
-        "<div class=\"kc-chhand-stat\">" +
-          "<div class=\"kc-chhand-stat-lbl\">काव्य विधा (" + esc(res.vidhaInfo.category) + ")</div>" +
-          "<strong>" + esc(res.detectedVidha) + "</strong>" +
-          "<div style=\"font-size:11.5px; color:var(--primary); font-weight:700; margin-top:3px;\">" + esc(res.vidhaInfo.structure) + "</div>" +
-          "<div style=\"font-size:12px; color:var(--text-muted); margin-top:4px; line-height:1.6; white-space:pre-line;\">" + esc(res.vidhaInfo.detail) + "</div>" +
-        "</div>" +
-      "</div>" +
-      linesHtml +
-      feedbackHtml +
-    "</div>";
   };
 
-  window.updateMatraResultsOnly = function() {
-    var resBox = document.getElementById("matra-results-container");
-    if (!resBox) return;
-    var txt = String(state.matraInput || "").trim();
-    if (!txt) {
-      resBox.innerHTML = "<div class=\"empty-box\">कृपया ऊपर कोई भी पंक्ति, दोहा, छंद या शेर लिखें—सटीक मात्रा, मापनी और छंद स्वतः पहचाने जाएँगे।</div>";
-      return;
-    }
-    resBox.innerHTML = "<div id=\"kc-live-maapni-diag\">" + buildPoemAnalysisHTML(txt, "") + "</div>";
-  };
+  if (typeof updateMatraResultsOnly === "function") updateMatraResultsOnly();
 })();
 </script>
 
