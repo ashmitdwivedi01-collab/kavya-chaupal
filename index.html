@@ -3402,6 +3402,90 @@
   gap: 4px;
 }
 
+
+/* ================= v12.49 — REAL CURATED PHOTO & FINE-ART BHAV-CHITRA ENGINE ================= */
+.kc-poster-real {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+  display: block;
+  opacity: 0;
+  transform: scale(1.03);
+  transition: opacity 0.55s ease, transform 0.7s ease;
+  z-index: 1;
+}
+.kc-poster-real.is-ready {
+  opacity: 1;
+  transform: scale(1);
+}
+.kc-poster-grade {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  mix-blend-mode: soft-light;
+  opacity: 0.42;
+}
+.kc-poster-scrim {
+  z-index: 3 !important;
+}
+.kc-poster-top-bar {
+  z-index: 4 !important;
+}
+.kc-art-picker-drawer {
+  margin-top: 10px;
+  padding: 11px;
+  border-radius: 15px;
+  background: var(--bg);
+  border: 1.5px solid var(--gold);
+  text-align: left;
+  box-shadow: var(--shadow);
+}
+.kc-art-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 9px;
+}
+.kc-art-pick-tile {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 2px solid var(--border);
+  cursor: pointer;
+  background: #1B090D;
+}
+.kc-art-pick-tile.selected {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(204, 132, 12, 0.35);
+}
+.kc-art-pick-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.kc-art-pick-src {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  right: 3px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.68);
+  color: #FCE49C;
+  font-size: 9px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 </style>
 </head>
 <body>
@@ -23447,161 +23531,366 @@ function renderStudioPane() {
 
 
 
+
+
 <script>
 /* ============================================================================
-   KAVYA CHAUPAL v12.48 — 100% ZERO-LIMIT IN-BROWSER CINEMATIC 3:4 BHAV-CHITRA ENGINE
-   • शून्य बाहरी API सीमा (कोई 45-सेकंड या 'Free limit reached' त्रुटि कभी नहीं!)
-   • 16 गहन भारतीय काव्य-दृश्य × 4 कला शैलियाँ × हर रचना के लिए अद्वितीय सीड विविधता
-   • तुरंत 0ms रेंडरिंग (ऑनलाइन व ऑफ़लाइन दोनों में 100% विश्वसनीय)
-   • रीडर में एक-टैप: नया दृश्य, कला शैली बदलें, अपना कस्टम चित्र अपलोड करें, 3:4 HD पोस्टर डाउनलोड
+   KAVYA CHAUPAL v12.49 — DEEP SEMANTIC REAL PHOTO & MUSEUM ART BHAV-CHITRA ENGINE
+   1. 28+ सूक्ष्म हिंदी/उर्दू काव्य-बिंब एवं रस पहचान (शीर्षक को 7× व आरंभिक पंक्तियों को 3× प्राथमिकता)
+   2. 100% निःशुल्क, असीमित, शून्य-API-कुंजी दोहरा उच्च-गुणवत्ता स्रोत:
+      • स्रोत A: Wikimedia Commons High-Res Photography & Indian Heritage Art (CORS-Open, 0 limit)
+      • स्रोत B: Art Institute of Chicago Public Domain Fine-Art Paintings (Museum Oil/Watercolor, 0 limit)
+   3. वैश्विक अद्वितीयता तंत्र (Global Deduplication): एक स्क्रीन पर किन्हीं भी दो रचनाओं का चित्र कभी एक-सा नहीं!
+   4. रीडर में त्वरित: ‘अगला अनूठा चित्र’, ‘फ़ोटो/पेंटिंग शैली’, ‘भाव-दृश्य खोजें (6-चित्र गैलरी पिकर)’, ‘अपना चित्र’ व ‘3:4 HD पोस्टर’
    ============================================================================ */
 (function() {
-  var BHAV_PREFS_KEY = "kc_bhav_art_prefs_v2";
+  var ART_PREFS_KEY = "kc_bhav_real_prefs_v3";
+  var ART_CACHE_KEY = "kc_bhav_real_urls_v3";
   var artPrefs = {};
-  try { artPrefs = JSON.parse(localStorage.getItem(BHAV_PREFS_KEY) || "{}") || {}; } catch (e) { artPrefs = {}; }
-  function saveArtPrefs() {
-    try { localStorage.setItem(BHAV_PREFS_KEY, JSON.stringify(artPrefs)); } catch (e) {}
+  var cachedPoemUrls = {};
+  try { artPrefs = JSON.parse(localStorage.getItem(ART_PREFS_KEY) || "{}") || {}; } catch (e) { artPrefs = {}; }
+  try { cachedPoemUrls = JSON.parse(localStorage.getItem(ART_CACHE_KEY) || "{}") || {}; } catch (e) { cachedPoemUrls = {}; }
+
+  function saveArtPrefs49() {
+    try { localStorage.setItem(ART_PREFS_KEY, JSON.stringify(artPrefs)); } catch (e) {}
+  }
+  function saveCachedUrls49() {
+    try {
+      var keys = Object.keys(cachedPoemUrls);
+      if (keys.length > 220) {
+        keys.slice(0, keys.length - 200).forEach(function(k) { delete cachedPoemUrls[k]; });
+      }
+      localStorage.setItem(ART_CACHE_KEY, JSON.stringify(cachedPoemUrls));
+    } catch (e) {}
   }
 
-  var ART_STYLES_48 = [
-    { id: "cinematic", label: "🎬 सिनेमैटिक प्रभा", tint: null, contrast: 1.0, warmth: 0 },
-    { id: "royal", label: "👑 शाही स्वर्ण-रक्त", tint: ["#3E0813", "#7A1622", "#B45309", "#FFE49C"], contrast: 1.05, warmth: 1 },
-    { id: "moonlit", label: "🌙 नील चाँदनी", tint: ["#090D24", "#172554", "#1E40AF", "#E0F2FE"], contrast: 1.0, warmth: -1 },
-    { id: "sunset", label: "🌅 संध्या जलरंग", tint: ["#2E1038", "#7E2257", "#D97706", "#FEF08A"], contrast: 1.02, warmth: 1 }
+  var MEDIA_MODES_49 = [
+    { id: "auto", label: "✨ स्वतः श्रेष्ठ (फ़ोटो + कला)" },
+    { id: "photo", label: "📸 सिनेमैटिक फ़ोटोग्राफ़ी" },
+    { id: "painting", label: "🖼️ क्लासिक ऑयल पेंटिंग" },
+    { id: "indian", label: "🪷 भारतीय परंपरागत कला" }
   ];
 
-  var SCENE_ARCHETYPES_48 = [
+  // 28 Granular Hindi/Urdu Poetic Imagery Archetypes (each with tailored Wikimedia Photography, Museum Painting, and Indian Art queries + Ras Color Grade)
+  var CONCEPTS_49 = [
     {
-      id: "ocean_horizon",
-      label: "समुन्दर व लहरें",
-      re: /समुन्दर|समंदर|सागर|सिंधु|महासागर|लहर|लहरें|तट|किनारा|मझधार|तूफ़ान|तूफान/g,
+      id: "ocean_waves", label: "समुन्दर व लहरें", motif: "🌊",
+      re: /समुन्दर|समंदर|सागर|महासागर|लहर|लहरें|मझधार|तूफ़ान|तूफान|समुद्र/g,
+      qPhoto: "ocean waves sunset golden sky dramatic seascape",
+      qPaint: "seascape ocean waves sunset dramatic sky",
+      qIndian: "arabian sea sunset waves kerala goa coast india",
+      grade: "linear-gradient(160deg, rgba(14,74,102,0.55), rgba(217,119,6,0.45))",
       pal: ["#0A1E33", "#114B63", "#C26D1F", "#FFE69E"],
-      accent: "#FFE49C",
-      motif: "🌊"
+      prefer: "photo"
     },
     {
-      id: "mountain_peak",
-      label: "हिमालय व शिखर",
-      re: /हिमालय|पर्वत|शिखर|कैलाश|पहाड़|चोटी|हिमाद्रि|गिरि|वादियाँ|वादि/g,
-      pal: ["#14213D", "#4A2545", "#C85A17", "#FFE6A3"],
-      accent: "#FFE49C",
-      motif: "🏔️"
+      id: "fragrance_rose", label: "सुगंध व पुष्प", motif: "🌹",
+      re: /सुगंध|सुगन्ध|ख़ुशबू|खुशबू|महक|इत्र|गुलाब|पुष्प|फूल|कली|पंखुड़ी|काँटे|कांटे/g,
+      qPhoto: "red rose flower water drops bokeh closeup garden",
+      qPaint: "roses bouquet flowers still life oil",
+      qIndian: "marigold jasmine rose flowers india festival bokeh",
+      grade: "linear-gradient(160deg, rgba(136,19,55,0.55), rgba(180,83,9,0.4))",
+      pal: ["#3B0714", "#881337", "#B45309", "#FFE4A0"],
+      prefer: "photo"
     },
     {
-      id: "monsoon_rain",
-      label: "सावन व बारिश",
-      re: /बारिश|बरसात|सावन|बादल|मेघ|बूँद|बूँदें|छतरी|भीग|वर्षा|रिमझिम|घनघोर/g,
-      pal: ["#0D1829", "#1B3B5A", "#2C5364", "#FDE08D"],
-      accent: "#FDE68A",
-      motif: "🌧️"
+      id: "cage_freedom", label: "पहरे व आज़ाद उड़ान", motif: "🕊️",
+      re: /पहरे|पहरा|पिंजरा|पिंजरे|क़ैद|कैद|ज़ंजीर|जंजीर|बंदिश|दीवार|ताला|परवाज़|आज़ाद/g,
+      qPhoto: "bird flying golden sunset sky silhouette freedom",
+      qPaint: "window light bird sky interior solitude",
+      qIndian: "jaipur palace jali window golden sunlight shadows",
+      grade: "linear-gradient(160deg, rgba(30,27,75,0.5), rgba(180,83,9,0.45))",
+      pal: ["#1E1B4B", "#4C1D4F", "#B45309", "#FDE68A"],
+      prefer: "photo"
     },
     {
-      id: "royal_romance",
-      label: "प्रणय व श्रृंगार",
-      re: /दुल्हन|फेरे|श्रृंगार|प्रणय|पिया|सजन|प्रेयसी|महबूब|इश्क़|प्यार|प्रेम|प्रीत|मिलन|चाहत|साजन|मनसिज|रति|अनुराग/g,
+      id: "destiny_lantern", label: "क़िस्मत व वक़्त", motif: "⏳",
+      re: /क़िस्मत|किस्मत|तक़दीर|तकदीर|मरम्मत|वक़्त|वक्त|घड़ी|लकीर|मुक़द्दर|नसीब|उम्र|ज़माना/g,
+      qPhoto: "antique brass lantern candlelight warm vintage dark",
+      qPaint: "candlelight still life hourglass night interior",
+      qIndian: "vintage oil lamp lantern warm glow heritage india",
+      grade: "linear-gradient(160deg, rgba(69,26,3,0.55), rgba(180,83,9,0.45))",
+      pal: ["#240A0D", "#6B2410", "#B45309", "#FDE68A"],
+      prefer: "painting"
+    },
+    {
+      id: "kamdhenu_romance", label: "मनसिज व प्रणय", motif: "💘",
+      re: /मनसिज|कामदेव|प्रणय|श्रृंगार|दुल्हन|फेरे|पिया|सजन|प्रेयसी|महबूब|इश्क़|प्यार|प्रेम|प्रीत|मिलन|चाहत|साजन|अनुराग|रूप|यौवन/g,
+      qPhoto: "indian bride traditional jewelry saree portrait warm",
+      qPaint: "romantic couple lovers garden moonlight",
+      qIndian: "indian miniature painting lovers garden kangra",
+      grade: "linear-gradient(160deg, rgba(123,22,32,0.52), rgba(204,132,12,0.42))",
       pal: ["#3B0714", "#7E1230", "#B45309", "#FFE4A0"],
-      accent: "#FCE49C",
-      motif: "🌹"
+      prefer: "indian"
     },
     {
-      id: "moonlit_night",
-      label: "चाँदनी व ग़ज़ल",
-      re: /चाँद|चाँदनी|रात्रि|रात|तारे|सितारे|निशा|आधी रात|शब|पूर्णिमा|गगन|आसमान|महताब|कमर/g,
+      id: "himalaya_peak", label: "हिमालय व शिखर", motif: "🏔️",
+      re: /हिमालय|कैलाश|पर्वत|शिखर|पहाड़|चोटी|हिमाद्रि|गिरि|बर्फ़|हिम|वादियाँ/g,
+      qPhoto: "himalayas snow mountain peak golden sunrise clouds",
+      qPaint: "snow mountain peaks alpine sunrise landscape",
+      qIndian: "kanchenjunga nanda devi himalayas sunrise india",
+      grade: "linear-gradient(160deg, rgba(20,33,61,0.5), rgba(200,90,23,0.45))",
+      pal: ["#14213D", "#4A2545", "#C85A17", "#FFE6A3"],
+      prefer: "photo"
+    },
+    {
+      id: "monsoon_rain", label: "सावन व बारिश", motif: "🌧️",
+      re: /बारिश|बरसात|सावन|बादल|मेघ|बूँद|बूँदें|छतरी|भीग|वर्षा|रिमझिम|बिजली|घनघोर/g,
+      qPhoto: "monsoon rain umbrella wet street evening lights",
+      qPaint: "rain street umbrella evening reflection",
+      qIndian: "indian monsoon dark clouds rain green hills",
+      grade: "linear-gradient(160deg, rgba(15,23,42,0.58), rgba(30,64,105,0.45))",
+      pal: ["#0D1829", "#1B3B5A", "#2C5364", "#FDE08D"],
+      prefer: "photo"
+    },
+    {
+      id: "moonlit_night", label: "चाँदनी व रात्रि", motif: "🌙",
+      re: /चाँद|चाँदनी|पूर्णिमा|रात्रि|रात|निशा|शब|महताब|चांद|चांदनी|आधी रात/g,
+      qPhoto: "full moon night sky glowing clouds lake reflection",
+      qPaint: "moonlight night nocturne river landscape",
+      qIndian: "taj mahal moonlight night sky reflection india",
+      grade: "linear-gradient(160deg, rgba(9,13,36,0.58), rgba(49,46,129,0.45))",
       pal: ["#070B1E", "#19204A", "#2E3A7A", "#FFF3C4"],
-      accent: "#FDE68A",
-      motif: "🌙"
+      prefer: "photo"
     },
     {
-      id: "sacred_river",
-      label: "नदी, गंगा व घाट",
-      re: /नदी|गंगा|यमुना|सरिता|सरित|नाव|नौका|घाट|जल|पानी|दरिया|झील|सरोवर/g,
+      id: "starry_cosmos", label: "सितारे व आकाश", motif: "✨",
+      re: /तारे|सितारे|आकाश|नभ|गगन|अंबर|अम्बर|आसमान|ब्रह्मांड|क्षितिज|कहकशाँ/g,
+      qPhoto: "milky way starry night sky silhouette mountains",
+      qPaint: "starry night sky stars cosmos landscape",
+      qIndian: "ladakh starry night sky milky way himalayas",
+      grade: "linear-gradient(160deg, rgba(10,14,40,0.6), rgba(88,28,135,0.4))",
+      pal: ["#070B1E", "#1E1B4B", "#4C1D95", "#FEF08A"],
+      prefer: "photo"
+    },
+    {
+      id: "sacred_ghat", label: "गंगा व घाट", motif: "🛶",
+      re: /गंगा|यमुना|नदी|सरिता|सरित|नाव|नौका|घाट|दरिया|किनारा|तट/g,
+      qPhoto: "varanasi ganga river ghat boat sunrise golden india",
+      qPaint: "river boat twilight reflection sunset landscape",
+      qIndian: "varanasi ghats ganga aarti evening lamps india",
+      grade: "linear-gradient(160deg, rgba(10,34,57,0.55), rgba(180,83,9,0.45))",
       pal: ["#0A2239", "#134E5E", "#A85C16", "#FDE68A"],
-      accent: "#FFE49C",
-      motif: "🛶"
+      prefer: "photo"
     },
     {
-      id: "glowing_diya",
-      label: "दीपक व उजियास",
-      re: /दीप|दीपक|दिया|ज्योति|उजियास|उजाला|तिमिर|अँधेरा|अंधेरा|चराग़|चराग|रोशनी|रौशनी|लौ|मशाल/g,
+      id: "glowing_diya", label: "दीपक व उजियास", motif: "🪔",
+      re: /दीप|दीपक|दिया|ज्योति|उजियास|उजाला|तिमिर|अँधेरा|अंधेरा|चराग़|चराग|रोशनी|रौशनी|लौ|मशाल|शमा/g,
+      qPhoto: "diwali earthen clay diya oil lamp glowing flame dark",
+      qPaint: "candlelight lamp glowing night shadow",
+      qIndian: "diwali oil lamps diya warm golden glow india",
+      grade: "linear-gradient(160deg, rgba(58,10,16,0.55), rgba(217,119,6,0.48))",
       pal: ["#21070B", "#691E0F", "#CA6702", "#FFF3B0"],
-      accent: "#FEF08A",
-      motif: "🪔"
+      prefer: "photo"
     },
     {
-      id: "divine_devotion",
-      label: "भक्ति व आध्यात्म",
-      re: /प्रभु|राम|कृष्ण|शिव|शंकर|ईश्वर|भक्ति|वंदना|मंदिर|बांसुरी|राधा|मीरा|हनुमान|देवी|आरती|नमन|भगवन/g,
-      pal: ["#360814", "#7C1824", "#C85A17", "#FFE680"],
-      accent: "#FCE49C",
-      motif: "🪷"
+      id: "twilight_doorstep", label: "साँझ व देहरी", motif: "🌆",
+      re: /साँझ|शाम|देहरी|गोधूलि|संध्या|दहलीज़|खिड़की|झरोखा|प्रहर/g,
+      qPhoto: "udaipur haveli palace sunset warm golden twilight india",
+      qPaint: "twilight sunset evening glowing clouds landscape",
+      qIndian: "rajasthani palace archway golden dusk sunset",
+      grade: "linear-gradient(160deg, rgba(76,29,79,0.52), rgba(217,119,6,0.48))",
+      pal: ["#240A1E", "#6B1D4A", "#C85A17", "#FDE68A"],
+      prefer: "photo"
     },
     {
-      id: "patriotic_valor",
-      label: "देशभक्ति व शौर्य",
-      re: /भारत|देश|तिरंगा|मातृभूमि|वतन|शहीद|वीर|रण|शौर्य|सिपाही|सीमा|राष्ट्र|स्वतंत्र|आज़ादी|हिन्दोस्ताँ/g,
-      pal: ["#5C1C0C", "#C2410C", "#165B33", "#FEF08A"],
-      accent: "#FEF08A",
-      motif: "🇮🇳"
-    },
-    {
-      id: "twilight_longing",
-      label: "संध्या व विरह",
-      re: /साँझ|शाम|विरह|आँसू|अश्रु|दर्द|पीड़ा|तन्हा|अकेला|याद|इंतिज़ार|ख़ामोश|देहरी|खिड़की|सिसकी/g,
+      id: "longing_tears", label: "विरह व संवेदना", motif: "🕯️",
+      re: /विरह|आँसू|अश्रु|दर्द|पीड़ा|तन्हा|अकेला|याद|इंतिज़ार|ख़ामोश|उदासी|सिसकी|बिछड़न|ग़म/g,
+      qPhoto: "raindrops glass window evening bokeh moody lights",
+      qPaint: "woman window twilight solitude melancholic",
+      qIndian: "indian miniature painting waiting woman dusk palace",
+      grade: "linear-gradient(160deg, rgba(30,15,47,0.58), rgba(136,19,55,0.45))",
       pal: ["#1E0F2F", "#4E194C", "#8F2242", "#FCD34D"],
-      accent: "#FDE68A",
-      motif: "🕯️"
+      prefer: "painting"
     },
     {
-      id: "nature_bloom",
-      label: "प्रकृति व वसंत",
-      re: /फूल|सुगंध|महक|कमल|वसंत|बाग़|उपवन|चमन|तितली|पंछी|कोयल|पेड़|जंगल|बहार|हवा|प्रकृति|भँवरा|कली/g,
+      id: "krishna_divine", label: "राधा-कृष्ण व भक्ति", motif: "🦚",
+      re: /कृष्ण|कान्हा|राधा|बांसुरी|बाँसुरी|मुरली|मोरपंख|वृंदावन|गोपाल|श्याम|माधव/g,
+      qPhoto: "peacock feather macro iridescent glowing colors",
+      qPaint: "krishna radha flute indian painting",
+      qIndian: "radha krishna indian miniature painting vrindavan",
+      grade: "linear-gradient(160deg, rgba(23,37,84,0.52), rgba(202,138,4,0.45))",
+      pal: ["#141E46", "#1D4E89", "#B45309", "#FEF08A"],
+      prefer: "indian"
+    },
+    {
+      id: "temple_devotion", label: "मंदिर व आराधना", motif: "🪷",
+      re: /प्रभु|राम|शिव|शंकर|ईश्वर|भक्ति|वंदना|मंदिर|हनुमान|देवी|आरती|नमन|भगवन|प्रार्थना|अयोध्या/g,
+      qPhoto: "ancient indian stone temple sunrise golden rays architecture",
+      qPaint: "temple sunrise golden light devotional landscape",
+      qIndian: "kedarnath khajuraho konark temple golden sunrise india",
+      grade: "linear-gradient(160deg, rgba(90,17,24,0.52), rgba(217,119,6,0.46))",
+      pal: ["#360814", "#7C1824", "#C85A17", "#FFE680"],
+      prefer: "photo"
+    },
+    {
+      id: "patriotic_india", label: "राष्ट्रभक्ति व शौर्य", motif: "🇮🇳",
+      re: /भारत|देश|तिरंगा|मातृभूमि|वतन|शहीद|वीर|रण|शौर्य|सिपाही|सीमा|राष्ट्र|स्वतंत्र|आज़ादी|हिन्दोस्ताँ/g,
+      qPhoto: "india gate delhi golden sunrise heritage sky",
+      qPaint: "fortress sunrise dramatic golden sky mountains",
+      qIndian: "chittorgarh amber fort sunrise heritage india",
+      grade: "linear-gradient(160deg, rgba(154,52,18,0.52), rgba(20,83,45,0.42))",
+      pal: ["#5C1C0C", "#C2410C", "#165B33", "#FEF08A"],
+      prefer: "photo"
+    },
+    {
+      id: "lotus_pond", label: "कमल व सरोवर", motif: "🪷",
+      re: /कमल|पंकज|नीरज|सरोवर|झील|तालाब|पद्म/g,
+      qPhoto: "pink lotus flower pond morning sunlight water drops",
+      qPaint: "water lilies lotus pond impressionist",
+      qIndian: "nelumbo nucifera sacred pink lotus bloom india",
+      grade: "linear-gradient(160deg, rgba(15,81,50,0.48), rgba(190,24,93,0.42))",
+      pal: ["#062B20", "#0F5132", "#9D174D", "#FDE68A"],
+      prefer: "photo"
+    },
+    {
+      id: "spring_garden", label: "वसंत व उपवन", motif: "🌿",
+      re: /वसंत|बसंत|उपवन|बाग़|बाग|चमन|बहार|तितली|पंछी|कोयल|प्रकृति|हवा|पवन|हरियाली/g,
+      qPhoto: "butterfly colorful flower spring garden morning sunlight",
+      qPaint: "spring blossom garden trees meadow impressionist",
+      qIndian: "gulmohar blossoms spring trees garden india",
+      grade: "linear-gradient(160deg, rgba(6,43,32,0.5), rgba(202,138,4,0.42))",
       pal: ["#062B20", "#0F5132", "#19725C", "#FDE68A"],
-      accent: "#FEF08A",
-      motif: "🌿"
+      prefer: "photo"
     },
     {
-      id: "warm_home",
-      label: "गाँव, माँ व आँगन",
-      re: /माँ|बचपन|गाँव|आँगन|घर|पिता|बेटी|परिवार|खिलौना|नन्हे|बाल|गुड़िया|चौपाल/g,
-      pal: ["#3B1706", "#853B0C", "#C46D1B", "#FEF3C7"],
-      accent: "#FDE68A",
-      motif: "🏡"
-    },
-    {
-      id: "ghazal_mehfil",
-      label: "महफ़िल व क़लम",
-      re: /ग़ज़ल|महफ़िल|शायरी|शायर|क़लम|स्याही|काग़ज़|किताब|दरबार|शमा|परवाना|किस्मत|क़िस्मत|दिल|इश्क/g,
-      pal: ["#22070C", "#5E101D", "#9B3A12", "#F7DC8B"],
-      accent: "#F7DC8B",
-      motif: "✒️"
-    },
-    {
-      id: "vibrant_mehfil",
-      label: "उत्सव व रंग",
-      re: /हँसी|मुस्कान|व्यंग्य|ठहाका|चुटकी|त्योहार|होली|उत्सव|रंग|मेला|दीवाली|फागुन/g,
-      pal: ["#1B144A", "#2B3A8C", "#B85312", "#FFE66D"],
-      accent: "#FEF08A",
-      motif: "🎭"
-    },
-    {
-      id: "autumn_forest",
-      label: "पतझड़ व पगडंडी",
-      re: /पतझड़|पत्ते|पत्ता|शाख़|शाख|पेड़|वन|छाँव|धूप-छाँव|मोड़|सफ़र|राह/g,
+      id: "autumn_path", label: "पतझड़ व पगडंडी", motif: "🍂",
+      re: /पतझड़|पत्ते|पत्ता|पगडंडी|पथ|राह|मंज़िल|सफ़र|मुसाफ़िर|राही|धूप-छाँव/g,
+      qPhoto: "winding forest path golden autumn morning sunbeams trees",
+      qPaint: "autumn forest road golden leaves sunlight",
+      qIndian: "kashmir chinar autumn golden trees path india",
+      grade: "linear-gradient(160deg, rgba(69,26,3,0.52), rgba(217,119,6,0.45))",
       pal: ["#2E1508", "#7C2D12", "#B45309", "#FDE68A"],
-      accent: "#FDE68A",
-      motif: "🍂"
+      prefer: "photo"
     },
     {
-      id: "sunrise_path",
-      label: "भोर व नवपथ",
-      re: /समय|पथ|पगडंडी|सूरज|भोर|सवेरा|मंज़िल|संघर्ष|आशा|विश्वास|जीवन|क्षितिज|सपना|उदय/g,
+      id: "sunrise_hope", label: "भोर व नवसूर्य", motif: "☀️",
+      re: /भोर|सवेरा|सूरज|सूर्य|प्रातः|किरण|आशा|विश्वास|उदय|सपना|जीवन|समय|संघर्ष/g,
+      qPhoto: "golden sunrise sunbeams misty hills dawn sky",
+      qPaint: "sunrise dawn golden horizon rays landscape",
+      qIndian: "sunrise golden sky misty valley mountains india",
+      grade: "linear-gradient(160deg, rgba(124,45,18,0.48), rgba(234,179,8,0.42))",
       pal: ["#2C0F08", "#8A3310", "#D97706", "#FEF08A"],
-      accent: "#FEF08A",
-      motif: "☀️"
+      prefer: "photo"
+    },
+    {
+      id: "mother_home", label: "माँ, गाँव व आँगन", motif: "🏡",
+      re: /माँ|माता|ममता|बचपन|गाँव|आँगन|घर|पिता|बेटी|परिवार|खिलौना|नन्हे|बाल|गुड़िया/g,
+      qPhoto: "rural indian village sunset mud house courtyard warm light",
+      qPaint: "mother child warm interior cottage golden light",
+      qIndian: "indian village courtyard morning golden sunlight",
+      grade: "linear-gradient(160deg, rgba(69,26,3,0.52), rgba(180,83,9,0.44))",
+      pal: ["#3B1706", "#853B0C", "#C46D1B", "#FEF3C7"],
+      prefer: "photo"
+    },
+    {
+      id: "quill_poetry", label: "क़लम व साहित्य", motif: "✒️",
+      re: /क़लम|कलम|स्याही|काग़ज़|किताब|पन्ने|पत्र|चिट्ठी|कविता|ग़ज़ल|शायरी|शायर|गीत|छंद|महफ़िल/g,
+      qPhoto: "vintage fountain pen antique notebook warm candlelight desk",
+      qPaint: "open book letter candlelight still life desk",
+      qIndian: "mughal palace courtyard lanterns warm evening india",
+      grade: "linear-gradient(160deg, rgba(59,7,20,0.55), rgba(180,83,9,0.45))",
+      pal: ["#22070C", "#5E101D", "#9B3A12", "#F7DC8B"],
+      prefer: "painting"
+    },
+    {
+      id: "music_melody", label: "संगीत व स्वर", motif: "🎶",
+      re: /संगीत|वीणा|सितार|तबला|स्वर|राग|धुन|ताल|मल्हार|गायन/g,
+      qPhoto: "indian sitar classical musical instrument warm stage light",
+      qPaint: "musician lute harp classical music oil",
+      qIndian: "indian miniature ragamala music painting",
+      grade: "linear-gradient(160deg, rgba(76,29,79,0.52), rgba(202,138,4,0.45))",
+      pal: ["#2A0E38", "#6B1D4A", "#B45309", "#FDE68A"],
+      prefer: "painting"
+    },
+    {
+      id: "festival_colors", label: "उत्सव व रंग", motif: "🎭",
+      re: /होली|रंग|गुलाल|फागुन|दीवाली|उत्सव|त्योहार|मेला|हँसी|मुस्कान|व्यंग्य|ठहाका/g,
+      qPhoto: "holi festival colorful powder celebration vibrant india",
+      qPaint: "festival lanterns carnival vibrant night celebration",
+      qIndian: "pushkar jaipur lanterns celebration lights india",
+      grade: "linear-gradient(160deg, rgba(30,27,75,0.45), rgba(217,119,6,0.45))",
+      pal: ["#1B144A", "#2B3A8C", "#B85312", "#FFE66D"],
+      prefer: "photo"
+    },
+    {
+      id: "desert_dunes", label: "मरुस्थल व रेत", motif: "🏜️",
+      re: /रेगिस्तान|मरुस्थल|रेत|प्यास|मृगतृष्णा|थार|धोरों/g,
+      qPhoto: "thar desert sand dunes jaisalmer golden sunset rajasthan",
+      qPaint: "desert sand dunes sunset golden horizon",
+      qIndian: "jaisalmer camel silhouette desert sunset rajasthan",
+      grade: "linear-gradient(160deg, rgba(120,53,15,0.52), rgba(217,119,6,0.46))",
+      pal: ["#3B1706", "#9A3412", "#D97706", "#FEF08A"],
+      prefer: "photo"
+    },
+    {
+      id: "farmer_earth", label: "धरती व किसान", motif: "🌾",
+      re: /किसान|खेत|फ़सल|फसल|मिट्टी|धरती|माटी|हल|अन्नदाता/g,
+      qPhoto: "golden mustard wheat fields sunrise rural india",
+      qPaint: "wheat field harvest sunset landscape golden",
+      qIndian: "punjab mustard yellow fields morning sunrise india",
+      grade: "linear-gradient(160deg, rgba(20,83,45,0.46), rgba(202,138,4,0.45))",
+      pal: ["#143D1E", "#4D7C0F", "#CA8A04", "#FEF08A"],
+      prefer: "photo"
+    },
+    {
+      id: "mirror_eyes", label: "दर्पण व नयन", motif: "👁️",
+      re: /आईना|दर्पण|चेहरा|आँखें|आंखें|नयन|नैन|काजल|पलकें|स्वप्न|ख़्वाब/g,
+      qPhoto: "indian classical dance expressive eyes dramatic portrait",
+      qPaint: "woman portrait romantic soft dramatic light",
+      qIndian: "raja ravi varma indian woman classical painting",
+      grade: "linear-gradient(160deg, rgba(91,17,24,0.52), rgba(180,83,9,0.42))",
+      pal: ["#360814", "#7B1620", "#B45309", "#FCE49C"],
+      prefer: "indian"
+    },
+    {
+      id: "tea_winter", label: "कोहरा व सुबह", motif: "☕",
+      re: /चाय|कुल्हड़|सर्दी|कोहरा|ओस|धुंध|शीत|जाड़ा/g,
+      qPhoto: "misty morning fog golden sunlight trees autumn",
+      qPaint: "misty morning fog landscape trees sunlight",
+      qIndian: "darjeeling tea garden morning mist sunrise india",
+      grade: "linear-gradient(160deg, rgba(15,43,58,0.5), rgba(202,138,4,0.42))",
+      pal: ["#0F2B3A", "#1E4E5F", "#B45309", "#FEF3C7"],
+      prefer: "photo"
     }
   ];
 
-  function hashStr48(str) {
+  // Hindi-to-English quick dictionary for Reader's Custom Scene Search Box
+  var HINDI_SEARCH_MAP_49 = [
+    [/हिमालय|पर्वत|पहाड़/, "himalayas snow mountains sunrise"],
+    [/समुन्दर|समंदर|सागर|लहर/, "ocean waves golden sunset"],
+    [/गंगा|नदी|घाट|नाव/, "varanasi ganga river boat sunset"],
+    [/बारिश|बरसात|सावन|बादल|छतरी/, "monsoon rain umbrella evening street"],
+    [/गुलाब|फूल|सुगंध|पुष्प/, "red rose flower morning dew bokeh"],
+    [/कमल|सरोवर/, "pink lotus flower pond morning"],
+    [/चाँद|चाँदनी|रात|पूर्णिमा/, "full moon night sky reflection"],
+    [/तारे|सितारे|आकाश/, "milky way starry night sky"],
+    [/दीप|दीपक|दिया|दीवाली|ज्योति/, "diwali earthen diya glowing flame"],
+    [/प्रेम|प्यार|इश्क़|प्रणय|दुल्हन|श्रृंगार/, "indian romantic couple painting flowers"],
+    [/कृष्ण|राधा|बांसुरी|मोरपंख/, "radha krishna peacock feather painting"],
+    [/मंदिर|शिव|राम|आरती|भक्ति/, "indian stone temple sunrise golden rays"],
+    [/भारत|तिरंगा|किला|शौर्य/, "india gate fort golden sunrise"],
+    [/माँ|गाँव|आँगन|घर|बचपन/, "rural indian village courtyard golden sunlight"],
+    [/क़लम|कलम|किताब|ग़ज़ल|शायरी/, "vintage pen open book candlelight"],
+    [/पतझड़|पत्ते|राह|सफ़र|पगडंडी/, "golden autumn forest path sunlight"],
+    [/रेगिस्तान|रेत|थार/, "thar desert sand dunes sunset rajasthan"],
+    [/होली|रंग|उत्सव/, "holi festival colorful celebration india"],
+    [/चाय|कोहरा|सुबह|भोर|सूरज/, "golden sunrise misty morning trees"],
+    [/विरह|आँसू|दर्द|शाम|साँझ/, "twilight window raindrops evening glow"]
+  ];
+
+  function translateHindiQuery49(rawQ) {
+    var q = String(rawQ || "").trim();
+    if (!q) return "indian poetic sunset golden glow";
+    if (/^[a-zA-Z0-9\s,\-]+$/.test(q)) return q;
+    var parts = [];
+    HINDI_SEARCH_MAP_49.forEach(function(pair) {
+      if (pair[0].test(q)) parts.push(pair[1]);
+    });
+    return parts.length ? parts.slice(0, 2).join(" ") : "indian heritage sunset poetic art";
+  }
+
+  function hashStr49(str) {
     var h = 2166136261;
     var s = String(str || "kavya");
     for (var i = 0; i < s.length; i++) {
@@ -23611,735 +23900,306 @@ function renderStudioPane() {
     return Math.abs(h) % 999983;
   }
 
-  function makeRand48(seed) {
-    var s = (seed % 2147483647) || 1337;
-    return function() {
-      s = (s * 16807) % 2147483647;
-      return (s - 1) / 2147483646;
-    };
-  }
-
-  function pickScene48(poem) {
-    var title = String((poem && poem.title) || "");
-    var content = String((poem && poem.content) || "");
-    var genre = String((poem && poem.genre) || "");
+  function analyzePoemConcept49(poem) {
+    var title = String((poem && poem.title) || "").trim();
+    var content = String((poem && poem.content) || "").trim();
+    var genre = String((poem && poem.genre) || "").trim();
     var mood = String((poem && poem.mood) || (typeof detectPoemMood === "function" ? detectPoemMood(content, "") : ""));
-    var full = title + " " + content + " " + genre + " " + mood;
+    var lines = content.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(Boolean);
+    var top2 = lines.slice(0, 2).join(" ");
+    var rest = lines.slice(2).join(" ");
 
-    var best = null, bestScore = 0;
-    SCENE_ARCHETYPES_48.forEach(function(sc) {
-      var hits = full.match(sc.re);
-      var tHits = title.match(sc.re);
-      var score = (hits ? hits.length : 0) + (tHits ? tHits.length * 4 : 0);
-      if (score > bestScore) { bestScore = score; best = sc; }
+    var scored = [];
+    CONCEPTS_49.forEach(function(c) {
+      var tHits = (title.match(c.re) || []).length;
+      var l2Hits = (top2.match(c.re) || []).length;
+      var rHits = (rest.match(c.re) || []).length;
+      var sc = tHits * 7 + l2Hits * 3 + rHits;
+      if (sc > 0) scored.push({ c: c, sc: sc });
     });
-    if (!best) {
-      if (genre.indexOf("ग़ज़ल") !== -1) best = SCENE_ARCHETYPES_48[12];
-      else if (mood.indexOf("प्रेम") !== -1) best = SCENE_ARCHETYPES_48[3];
-      else if (mood.indexOf("करुणा") !== -1) best = SCENE_ARCHETYPES_48[9];
-      else if (mood.indexOf("प्रकृति") !== -1) best = SCENE_ARCHETYPES_48[10];
-      else if (mood.indexOf("भक्ति") !== -1) best = SCENE_ARCHETYPES_48[7];
-      else if (mood.indexOf("देशभक्ति") !== -1) best = SCENE_ARCHETYPES_48[8];
-      else if (mood.indexOf("हास्य") !== -1) best = SCENE_ARCHETYPES_48[13];
-      else if (mood.indexOf("बाल") !== -1) best = SCENE_ARCHETYPES_48[11];
-      else best = SCENE_ARCHETYPES_48[15];
+    scored.sort(function(a, b) { return b.sc - a.sc; });
+
+    var chosen = scored.length ? scored[0].c : null;
+    if (!chosen) {
+      // Deterministic, diverse fallback spread across rich poetic scenes based on mood + poem title hash!
+      var poolIds = ["sunrise_hope", "twilight_doorstep", "quill_poetry", "spring_garden", "moonlit_night", "autumn_path"];
+      if (mood.indexOf("प्रेम") !== -1) poolIds = ["kamdhenu_romance", "fragrance_rose", "moonlit_night", "twilight_doorstep"];
+      else if (mood.indexOf("करुणा") !== -1) poolIds = ["longing_tears", "twilight_doorstep", "monsoon_rain", "autumn_path"];
+      else if (mood.indexOf("भक्ति") !== -1) poolIds = ["temple_devotion", "krishna_divine", "glowing_diya", "lotus_pond"];
+      else if (mood.indexOf("देशभक्ति") !== -1) poolIds = ["patriotic_india", "himalaya_peak", "sunrise_hope"];
+      else if (mood.indexOf("प्रकृति") !== -1) poolIds = ["spring_garden", "lotus_pond", "himalaya_peak", "monsoon_rain", "tea_winter"];
+      else if (mood.indexOf("हास्य") !== -1) poolIds = ["festival_colors", "mother_home", "music_melody"];
+      else if (mood.indexOf("बाल") !== -1) poolIds = ["spring_garden", "mother_home", "starry_cosmos"];
+      else if (genre.indexOf("ग़ज़ल") !== -1) poolIds = ["destiny_lantern", "quill_poetry", "moonlit_night", "twilight_doorstep", "mirror_eyes"];
+      var pickId = poolIds[hashStr49(title + genre) % poolIds.length];
+      chosen = CONCEPTS_49.find(function(x) { return x.id === pickId; }) || CONCEPTS_49[0];
     }
 
-    var pid = (poem && poem.id) || ("p_" + hashStr48(title + content));
+    var pid = (poem && poem.id) || ("p_" + hashStr49(title + content));
     var pref = artPrefs[pid] || {};
-    var styleIdx = typeof pref.styleIdx === "number" ? (pref.styleIdx % ART_STYLES_48.length) : 0;
-    var seed = typeof pref.seed === "number" ? pref.seed : (hashStr48(pid + "_" + title) || 5171);
-    var styleObj = ART_STYLES_48[styleIdx] || ART_STYLES_48[0];
+    var modeIdx = typeof pref.modeIdx === "number" ? (pref.modeIdx % MEDIA_MODES_49.length) : 0;
+    var variantIdx = typeof pref.variantIdx === "number" ? pref.variantIdx : 0;
 
     return {
       pid: pid,
-      scene: best,
-      styleIdx: styleIdx,
-      style: styleObj,
-      seed: seed,
+      concept: chosen,
+      secondary: scored.length > 1 ? scored[1].c : null,
       mood: mood || "काव्य भाव",
+      modeIdx: modeIdx,
+      mode: MEDIA_MODES_49[modeIdx] || MEDIA_MODES_49[0],
+      variantIdx: variantIdx,
       customCover: (poem && poem.customCover) || pref.customCover || ""
     };
   }
 
-  /* ---------------- MASTERPIECE MULTI-LAYERED PAINTERLY 3:4 ENGINE (0ms, UNLIMITED) ---------------- */
-  var renderCache48 = {};
-
-  function drawStarsAndNebula(ctx, W, H, rand, count, maxY) {
-    ctx.save();
-    for (var i = 0; i < count; i++) {
-      var x = rand() * W, y = rand() * maxY;
-      var r = 0.6 + rand() * 1.9;
-      ctx.fillStyle = "rgba(255, 250, 232, " + (0.28 + rand() * 0.65).toFixed(2) + ")";
-      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-      if (r > 2.0) {
-        ctx.strokeStyle = "rgba(255, 245, 210, 0.35)";
-        ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        ctx.moveTo(x - 5, y); ctx.lineTo(x + 5, y);
-        ctx.moveTo(x, y - 5); ctx.lineTo(x, y + 5);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-  }
-
-  function drawSoftClouds(ctx, W, H, rand, tintRgba, count, yMin, yMax) {
-    ctx.save();
-    for (var i = 0; i < count; i++) {
-      var cx = rand() * W;
-      var cy = yMin + rand() * (yMax - yMin);
-      var rx = W * (0.16 + rand() * 0.24);
-      var ry = rx * (0.34 + rand() * 0.18);
-      var g = ctx.createRadialGradient(cx, cy, 2, cx, cy, rx);
-      g.addColorStop(0, tintRgba);
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(1, ry / rx);
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    }
-    ctx.restore();
-  }
-
-  function drawBirds(ctx, W, H, rand, x0, y0, count) {
-    ctx.save();
-    ctx.strokeStyle = "rgba(20, 10, 14, 0.65)";
-    ctx.lineWidth = 1.6;
-    for (var i = 0; i < count; i++) {
-      var bx = x0 + (rand() - 0.5) * W * 0.36;
-      var by = y0 + (rand() - 0.5) * H * 0.14;
-      var s = 5 + rand() * 6;
-      ctx.beginPath();
-      ctx.moveTo(bx - s, by + s * 0.25);
-      ctx.quadraticCurveTo(bx - s * 0.4, by - s * 0.5, bx, by);
-      ctx.quadraticCurveTo(bx + s * 0.4, by - s * 0.5, bx + s, by + s * 0.25);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function drawMughalArchFrame(ctx, W, H, fillCol, goldCol) {
-    ctx.save();
-    ctx.fillStyle = fillCol;
-    ctx.beginPath();
-    ctx.moveTo(0, 0); ctx.lineTo(W, 0); ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
-    // Pointed cusped Mughal arch cutout
-    var ax1 = W * 0.11, ax2 = W * 0.89, ayBot = H * 0.88, aySpring = H * 0.34, ayTop = H * 0.08;
-    ctx.moveTo(ax1, ayBot);
-    ctx.lineTo(ax1, aySpring);
-    ctx.bezierCurveTo(ax1, H * 0.20, W * 0.32, H * 0.14, W * 0.5, ayTop);
-    ctx.bezierCurveTo(W * 0.68, H * 0.14, ax2, H * 0.20, ax2, aySpring);
-    ctx.lineTo(ax2, ayBot);
-    ctx.closePath();
-    ctx.fill("evenodd");
-
-    // Double golden ornate arch trim
-    ctx.strokeStyle = goldCol;
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(ax1, ayBot); ctx.lineTo(ax1, aySpring);
-    ctx.bezierCurveTo(ax1, H * 0.20, W * 0.32, H * 0.14, W * 0.5, ayTop);
-    ctx.bezierCurveTo(W * 0.68, H * 0.14, ax2, H * 0.20, ax2, aySpring);
-    ctx.lineTo(ax2, ayBot);
-    ctx.stroke();
-
-    // Hanging finial at arch crown
-    ctx.beginPath();
-    ctx.moveTo(W * 0.5, ayTop); ctx.lineTo(W * 0.5, ayTop + 26);
-    ctx.stroke();
-    ctx.fillStyle = goldCol;
-    ctx.beginPath(); ctx.arc(W * 0.5, ayTop + 30, 4.5, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-  }
-
-  function drawGlowingDiya(ctx, cx, cy, scale) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(scale, scale);
-    // Warm aura
-    var aura = ctx.createRadialGradient(0, -48, 4, 0, -48, 125);
-    aura.addColorStop(0, "rgba(255, 252, 220, 0.95)");
-    aura.addColorStop(0.25, "rgba(253, 210, 80, 0.55)");
-    aura.addColorStop(0.62, "rgba(234, 88, 12, 0.18)");
-    aura.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = aura;
-    ctx.beginPath(); ctx.arc(0, -48, 125, 0, Math.PI * 2); ctx.fill();
-
-    // Outer flame
-    var fl = ctx.createLinearGradient(0, -110, 0, -8);
-    fl.addColorStop(0, "#FFFBEB");
-    fl.addColorStop(0.45, "#FDE047");
-    fl.addColorStop(1, "#EA580C");
-    ctx.fillStyle = fl;
-    ctx.beginPath();
-    ctx.moveTo(0, -112);
-    ctx.bezierCurveTo(34, -64, 28, -14, 0, -6);
-    ctx.bezierCurveTo(-28, -14, -34, -64, 0, -112);
-    ctx.fill();
-
-    // Inner bright flame
-    ctx.fillStyle = "#FFFFFF";
-    ctx.beginPath();
-    ctx.moveTo(0, -76);
-    ctx.bezierCurveTo(13, -46, 10, -16, 0, -12);
-    ctx.bezierCurveTo(-10, -16, -13, -46, 0, -76);
-    ctx.fill();
-
-    // Ornate clay/brass lamp body
-    var bowl = ctx.createLinearGradient(-85, 0, 85, 45);
-    bowl.addColorStop(0, "#7C2D12");
-    bowl.addColorStop(0.5, "#B45309");
-    bowl.addColorStop(1, "#451A03");
-    ctx.fillStyle = bowl;
-    ctx.strokeStyle = "#FDE047";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(-88, -6);
-    ctx.quadraticCurveTo(0, 74, 88, -6);
-    ctx.quadraticCurveTo(0, 14, -88, -6);
-    ctx.fill();
-    ctx.stroke();
-
-    // Decorative golden dots on diya rim
-    ctx.fillStyle = "#FEF08A";
-    for (var d = -3; d <= 3; d++) {
-      ctx.beginPath(); ctx.arc(d * 20, 14 - Math.abs(d) * 2.5, 2.5, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function drawCoupleSilhouette(ctx, cx, baseY, scale, rimCol) {
-    ctx.save();
-    ctx.translate(cx, baseY);
-    ctx.scale(scale, scale);
-    ctx.fillStyle = "#12060B";
-    ctx.strokeStyle = rimCol || "rgba(253, 224, 130, 0.55)";
-    ctx.lineWidth = 1.6;
-
-    // Left figure (Man in traditional kurta/sherwani)
-    ctx.beginPath();
-    ctx.arc(-28, -142, 19, 0, Math.PI * 2);
-    ctx.fill(); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-58, 0);
-    ctx.bezierCurveTo(-60, -75, -52, -118, -32, -122);
-    ctx.lineTo(-14, -118);
-    ctx.bezierCurveTo(-2, -102, 2, -62, 0, 0);
-    ctx.closePath();
-    ctx.fill();
-
-    // Right figure (Woman in graceful saree / flowing dupatta)
-    ctx.beginPath();
-    ctx.arc(24, -126, 17, 0, Math.PI * 2);
-    ctx.fill(); ctx.stroke();
-    // Hair bun
-    ctx.beginPath();
-    ctx.arc(41, -120, 8.5, 0, Math.PI * 2);
-    ctx.fill();
-    // Saree torso & flowing pallu
-    ctx.beginPath();
-    ctx.moveTo(-6, 0);
-    ctx.bezierCurveTo(0, -58, 6, -104, 22, -108);
-    ctx.bezierCurveTo(42, -106, 56, -72, 66, 0);
-    ctx.closePath();
-    ctx.fill();
-    // Flowing translucent veil / dupatta
-    ctx.fillStyle = "rgba(251, 113, 133, 0.22)";
-    ctx.beginPath();
-    ctx.moveTo(28, -106);
-    ctx.bezierCurveTo(68, -94, 88, -42, 98, 0);
-    ctx.lineTo(54, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawLotus(ctx, cx, cy, scale, petalCol) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(scale, scale);
-    for (var i = -3; i <= 3; i++) {
-      ctx.save();
-      ctx.rotate(i * 0.30);
-      var g = ctx.createLinearGradient(0, -48, 0, 4);
-      g.addColorStop(0, "#FFE4E6");
-      g.addColorStop(0.55, petalCol || "#F43F5E");
-      g.addColorStop(1, "#881337");
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(0, 2);
-      ctx.bezierCurveTo(16, -16, 14, -40, 0, -52);
-      ctx.bezierCurveTo(-14, -40, -16, -16, 0, 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    ctx.fillStyle = "#FDE047";
-    ctx.beginPath(); ctx.arc(0, -6, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-  }
-
-  function drawBlossomBranches(ctx, W, H, rand, flowerCol) {
-    ctx.save();
-    ctx.strokeStyle = "rgba(26, 12, 10, 0.85)";
-    ctx.lineWidth = 4.2;
-    // Top-left graceful branch
-    ctx.beginPath();
-    ctx.moveTo(-10, H * 0.08);
-    ctx.bezierCurveTo(W * 0.16, H * 0.10, W * 0.28, H * 0.18, W * 0.42, H * 0.15);
-    ctx.stroke();
-    // Top-right graceful branch
-    ctx.beginPath();
-    ctx.moveTo(W + 10, H * 0.12);
-    ctx.bezierCurveTo(W * 0.82, H * 0.14, W * 0.72, H * 0.21, W * 0.58, H * 0.18);
-    ctx.stroke();
-
-    // Soft glowing flowers along branches
-    for (var f = 0; f < 22; f++) {
-      var left = f < 11;
-      var t = (f % 11) / 10;
-      var fx = left ? (t * W * 0.42 + (rand() - 0.5) * 28) : (W - t * W * 0.42 + (rand() - 0.5) * 28);
-      var fy = (left ? H * 0.08 : H * 0.12) + t * H * 0.09 + (rand() - 0.5) * 26;
-      var fr = 4 + rand() * 6;
-      ctx.fillStyle = (f % 3 === 0) ? "#FFF7ED" : (flowerCol || "#FB7185");
-      ctx.globalAlpha = 0.78;
-      ctx.beginPath(); ctx.arc(fx, fy, fr, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function drawMasterpieceScene34(ctx, W, H, info) {
-    var sc = info.scene;
-    var pal = (info.style && info.style.tint) ? info.style.tint : sc.pal;
-    var rand = makeRand48(info.seed);
-
-    // 1. Rich Multi-Stop Sky / Atmospheric Backdrop
-    var sky = ctx.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, pal[0]);
-    sky.addColorStop(0.42, pal[1]);
-    sky.addColorStop(0.78, pal[2]);
-    sky.addColorStop(1, pal[0]);
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, W, H);
-
-    // 2. Celestial Focal Orb (Sun / Moon / Warm Center Glow)
-    var orbX = W * (0.36 + rand() * 0.28);
-    var orbY = H * (sc.id === "glowing_diya" ? 0.46 : (sc.id === "ocean_horizon" || sc.id === "sacred_river" ? 0.36 : (0.22 + rand() * 0.12)));
-    var orbR = W * (sc.id === "moonlit_night" ? 0.14 : 0.18);
-
-    var corona = ctx.createRadialGradient(orbX, orbY, orbR * 0.1, orbX, orbY, orbR * 3.4);
-    corona.addColorStop(0, pal[3]);
-    corona.addColorStop(0.28, "rgba(254, 226, 140, 0.42)");
-    corona.addColorStop(0.62, "rgba(234, 88, 12, 0.14)");
-    corona.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = corona;
-    ctx.fillRect(0, 0, W, H);
-
-    if (sc.id !== "monsoon_rain" && sc.id !== "glowing_diya") {
-      ctx.save();
-      var orbGrad = ctx.createRadialGradient(orbX - orbR * 0.15, orbY - orbR * 0.15, 2, orbX, orbY, orbR * 0.62);
-      orbGrad.addColorStop(0, "#FFFFFF");
-      orbGrad.addColorStop(0.65, pal[3]);
-      orbGrad.addColorStop(1, "rgba(255, 230, 150, 0.15)");
-      ctx.fillStyle = orbGrad;
-      ctx.beginPath(); ctx.arc(orbX, orbY, orbR * 0.62, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    }
-
-    // Stars for night / twilight moods
-    if (sc.id === "moonlit_night" || sc.id === "twilight_longing" || sc.id === "vibrant_mehfil" || sc.id === "sacred_river" || sc.id === "ghazal_mehfil" || info.style.id === "moonlit") {
-      drawStarsAndNebula(ctx, W, H, rand, 65, H * 0.56);
-    }
-
-    // Soft clouds
-    drawSoftClouds(ctx, W, H, rand, "rgba(255, 244, 214, 0.13)", 9, H * 0.08, H * 0.48);
-
-    // 3. Dedicated Masterpiece Indian Foreground & Midground Composition
-    if (sc.id === "mountain_peak") {
-      // Volumetric dawn sunbeams
-      ctx.save();
-      for (var r = 0; r < 8; r++) {
-        var a = -0.85 + r * 0.24;
-        ctx.fillStyle = "rgba(254, 240, 138, 0.065)";
-        ctx.beginPath();
-        ctx.moveTo(orbX, orbY);
-        ctx.lineTo(orbX + Math.sin(a - 0.055) * H, orbY + Math.cos(a - 0.055) * H);
-        ctx.lineTo(orbX + Math.sin(a + 0.055) * H, orbY + Math.cos(a + 0.055) * H);
-        ctx.closePath(); ctx.fill();
-      }
-      ctx.restore();
-      // 3 layered snow-lit Himalayan ranges
-      var ranges = [
-        { base: H * 0.58, amp: H * 0.22, col: "#252A4A", snow: true },
-        { base: H * 0.68, amp: H * 0.17, col: "#1C1630", snow: false },
-        { base: H * 0.78, amp: H * 0.12, col: "#0F0A16", snow: false }
-      ];
-      ranges.forEach(function(rg) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(0, H); ctx.lineTo(0, rg.base);
-        var peaks = [];
-        for (var k = 1; k <= 7; k++) {
-          var px = (W / 7) * k;
-          var py = rg.base - ((k % 2 === 1) ? rg.amp * (0.62 + rand() * 0.45) : rg.amp * (0.12 + rand() * 0.15));
-          peaks.push([px, py]);
-          ctx.lineTo(px, py);
-        }
-        ctx.lineTo(W, H); ctx.closePath();
-        ctx.fillStyle = rg.col; ctx.fill();
-        if (rg.snow) {
-          ctx.strokeStyle = "rgba(255, 236, 179, 0.68)";
-          ctx.lineWidth = 2.6;
-          ctx.stroke();
-          // Alpenglow snow ridges
-          peaks.forEach(function(pt, pi) {
-            if (pi % 2 === 0) {
-              ctx.fillStyle = "rgba(255, 235, 185, 0.28)";
-              ctx.beginPath();
-              ctx.moveTo(pt[0], pt[1]);
-              ctx.lineTo(pt[0] + 24, pt[1] + 55);
-              ctx.lineTo(pt[0] - 8, pt[1] + 42);
-              ctx.closePath(); ctx.fill();
-            }
-          });
-        }
-        ctx.restore();
-      });
-      drawSoftClouds(ctx, W, H, rand, "rgba(255, 240, 210, 0.16)", 6, H * 0.52, H * 0.72);
-      drawBirds(ctx, W, H, rand, W * 0.52, H * 0.34, 6);
-    } else if (sc.id === "ocean_horizon" || sc.id === "sacred_river") {
-      var wy = H * 0.54;
-      // Distant ghat/palace spires or headland silhouette
-      ctx.save();
-      ctx.fillStyle = "rgba(12, 16, 30, 0.82)";
-      if (sc.id === "sacred_river") {
-        // Temple domes & ghat silhouette on left/right
-        ctx.beginPath();
-        ctx.moveTo(0, wy);
-        ctx.lineTo(0, wy - 48); ctx.quadraticCurveTo(W * 0.08, wy - 108, W * 0.16, wy - 48);
-        ctx.lineTo(W * 0.22, wy - 36); ctx.quadraticCurveTo(W * 0.28, wy - 86, W * 0.34, wy - 32);
-        ctx.lineTo(W * 0.42, wy); ctx.closePath(); ctx.fill();
-      } else {
-        // Dramatic ocean headland
-        ctx.beginPath();
-        ctx.moveTo(0, wy); ctx.quadraticCurveTo(W * 0.18, wy - 65, W * 0.38, wy); ctx.closePath(); ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(W, wy); ctx.quadraticCurveTo(W * 0.85, wy - 45, W * 0.68, wy); ctx.closePath(); ctx.fill();
-      }
-      ctx.restore();
-
-      // Deep shimmering water
-      var wg = ctx.createLinearGradient(0, wy, 0, H);
-      wg.addColorStop(0, pal[2]);
-      wg.addColorStop(0.28, pal[1]);
-      wg.addColorStop(1, "#050A14");
-      ctx.fillStyle = wg;
-      ctx.fillRect(0, wy, W, H - wy);
-
-      // Liquid golden sun/moon reflection ripples
-      ctx.save();
-      for (var rp = 0; rp < 34; rp++) {
-        var ry = wy + 6 + rp * ((H - wy) / 36);
-        var rw = Math.max(18, (W * 0.44) * (1 - rp / 40) + rand() * 36);
-        ctx.fillStyle = "rgba(255, 236, 170, " + (0.42 - rp * 0.01).toFixed(2) + ")";
-        ctx.fillRect(orbX - rw / 2 + (rand() - 0.5) * 22, ry, rw, 2.2);
-      }
-      // Graceful wooden boat (नौका) silhouette with glowing bow lantern
-      var by = wy + H * 0.14;
-      ctx.fillStyle = "#09070D";
-      ctx.beginPath();
-      ctx.moveTo(W * 0.26, by);
-      ctx.quadraticCurveTo(W * 0.50, by + 38, W * 0.74, by - 4);
-      ctx.quadraticCurveTo(W * 0.50, by + 18, W * 0.26, by);
-      ctx.fill();
-      // Floating mini glowing diyas on river
-      for (var fd = 0; fd < 7; fd++) {
-        var dx = W * (0.14 + rand() * 0.72), dy = wy + H * (0.06 + rand() * 0.26);
-        var dg = ctx.createRadialGradient(dx, dy, 1, dx, dy, 16);
-        dg.addColorStop(0, "#FFFBEB"); dg.addColorStop(0.35, "rgba(253, 200, 60, 0.75)"); dg.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = dg; ctx.beginPath(); ctx.arc(dx, dy, 16, 0, Math.PI * 2); ctx.fill();
-      }
-      ctx.restore();
-      drawBirds(ctx, W, H, rand, W * 0.65, H * 0.26, 5);
-    } else if (sc.id === "monsoon_rain") {
-      // Warm streetlamp bokeh circles in rainy dusk
-      ctx.save();
-      var lampPts = [[W * 0.18, H * 0.34, 48], [W * 0.82, H * 0.30, 56], [W * 0.52, H * 0.24, 64]];
-      lampPts.forEach(function(lp) {
-        var lg = ctx.createRadialGradient(lp[0], lp[1], 4, lp[0], lp[1], lp[2] * 2.2);
-        lg.addColorStop(0, "rgba(255, 245, 190, 0.85)");
-        lg.addColorStop(0.4, "rgba(245, 158, 11, 0.32)");
-        lg.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(lp[0], lp[1], lp[2] * 2.2, 0, Math.PI * 2); ctx.fill();
-      });
-      // Wet street reflections at bottom
-      ctx.fillStyle = "rgba(8, 15, 28, 0.78)";
-      ctx.fillRect(0, H * 0.72, W, H * 0.28);
-      for (var wr = 0; wr < 18; wr++) {
-        ctx.fillStyle = "rgba(252, 211, 77, 0.16)";
-        ctx.fillRect(W * (0.1 + rand() * 0.8), H * (0.74 + rand() * 0.22), 24 + rand() * 48, 2.5);
-      }
-      // Graceful couple silhouette under backlit umbrella
-      drawCoupleSilhouette(ctx, W * 0.50, H * 0.84, 1.05, "rgba(253, 224, 130, 0.75)");
-      // Umbrella canopy above couple
-      var ux = W * 0.50, uy = H * 0.50, ur = W * 0.29;
-      ctx.fillStyle = "#0A0914";
-      ctx.beginPath(); ctx.arc(ux, uy, ur, Math.PI, 0, false); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = "rgba(253, 224, 130, 0.85)";
-      ctx.lineWidth = 2.6;
-      ctx.beginPath(); ctx.arc(ux, uy, ur, Math.PI, 0, false); ctx.stroke();
-      // Rain streaks
-      ctx.strokeStyle = "rgba(226, 232, 240, 0.30)";
-      ctx.lineWidth = 1.2;
-      for (var rn = 0; rn < 110; rn++) {
-        var rx = rand() * W, ry = rand() * H, rl = 22 + rand() * 44;
-        ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - rl * 0.22, ry + rl); ctx.stroke();
-      }
-      ctx.restore();
-    } else if (sc.id === "glowing_diya") {
-      drawMughalArchFrame(ctx, W, H, "rgba(18, 5, 8, 0.58)", "rgba(247, 220, 139, 0.45)");
-      drawGlowingDiya(ctx, W * 0.50, H * 0.57, 1.15);
-    } else if (sc.id === "divine_devotion") {
-      // Golden sunrays behind temple shikhara + lotus pond
-      ctx.save();
-      for (var dr = 0; dr < 10; dr++) {
-        var ang = -1.1 + dr * 0.24;
-        ctx.fillStyle = "rgba(254, 240, 138, 0.07)";
-        ctx.beginPath();
-        ctx.moveTo(W * 0.5, H * 0.34);
-        ctx.lineTo(W * 0.5 + Math.sin(ang - 0.06) * H, H * 0.34 + Math.cos(ang - 0.06) * H);
-        ctx.lineTo(W * 0.5 + Math.sin(ang + 0.06) * H, H * 0.34 + Math.cos(ang + 0.06) * H);
-        ctx.closePath(); ctx.fill();
-      }
-      // Ornate temple shikhara silhouette
-      ctx.fillStyle = "rgba(24, 7, 14, 0.82)";
-      ctx.beginPath();
-      ctx.moveTo(W * 0.28, H * 0.76);
-      ctx.bezierCurveTo(W * 0.34, H * 0.48, W * 0.44, H * 0.32, W * 0.50, H * 0.24);
-      ctx.bezierCurveTo(W * 0.56, H * 0.32, W * 0.66, H * 0.48, W * 0.72, H * 0.76);
-      ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = "rgba(253, 224, 71, 0.55)"; ctx.lineWidth = 2; ctx.stroke();
-      ctx.restore();
-      drawLotus(ctx, W * 0.50, H * 0.69, 1.15, "#FB7185");
-      drawLotus(ctx, W * 0.24, H * 0.73, 0.68, "#F472B6");
-      drawLotus(ctx, W * 0.76, H * 0.73, 0.68, "#F472B6");
-    } else if (sc.id === "royal_romance" || sc.id === "moonlit_night" || sc.id === "twilight_longing") {
-      // Romantic Palace Terrace / Mughal Arch + Couple or Solitary Silhouette + Blossom Branches
-      if (sc.id === "moonlit_night") {
-        // Distant Taj / Royal Palace Dome silhouette
-        ctx.save();
-        ctx.fillStyle = "rgba(10, 12, 32, 0.82)";
-        ctx.fillRect(W * 0.22, H * 0.60, W * 0.56, H * 0.20);
-        ctx.beginPath(); ctx.arc(W * 0.50, H * 0.60, W * 0.14, Math.PI, 0); ctx.fill();
-        ctx.beginPath(); ctx.arc(W * 0.30, H * 0.60, W * 0.06, Math.PI, 0); ctx.fill();
-        ctx.beginPath(); ctx.arc(W * 0.70, H * 0.60, W * 0.06, Math.PI, 0); ctx.fill();
-        // Minarets
-        ctx.fillRect(W * 0.14, H * 0.48, 12, H * 0.32);
-        ctx.fillRect(W * 0.86 - 12, H * 0.48, 12, H * 0.32);
-        ctx.restore();
-      }
-      drawMughalArchFrame(ctx, W, H, "rgba(16, 5, 11, 0.66)", "rgba(247, 220, 139, 0.58)");
-      if (sc.id === "royal_romance") {
-        drawCoupleSilhouette(ctx, W * 0.50, H * 0.84, 1.15, "rgba(253, 224, 130, 0.72)");
-        drawBlossomBranches(ctx, W, H, rand, "#FB7185");
-      } else if (sc.id === "twilight_longing") {
-        // Solitary poetic woman at jharokha + glowing candle
-        ctx.save();
-        ctx.fillStyle = "#12060B";
-        ctx.beginPath(); ctx.arc(W * 0.62, H * 0.50, 22, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(W * 0.48, H * 0.86);
-        ctx.bezierCurveTo(W * 0.50, H * 0.60, W * 0.55, H * 0.54, W * 0.64, H * 0.55);
-        ctx.bezierCurveTo(W * 0.76, H * 0.58, W * 0.80, H * 0.72, W * 0.82, H * 0.86);
-        ctx.closePath(); ctx.fill();
-        ctx.restore();
-        drawGlowingDiya(ctx, W * 0.30, H * 0.68, 0.52);
-      } else {
-        drawCoupleSilhouette(ctx, W * 0.50, H * 0.85, 0.92, "rgba(224, 242, 254, 0.65)");
-      }
-    } else if (sc.id === "nature_bloom" || sc.id === "autumn_forest") {
-      // Sunbeams + lush trees/blossoms + lotus pond or golden path
-      ctx.save();
-      for (var nb = 0; nb < 6; nb++) {
-        ctx.fillStyle = "rgba(254, 240, 138, 0.08)";
-        ctx.beginPath();
-        ctx.moveTo(W * (0.2 + nb * 0.14), 0);
-        ctx.lineTo(W * (0.05 + nb * 0.16), H * 0.85);
-        ctx.lineTo(W * (0.18 + nb * 0.16), H * 0.85);
-        ctx.closePath(); ctx.fill();
-      }
-      ctx.restore();
-      drawBlossomBranches(ctx, W, H, rand, sc.id === "autumn_forest" ? "#F59E0B" : "#F472B6");
-      if (sc.id === "nature_bloom") {
-        drawLotus(ctx, W * 0.50, H * 0.68, 1.1, "#FB7185");
-        drawLotus(ctx, W * 0.25, H * 0.74, 0.65, "#F9A8D4");
-        drawLotus(ctx, W * 0.75, H * 0.74, 0.65, "#F9A8D4");
-      } else {
-        // Winding golden forest path
-        ctx.save();
-        var pg = ctx.createLinearGradient(0, H * 0.55, 0, H);
-        pg.addColorStop(0, "rgba(253, 224, 130, 0.45)");
-        pg.addColorStop(1, "rgba(180, 83, 9, 0.15)");
-        ctx.fillStyle = pg;
-        ctx.beginPath();
-        ctx.moveTo(W * 0.48, H * 0.54);
-        ctx.quadraticCurveTo(W * 0.32, H * 0.70, W * 0.18, H);
-        ctx.lineTo(W * 0.82, H);
-        ctx.quadraticCurveTo(W * 0.62, H * 0.70, W * 0.52, H * 0.54);
-        ctx.closePath(); ctx.fill();
-        ctx.restore();
-      }
-    } else if (sc.id === "ghazal_mehfil") {
-      // Royal Mushaira Chamber Arch + Hanging Brass Lantern + Glowing Diya + Rose
-      drawMughalArchFrame(ctx, W, H, "rgba(22, 5, 9, 0.70)", "rgba(247, 220, 139, 0.62)");
-      // Hanging lantern
-      ctx.save();
-      var lx = W * 0.50, ly = H * 0.34;
-      ctx.strokeStyle = "#F7DC8B"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(lx, H * 0.08); ctx.lineTo(lx, ly - 32); ctx.stroke();
-      var la = ctx.createRadialGradient(lx, ly, 4, lx, ly, 105);
-      la.addColorStop(0, "#FFFDF5"); la.addColorStop(0.32, "rgba(253, 210, 80, 0.65)"); la.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = la; ctx.beginPath(); ctx.arc(lx, ly, 105, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#2C0A12"; ctx.strokeStyle = "#F7DC8B"; ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(lx - 18, ly - 24); ctx.lineTo(lx + 18, ly - 24);
-      ctx.lineTo(lx + 24, ly + 22); ctx.lineTo(lx - 24, ly + 22);
-      ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#FEF08A";
-      ctx.fillRect(lx - 10, ly - 14, 20, 26);
-      ctx.restore();
-      drawGlowingDiya(ctx, W * 0.50, H * 0.66, 0.75);
-    } else if (sc.id === "vibrant_mehfil") {
-      // Floating Glowing Sky Lanterns (आकाशदीप)
-      ctx.save();
-      for (var sl = 0; sl < 14; sl++) {
-        var sx = W * (0.12 + rand() * 0.76), sy = H * (0.12 + rand() * 0.58);
-        var ss = 0.45 + rand() * 0.9;
-        var sg = ctx.createRadialGradient(sx, sy, 2, sx, sy, 40 * ss);
-        sg.addColorStop(0, "#FFFBEB"); sg.addColorStop(0.4, "rgba(251, 146, 60, 0.65)"); sg.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(sx, sy, 40 * ss, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = "rgba(253, 186, 116, 0.92)";
-        ctx.beginPath(); ctx.ellipse(sx, sy, 10 * ss, 14 * ss, 0, 0, Math.PI * 2); ctx.fill();
-      }
-      ctx.restore();
-    } else {
-      // Patriotic / Warm Home / Sunrise Path: Majestic Heritage Horizon + Winding Golden Path + Lone Poet/Traveler
-      ctx.save();
-      // Distant hills
-      ctx.fillStyle = "rgba(26, 12, 16, 0.65)";
-      ctx.beginPath(); ctx.moveTo(0, H); ctx.lineTo(0, H * 0.62);
-      ctx.quadraticCurveTo(W * 0.25, H * 0.50, W * 0.50, H * 0.60);
-      ctx.quadraticCurveTo(W * 0.75, H * 0.50, W, H * 0.62);
-      ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
-      // Winding golden sunrise path
-      var pGrad = ctx.createLinearGradient(0, H * 0.58, 0, H);
-      pGrad.addColorStop(0, "rgba(254, 240, 138, 0.75)");
-      pGrad.addColorStop(1, "rgba(217, 119, 6, 0.12)");
-      ctx.fillStyle = pGrad;
-      ctx.beginPath();
-      ctx.moveTo(orbX - 10, H * 0.59);
-      ctx.quadraticCurveTo(W * 0.34, H * 0.72, W * 0.20, H);
-      ctx.lineTo(W * 0.80, H);
-      ctx.quadraticCurveTo(W * 0.64, H * 0.72, orbX + 10, H * 0.59);
-      ctx.closePath(); ctx.fill();
-      // Banyan / heritage tree silhouette on right edge
-      ctx.fillStyle = "rgba(18, 7, 10, 0.88)";
-      ctx.fillRect(W * 0.84, H * 0.42, 16, H * 0.38);
-      ctx.beginPath();
-      ctx.arc(W * 0.84, H * 0.38, 56, 0, Math.PI * 2);
-      ctx.arc(W * 0.76, H * 0.42, 42, 0, Math.PI * 2);
-      ctx.arc(W * 0.94, H * 0.43, 44, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      drawBirds(ctx, W, H, rand, W * 0.42, H * 0.28, 7);
-    }
-
-    // 4. Dreamy Golden Bokeh & Floating Petals/Embers
-    ctx.save();
-    for (var b = 0; b < 36; b++) {
-      var bx = rand() * W, by = rand() * H * 0.84;
-      var br = 1.5 + rand() * 13;
-      ctx.fillStyle = (b % 3 === 0) ? "rgba(255, 248, 220, 0.36)" : "rgba(253, 211, 77, 0.18)";
-      ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.restore();
-
-    // 5. Cinematic Vignette & Fine Painterly Frame Glow
-    var vig = ctx.createRadialGradient(W * 0.5, H * 0.44, W * 0.26, W * 0.5, H * 0.5, H * 0.72);
-    vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(8, 3, 6, 0.54)");
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, W, H);
-  }
-
-  function getMasterCoverUrl48(poem) {
-    var info = pickScene48(poem);
-    if (info.customCover) return info.customCover;
-    var key = info.pid + "_" + info.scene.id + "_" + info.styleIdx + "_" + info.seed;
-    if (renderCache48[key]) return renderCache48[key];
+  /* ---------------- 2. INSTANT 0ms SOFT ATMOSPHERIC BASE (WHILE REAL ART FADES IN) ---------------- */
+  var baseThumbCache = {};
+  function getInstantAtmosphericBase(info) {
+    var pal = info.concept.pal;
+    var key = info.concept.id + "_" + info.modeIdx;
+    if (baseThumbCache[key]) return baseThumbCache[key];
     var c = document.createElement("canvas");
-    c.width = 480;
-    c.height = 640;
-    drawMasterpieceScene34(c.getContext("2d"), 480, 640, info);
+    c.width = 240; c.height = 320;
+    var ctx = c.getContext("2d");
+    var g = ctx.createLinearGradient(0, 0, 240, 320);
+    g.addColorStop(0, pal[0]);
+    g.addColorStop(0.48, pal[1]);
+    g.addColorStop(0.85, pal[2]);
+    g.addColorStop(1, pal[0]);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 240, 320);
+    var glow = ctx.createRadialGradient(120, 105, 8, 120, 105, 130);
+    glow.addColorStop(0, pal[3]);
+    glow.addColorStop(0.35, "rgba(255,235,175,0.22)");
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 240, 320);
     var out = "";
-    try { out = c.toDataURL("image/jpeg", 0.88); } catch (e) { out = ""; }
-    renderCache48[key] = out;
+    try { out = c.toDataURL("image/jpeg", 0.72); } catch (e) {}
+    baseThumbCache[key] = out;
     return out;
   }
 
-  // Expose zero-limit local art generator for AI Studio tab too!
-  window.generateUnlimitedLocalArtDataUrl = function(promptText, styleHint, seedNum) {
-    var fakePoem = { id: "ai_studio_" + (seedNum || Date.now()), title: promptText || "", content: promptText || "", genre: "काव्य", mood: "" };
-    var info = pickScene48(fakePoem);
-    if (typeof seedNum === "number") info.seed = seedNum;
-    if (String(styleHint || "").indexOf("watercolor") !== -1) info.style = ART_STYLES_48[3];
-    else if (String(styleHint || "").indexOf("royal") !== -1) info.style = ART_STYLES_48[1];
-    var c = document.createElement("canvas");
-    c.width = 720;
-    c.height = 960;
-    drawMasterpieceScene34(c.getContext("2d"), 720, 960, info);
-    try { return c.toDataURL("image/jpeg", 0.90); } catch (e) { return ""; }
-  };
+  /* ---------------- 3. DUAL ZERO-LIMIT REAL ART FETCHERS (WIKIMEDIA COMMONS + ART INSTITUTE OF CHICAGO) ---------------- */
+  var BAD_TITLE_RE = /\b(map|chart|diagram|logo|icon|flag|coat[_ ]of[_ ]arms|seal|stamp|coin|scan|page|newspaper|wiki|screenshot|signature|grave|tomb|cemetery|funeral|corpse|skull|army|tank|gun|military|politician|minister|president|governor|parliament|election|blueprint|plan|elevation|mugshot|passport|table|graph|svg|pdf|djvu|title[_ ]page|frontispiece|manuscript|document|certificate|plaque|signboard|road[_ ]sign|billboard|bus|train|truck|airport|factory|hospital|police|court|locator|blank|outline|schematic)\b/i;
 
-  window.generateAutoBhavImage = function(poem) {
-    if (!poem) return "";
-    var info = pickScene48(poem);
-    if (info.customCover) return info.customCover;
-    var c = document.createElement("canvas");
-    c.width = 600;
-    c.height = 800;
-    var ctx = c.getContext("2d");
-    drawMasterpieceScene34(ctx, 600, 800, info);
-    var sc = ctx.createLinearGradient(0, 440, 0, 800);
-    sc.addColorStop(0, "rgba(12, 4, 7, 0)");
-    sc.addColorStop(0.55, "rgba(12, 4, 7, 0.74)");
-    sc.addColorStop(1, "rgba(10, 3, 6, 0.96)");
-    ctx.fillStyle = sc; ctx.fillRect(0, 440, 600, 360);
-    ctx.strokeStyle = "rgba(247, 220, 139, 0.65)"; ctx.lineWidth = 4; ctx.strokeRect(14, 14, 572, 772);
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#FFF9E6"; ctx.font = "700 34px 'Yatra One', serif";
-    var ttl = String(poem.title || "काव्य रचना").trim();
-    if (ttl.length > 24) ttl = ttl.slice(0, 23) + "…";
-    ctx.fillText(ttl, 300, 700);
-    ctx.fillStyle = "#F7DC8B"; ctx.font = "600 22px 'Noto Sans Devanagari', sans-serif";
-    ctx.fillText("✒️ " + String(poem.poet || "काव्य चौपाल").trim(), 300, 748);
-    try { return c.toDataURL("image/jpeg", 0.85); } catch (e) { return ""; }
-  };
+  var queryPoolCache = {};
+  var queryInFlight = {};
+  var assignedUrlToPoem = {}; // Global deduplication: url -> poemId
 
-  /* ---------------- 3:4 ZERO-LIMIT CINEMATIC POSTER CARD BUILDER ---------------- */
-  function buildPosterMediaHTML48(p, opts) {
+  // Pre-seed deduplication map from cached URLs so no two cached poems ever collide
+  Object.keys(cachedPoemUrls).forEach(function(pid) {
+    var u = cachedPoemUrls[pid];
+    if (u && typeof u === "string") {
+      if (!assignedUrlToPoem[u]) assignedUrlToPoem[u] = pid;
+      else delete cachedPoemUrls[pid]; // Force fresh unique image if duplicate found in old cache!
+    }
+  });
+
+  function fetchWikimediaPool(queryStr) {
+    var url = "https://commons.wikimedia.org/w/api.php?origin=*&action=query&generator=search&gsrnamespace=6&gsrlimit=28&gsrsearch=" +
+      encodeURIComponent("filetype:bitmap " + queryStr) +
+      "&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=640&format=json";
+    return fetch(url)
+      .then(function(r) { if (!r.ok) throw new Error("WM HTTP " + r.status); return r.json(); })
+      .then(function(data) {
+        var pages = (data && data.query && data.query.pages) ? Object.values(data.query.pages) : [];
+        var items = [];
+        pages.forEach(function(pg) {
+          var title = String(pg.title || "");
+          if (BAD_TITLE_RE.test(title)) return;
+          var ii = pg.imageinfo && pg.imageinfo[0];
+          if (!ii) return;
+          var mime = String(ii.mime || "").toLowerCase();
+          if (mime !== "image/jpeg" && mime !== "image/png") return;
+          var w = Number(ii.width || 0), h = Number(ii.height || 0);
+          if (w < 520 || h < 420) return;
+          var ratio = w / h;
+          if (ratio < 0.42 || ratio > 1.85) return;
+          var thumb = ii.thumburl || ii.url;
+          if (!thumb) return;
+          // Prefer portrait / square framing for 3:4 cards
+          var aspectScore = Math.abs(ratio - 0.78);
+          items.push({ url: thumb, source: "📸 फ़ोटो", title: title.replace(/^File:/i, "").replace(/\.[^.]+$/, ""), score: aspectScore });
+        });
+        items.sort(function(a, b) { return a.score - b.score; });
+        return items;
+      })
+      .catch(function() { return []; });
+  }
+
+  function fetchChicagoArtPool(queryStr) {
+    var url = "https://api.artic.edu/api/v1/artworks/search?q=" + encodeURIComponent(queryStr) +
+      "&query[term][is_public_domain]=true&fields=id,title,image_id,artwork_type_title&limit=24";
+    return fetch(url)
+      .then(function(r) { if (!r.ok) throw new Error("AIC HTTP " + r.status); return r.json(); })
+      .then(function(data) {
+        var arr = (data && Array.isArray(data.data)) ? data.data : [];
+        var allowed = { "Painting": 1, "Drawing and Watercolor": 1, "Photograph": 1, "Print": 1 };
+        var items = [];
+        arr.forEach(function(it) {
+          if (!it || !it.image_id) return;
+          if (it.artwork_type_title && !allowed[it.artwork_type_title]) return;
+          var imgUrl = "https://www.artic.edu/iiif/2/" + it.image_id + "/full/600,/0/default.jpg";
+          items.push({ url: imgUrl, source: "🖼️ ललित कला", title: it.title || "Classical Art", score: 0.2 });
+        });
+        return items;
+      })
+      .catch(function() { return []; });
+  }
+
+  function getPoolForConceptAndMode(concept, modeId, customQuery) {
+    var key = customQuery ? ("custom|" + modeId + "|" + customQuery) : (concept.id + "|" + modeId);
+    if (queryPoolCache[key]) return Promise.resolve(queryPoolCache[key]);
+    if (queryInFlight[key]) return queryInFlight[key];
+
+    var p1, p2;
+    if (customQuery) {
+      var enQ = translateHindiQuery49(customQuery);
+      p1 = fetchWikimediaPool(enQ);
+      p2 = fetchChicagoArtPool(enQ);
+    } else if (modeId === "photo") {
+      p1 = fetchWikimediaPool(concept.qPhoto);
+      p2 = fetchWikimediaPool(concept.qIndian);
+    } else if (modeId === "painting") {
+      p1 = fetchChicagoArtPool(concept.qPaint);
+      p2 = fetchWikimediaPool(concept.qPaint + " painting");
+    } else if (modeId === "indian") {
+      p1 = fetchWikimediaPool(concept.qIndian);
+      p2 = fetchChicagoArtPool("indian " + concept.qPaint);
+    } else {
+      // Auto best: pair preferred source + secondary rich source for 25–40 unique verified artworks!
+      if (concept.prefer === "painting") {
+        p1 = fetchChicagoArtPool(concept.qPaint);
+        p2 = fetchWikimediaPool(concept.qPhoto);
+      } else if (concept.prefer === "indian") {
+        p1 = fetchWikimediaPool(concept.qIndian);
+        p2 = fetchChicagoArtPool(concept.qPaint);
+      } else {
+        p1 = fetchWikimediaPool(concept.qPhoto);
+        p2 = fetchChicagoArtPool(concept.qPaint);
+      }
+    }
+
+    queryInFlight[key] = Promise.all([p1, p2]).then(function(res) {
+      var combined = [];
+      var seen = {};
+      // Interleave p1 & p2 so variety is huge right from index 0!
+      var a = res[0] || [], b = res[1] || [];
+      var maxL = Math.max(a.length, b.length);
+      for (var i = 0; i < maxL; i++) {
+        if (i < a.length && !seen[a[i].url]) { seen[a[i].url] = 1; combined.push(a[i]); }
+        if (i < b.length && !seen[b[i].url]) { seen[b[i].url] = 1; combined.push(b[i]); }
+      }
+      queryPoolCache[key] = combined;
+      delete queryInFlight[key];
+      return combined;
+    });
+    return queryInFlight[key];
+  }
+
+  function selectUniqueUrlFromPool(pid, pool, variantIdx, seedNum) {
+    if (!pool || !pool.length) return "";
+    var startIdx = (Math.abs(seedNum) + (variantIdx || 0)) % pool.length;
+    // Pass 1: strictly pick an image NOT already assigned to any other poem!
+    for (var step = 0; step < pool.length; step++) {
+      var idx = (startIdx + step) % pool.length;
+      var candidate = pool[idx].url;
+      if (!assignedUrlToPoem[candidate] || assignedUrlToPoem[candidate] === pid) {
+        // Release previous URL held by this poem if switching variant
+        Object.keys(assignedUrlToPoem).forEach(function(u) {
+          if (assignedUrlToPoem[u] === pid && u !== candidate) delete assignedUrlToPoem[u];
+        });
+        assignedUrlToPoem[candidate] = pid;
+        return candidate;
+      }
+    }
+    return pool[startIdx].url;
+  }
+
+  function applyRealUrlToDom(pid, imgUrl) {
+    if (!imgUrl) return;
+    document.querySelectorAll('img.kc-poster-real[data-pid="' + pid.replace(/"/g, "") + '"]').forEach(function(el) {
+      if (el.getAttribute("src") === imgUrl && el.classList.contains("is-ready")) return;
+      el.onload = function() { el.classList.add("is-ready"); };
+      el.onerror = function() {
+        // If one image fails to load, try next variant automatically!
+        if (!el.dataset.errRetry) {
+          el.dataset.errRetry = "1";
+          delete cachedPoemUrls[pid];
+          delete assignedUrlToPoem[imgUrl];
+          var p = (state.poems || []).find(function(x) { return x.id === pid; });
+          if (p) hydrateSinglePoemCover(p, true);
+        }
+      };
+      el.src = imgUrl;
+    });
+  }
+
+  function hydrateSinglePoemCover(poem, forceNext) {
+    if (!poem || !poem.id) return;
+    var info = analyzePoemConcept49(poem);
+    if (info.customCover) {
+      applyRealUrlToDom(info.pid, info.customCover);
+      return;
+    }
+    if (!forceNext && cachedPoemUrls[info.pid]) {
+      applyRealUrlToDom(info.pid, cachedPoemUrls[info.pid]);
+      return;
+    }
+    var seedNum = hashStr49(info.pid + "_" + (poem.title || ""));
+    getPoolForConceptAndMode(info.concept, info.mode.id, "").then(function(pool) {
+      if (!pool.length && info.secondary) {
+        return getPoolForConceptAndMode(info.secondary, "auto", "");
+      }
+      return pool;
+    }).then(function(pool) {
+      if (!pool || !pool.length) {
+        return getPoolForConceptAndMode(CONCEPTS_49[19], "auto", "");
+      }
+      return pool;
+    }).then(function(pool) {
+      var chosen = selectUniqueUrlFromPool(info.pid, pool, info.variantIdx + (forceNext ? 1 : 0), seedNum);
+      if (chosen) {
+        cachedPoemUrls[info.pid] = chosen;
+        saveCachedUrls49();
+        applyRealUrlToDom(info.pid, chosen);
+      }
+    });
+  }
+
+  var hydrateTimer = null;
+  function scheduleHydrateVisibleCovers() {
+    clearTimeout(hydrateTimer);
+    hydrateTimer = setTimeout(function() {
+      var seenIds = {};
+      document.querySelectorAll("img.kc-poster-real[data-pid]").forEach(function(el) {
+        var pid = el.getAttribute("data-pid");
+        if (!pid || seenIds[pid]) return;
+        seenIds[pid] = true;
+        var p = (state.poems || []).find(function(x) { return x.id === pid; });
+        if (p) hydrateSinglePoemCover(p, false);
+      });
+    }, 40);
+  }
+
+  /* ---------------- 4. 3:4 POSTER HTML BUILDER (PRATILIPI-GRADE CLEAN LAYOUT) ---------------- */
+  function buildPosterMediaHTML49(p, opts) {
     var o = opts || {};
-    var info = pickScene48(p);
-    var coverUrl = getMasterCoverUrl48(p);
+    var info = analyzePoemConcept49(p);
+    var baseUrl = getInstantAtmosphericBase(info);
+    var instantReal = info.customCover || cachedPoemUrls[info.pid] || "";
     var liked = (state.favorites || []).indexOf(p.id) !== -1;
     var dCnt = (typeof getTotalDaad === "function") ? getTotalDaad(p) : 0;
     var genreTxt = p.genre || "काव्य";
-    var pillTxt = info.scene.motif + " " + info.scene.label + " • " + info.mood;
+    var pillTxt = info.concept.motif + " " + info.concept.label + " • " + info.mood;
 
     return "<div class=\"kc-poster-media\">" +
-      "<img class=\"kc-poster-base\" src=\"" + coverUrl + "\" alt=\"" + esc(p.title || "भाव चित्र") + "\" />" +
+      "<img class=\"kc-poster-base\" src=\"" + baseUrl + "\" alt=\"" + esc(p.title || "भाव चित्र") + "\" />" +
+      "<img class=\"kc-poster-real" + (instantReal ? " is-ready" : "") + "\" data-pid=\"" + esc(info.pid) + "\" crossorigin=\"anonymous\" loading=\"lazy\" decoding=\"async\"" +
+        (instantReal ? (" src=\"" + esc(instantReal) + "\"") : "") +
+        " alt=\"" + esc(p.title || "भाव चित्र") + "\" />" +
+      "<div class=\"kc-poster-grade\" style=\"background:" + info.concept.grade + ";\"></div>" +
       (o.hideTopBar ? "" : (
         "<div class=\"kc-poster-top-bar\">" +
           "<span class=\"kc-poster-genre-pill\">" + esc(genreTxt) + "</span>" +
@@ -24365,7 +24225,7 @@ function renderStudioPane() {
     var statsRight = (cCnt > 0 ? ("💬 " + cCnt + " • ") : "") + "पढ़ें →";
 
     return "<article class=\"kc-poster-card\" onclick=\"openReader(dec('" + arg(p.id) + "'))\">" +
-      buildPosterMediaHTML48(p, {}) +
+      buildPosterMediaHTML49(p, {}) +
       "<div class=\"kc-poster-foot\">" +
         "<div class=\"kc-poster-author\" onclick=\"event.stopPropagation(); openPoetProfile(dec('" + arg(p.poet) + "'))\">✒️ " + esc(p.poet || "रचनाकार") + "</div>" +
         "<div class=\"kc-poster-stats\"><span>" + statsLeft + "</span><span style=\"color:var(--gold); font-weight:700;\">" + statsRight + "</span></div>" +
@@ -24373,7 +24233,7 @@ function renderStudioPane() {
     "</article>";
   };
 
-  function renderFeaturedShelf48() {
+  function renderFeaturedShelf49() {
     var grid = document.getElementById("poems-grid");
     if (!grid) return;
     var oldShelf = document.getElementById("kc-home-poster-shelf");
@@ -24397,7 +24257,7 @@ function renderStudioPane() {
         shelfList.slice(0, 10).map(function(p) {
           var vHidden = (typeof isViewsHiddenForPoetName === "function") ? isViewsHiddenForPoetName(p.poet) : false;
           return "<div class=\"kc-shelf-item\" onclick=\"openReader(dec('" + arg(p.id) + "'))\">" +
-            buildPosterMediaHTML48(p, { hideTopBar: false }) +
+            buildPosterMediaHTML49(p, { hideTopBar: false }) +
             "<div class=\"kc-shelf-item-title\">" + esc(p.title) + "</div>" +
             "<div class=\"kc-shelf-item-sub\">" + esc(p.poet) + (!vHidden ? (" • 👁️ " + Number(p.views || 0)) : "") + "</div>" +
           "</div>";
@@ -24413,54 +24273,101 @@ function renderStudioPane() {
       else grid.insertAdjacentElement("beforebegin", oldShelf);
     }
     oldShelf.innerHTML = shelfHtml;
+    scheduleHydrateVisibleCovers();
   }
 
-  /* ---------------- SPOTLIGHT, READER & UNLIMITED CONTROLS (REGEN / STYLE / UPLOAD / DOWNLOAD) ---------------- */
-  var _prevRenderSpot48 = window.renderSpotlight;
-  if (typeof _prevRenderSpot48 === "function") {
-    window.renderSpotlight = function(shouldFlash) {
-      _prevRenderSpot48(shouldFlash);
-      var wrap = document.getElementById("spotlight-wrap");
-      if (!wrap) return;
-      var pool = (typeof getChaupalSahityaPoems === "function") ? getChaupalSahityaPoems() : (state.poems || []);
-      if (!pool.length) return;
-      var feat = pool[state.spotlightIdx % pool.length] || pool[0];
-      var oldThumb = wrap.querySelector(".spotlight-bhav-thumb, .kc-spot-poster-wrap");
-      if (oldThumb && feat) {
-        var box = document.createElement("div");
-        box.className = "kc-spot-poster-wrap";
-        box.onclick = function() { openReader(feat.id); };
-        box.innerHTML = buildPosterMediaHTML48(feat, { hideTopBar: true });
-        oldThumb.replaceWith(box);
-      }
-    };
-  }
-
+  /* ---------------- 5. INTERACTIVE READER CONTROLS (NEXT UNIQUE / MODE / VISUAL SEARCH PICKER / UPLOAD / HD DOWNLOAD) ---------------- */
   window.regeneratePoemBhavArt = function(poemId) {
+    var p = (state.poems || []).find(function(x) { return x.id === poemId; });
+    if (!p) return;
     var cur = artPrefs[poemId] || {};
-    cur.seed = Math.floor(10000 + Math.random() * 980000);
+    cur.variantIdx = (Number(cur.variantIdx || 0) + 1);
     delete cur.customCover;
     artPrefs[poemId] = cur;
-    saveArtPrefs();
-    showToast("नया भाव-चित्र तुरंत तैयार हो गया (असीमित) 🎨✨");
-    if (state.currentReaderPoemId === poemId) openReader(poemId);
-    renderPoemsGrid();
-    renderFeaturedShelf48();
-    if (state.activeTab === "kosh" && typeof renderKavyaKoshTab === "function") renderKavyaKoshTab();
+    saveArtPrefs49();
+    var oldUrl = cachedPoemUrls[poemId];
+    if (oldUrl && assignedUrlToPoem[oldUrl] === poemId) delete assignedUrlToPoem[oldUrl];
+    delete cachedPoemUrls[poemId];
+    saveCachedUrls49();
+    if (p.customCover) delete p.customCover;
+    showToast("अगला अनूठा भाव-चित्र लोड हो रहा है... ✨");
+    hydrateSinglePoemCover(p, true);
   };
 
   window.cyclePoemBhavStyle = function(poemId) {
+    var p = (state.poems || []).find(function(x) { return x.id === poemId; });
+    if (!p) return;
     var cur = artPrefs[poemId] || {};
-    cur.styleIdx = ((typeof cur.styleIdx === "number" ? cur.styleIdx : 0) + 1) % ART_STYLES_48.length;
+    cur.modeIdx = ((typeof cur.modeIdx === "number" ? cur.modeIdx : 0) + 1) % MEDIA_MODES_49.length;
+    cur.variantIdx = 0;
     delete cur.customCover;
     artPrefs[poemId] = cur;
-    saveArtPrefs();
-    var st = ART_STYLES_48[cur.styleIdx];
-    showToast("कला शैली: " + st.label);
+    saveArtPrefs49();
+    delete cachedPoemUrls[poemId];
+    saveCachedUrls49();
+    var m = MEDIA_MODES_49[cur.modeIdx];
+    showToast("चित्र माध्यम: " + m.label);
     if (state.currentReaderPoemId === poemId) openReader(poemId);
-    renderPoemsGrid();
-    renderFeaturedShelf48();
-    if (state.activeTab === "kosh" && typeof renderKavyaKoshTab === "function") renderKavyaKoshTab();
+    hydrateSinglePoemCover(p, false);
+  };
+
+  window.togglePoemArtPicker = function(poemId) {
+    var drawer = document.getElementById("kc-art-picker-drawer");
+    if (!drawer) return;
+    var isOpen = drawer.style.display === "block";
+    if (isOpen) { drawer.style.display = "none"; return; }
+    drawer.style.display = "block";
+    window.searchPoemGalleryArt(poemId, "");
+  };
+
+  window.searchPoemGalleryArt = function(poemId, customTerm) {
+    var p = (state.poems || []).find(function(x) { return x.id === poemId; });
+    var resBox = document.getElementById("kc-art-picker-results");
+    if (!p || !resBox) return;
+    var inp = document.getElementById("kc-art-search-inp");
+    var q = (typeof customTerm === "string" && customTerm.trim()) ? customTerm.trim() : (inp ? inp.value.trim() : "");
+    var info = analyzePoemConcept49(p);
+    resBox.innerHTML = "<div style=\"font-size:12px; color:var(--text-muted); padding:8px 0;\">✨ इस रचना के भाव अनुसार अनूठे चित्र खोजे जा रहे हैं...</div>";
+
+    getPoolForConceptAndMode(info.concept, info.mode.id, q).then(function(pool) {
+      if (!pool || !pool.length) {
+        resBox.innerHTML = "<div style=\"font-size:12px; color:var(--text-muted); padding:8px 0;\">कोई चित्र नहीं मिला — कृपया अन्य सरल शब्द लिखें (जैसे: गुलाब, चाँद, बारिश, दीपक, हिमालय)।</div>";
+        return;
+      }
+      var curUrl = info.customCover || cachedPoemUrls[info.pid] || "";
+      resBox.innerHTML = "<div class=\"kc-art-picker-grid\">" +
+        pool.slice(0, 9).map(function(item) {
+          var isSel = (curUrl === item.url);
+          return "<div class=\"kc-art-pick-tile" + (isSel ? " selected" : "") + "\" onclick=\"selectGalleryCoverForPoem(dec('" + arg(poemId) + "'), dec('" + arg(item.url) + "'))\">" +
+            "<img src=\"" + esc(item.url) + "\" loading=\"lazy\" crossorigin=\"anonymous\" alt=\"विकल्प\" />" +
+            "<span class=\"kc-art-pick-src\">" + esc(item.source) + "</span>" +
+          "</div>";
+        }).join("") +
+      "</div>";
+    });
+  };
+
+  window.selectGalleryCoverForPoem = function(poemId, chosenUrl) {
+    if (!chosenUrl) return;
+    var p = (state.poems || []).find(function(x) { return x.id === poemId; });
+    var cur = artPrefs[poemId] || {};
+    cur.customCover = chosenUrl;
+    artPrefs[poemId] = cur;
+    saveArtPrefs49();
+    cachedPoemUrls[poemId] = chosenUrl;
+    assignedUrlToPoem[chosenUrl] = poemId;
+    saveCachedUrls49();
+    if (p) {
+      p.customCover = chosenUrl;
+      var myEm = (state.currentUser && state.currentUser.email || "").toLowerCase().trim();
+      var canCloud = state.adminUnlocked || (myEm && (p.ownerEmail || "").toLowerCase().trim() === myEm);
+      if (canCloud && typeof cloudSaveDoc === "function") cloudSaveDoc("poems", p.id, p);
+      else if (typeof saveLocalCache === "function") saveLocalCache();
+    }
+    applyRealUrlToDom(poemId, chosenUrl);
+    showToast("यह भाव-चित्र रचना के लिए स्थायी रूप से सेट हो गया ✓");
+    var drawer = document.getElementById("kc-art-picker-drawer");
+    if (drawer) drawer.style.display = "none";
   };
 
   window.uploadCustomPoemCover = function(poemId, fileInput) {
@@ -24473,32 +24380,11 @@ function renderStudioPane() {
         var c = document.createElement("canvas");
         c.width = 600; c.height = 800;
         var ctx = c.getContext("2d");
-        // Center-crop to 3:4
         var scale = Math.max(600 / img.width, 800 / img.height);
         var dw = img.width * scale, dh = img.height * scale;
         ctx.drawImage(img, (600 - dw) / 2, (800 - dh) / 2, dw, dh);
-        var dataUrl = c.toDataURL("image/jpeg", 0.84);
-        var cur = artPrefs[poemId] || {};
-        cur.customCover = dataUrl;
-        artPrefs[poemId] = cur;
-        saveArtPrefs();
-        // If author or admin, persist to poem in cloud!
-        var p = (state.poems || []).find(function(x) { return x.id === poemId; });
-        if (p) {
-          p.customCover = dataUrl;
-          var myEm = (state.currentUser && state.currentUser.email || "").toLowerCase().trim();
-          var canSaveCloud = state.adminUnlocked || (myEm && (p.ownerEmail || "").toLowerCase().trim() === myEm);
-          if (canSaveCloud && typeof cloudSaveDoc === "function") {
-            cloudSaveDoc("poems", p.id, p);
-          } else if (typeof saveLocalCache === "function") {
-            saveLocalCache();
-          }
-        }
-        showToast("आपका कस्टम 3:4 भाव-चित्र सहेज दिया गया 📷✓");
-        if (state.currentReaderPoemId === poemId) openReader(poemId);
-        renderPoemsGrid();
-        renderFeaturedShelf48();
-        if (state.activeTab === "kosh" && typeof renderKavyaKoshTab === "function") renderKavyaKoshTab();
+        var dataUrl = c.toDataURL("image/jpeg", 0.85);
+        window.selectGalleryCoverForPoem(poemId, dataUrl);
       };
       img.src = ev.target.result;
     };
@@ -24508,25 +24394,33 @@ function renderStudioPane() {
   window.downloadCinematicPoster34 = function(poemId) {
     var p = (state.poems || []).find(function(x) { return x.id === poemId; });
     if (!p) return;
-    var info = pickScene48(p);
+    var info = analyzePoemConcept49(p);
+    var realUrl = info.customCover || cachedPoemUrls[info.pid] || "";
     var c = document.createElement("canvas");
     c.width = 900; c.height = 1200;
     var ctx = c.getContext("2d");
 
-    function finishDraw(customImg) {
-      if (customImg) ctx.drawImage(customImg, 0, 0, 900, 1200);
-      else drawMasterpieceScene34(ctx, 900, 1200, info);
-
-      var sc = ctx.createLinearGradient(0, 680, 0, 1200);
+    function renderAndSave(imgObj) {
+      if (imgObj && imgObj.naturalWidth > 0) {
+        var scCover = Math.max(900 / imgObj.naturalWidth, 1200 / imgObj.naturalHeight);
+        var dw = imgObj.naturalWidth * scCover, dh = imgObj.naturalHeight * scCover;
+        ctx.drawImage(imgObj, (900 - dw) / 2, (1200 - dh) / 2, dw, dh);
+      } else {
+        var pal = info.concept.pal;
+        var g = ctx.createLinearGradient(0, 0, 900, 1200);
+        g.addColorStop(0, pal[0]); g.addColorStop(0.5, pal[1]); g.addColorStop(1, pal[2]);
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 900, 1200);
+      }
+      var sc = ctx.createLinearGradient(0, 660, 0, 1200);
       sc.addColorStop(0, "rgba(12, 4, 7, 0)");
-      sc.addColorStop(0.5, "rgba(12, 4, 7, 0.74)");
+      sc.addColorStop(0.5, "rgba(12, 4, 7, 0.72)");
       sc.addColorStop(1, "rgba(10, 3, 6, 0.96)");
-      ctx.fillStyle = sc; ctx.fillRect(0, 680, 900, 520);
+      ctx.fillStyle = sc; ctx.fillRect(0, 660, 900, 540);
 
-      ctx.strokeStyle = "rgba(247, 220, 139, 0.78)"; ctx.lineWidth = 6; ctx.strokeRect(20, 20, 860, 1160);
+      ctx.strokeStyle = "rgba(247, 220, 139, 0.82)"; ctx.lineWidth = 6; ctx.strokeRect(20, 20, 860, 1160);
       ctx.textAlign = "center";
-      ctx.fillStyle = "rgba(15, 6, 10, 0.68)"; ctx.fillRect(265, 38, 370, 48);
-      ctx.strokeStyle = "#F7DC8B"; ctx.lineWidth = 2; ctx.strokeRect(265, 38, 370, 48);
+      ctx.fillStyle = "rgba(15, 6, 10, 0.68)"; ctx.fillRect(255, 38, 390, 48);
+      ctx.strokeStyle = "#F7DC8B"; ctx.lineWidth = 2; ctx.strokeRect(255, 38, 390, 48);
       ctx.fillStyle = "#FCE49C"; ctx.font = "700 24px 'Yatra One', serif";
       ctx.fillText("✦ " + ((state.settings && state.settings.appName) || "काव्य चौपाल") + " • " + (p.genre || "काव्य") + " ✦", 450, 70);
 
@@ -24538,41 +24432,93 @@ function renderStudioPane() {
       ctx.fillStyle = "#F7DC8B"; ctx.font = "700 32px 'Noto Sans Devanagari', sans-serif";
       ctx.fillText("✒️ " + String(p.poet || "काव्य चौपाल").trim(), 450, 1112);
 
-      var a = document.createElement("a");
-      a.href = c.toDataURL("image/png");
-      a.download = "kavya-chaupal-poster-" + p.id + ".png";
-      a.click();
-      showToast("3:4 शाही भाव-पोस्टर डाउनलोड हो गया 📥");
+      try {
+        var a = document.createElement("a");
+        a.href = c.toDataURL("image/png");
+        a.download = "kavya-chaupal-poster-" + p.id + ".png";
+        a.click();
+        showToast("3:4 शाही भाव-पोस्टर डाउनलोड हो गया 📥");
+      } catch (e) {
+        if (realUrl) window.open(realUrl, "_blank", "noopener");
+        showToast("चित्र नई टैब में खोला गया 📥");
+      }
     }
 
-    if (info.customCover) {
-      var ci = new Image();
-      ci.onload = function() { finishDraw(ci); };
-      ci.onerror = function() { finishDraw(null); };
-      ci.src = info.customCover;
+    if (realUrl) {
+      var im = new Image();
+      im.crossOrigin = "anonymous";
+      im.onload = function() { renderAndSave(im); };
+      im.onerror = function() { renderAndSave(null); };
+      im.src = realUrl;
     } else {
-      finishDraw(null);
+      renderAndSave(null);
     }
   };
 
-  var _prevOpenReader48 = window.openReader;
-  if (typeof _prevOpenReader48 === "function") {
+  // AI Studio zero-limit real-art search support
+  window.generateUnlimitedLocalArtDataUrl = function(promptText, styleHint, seedNum) {
+    var modeId = (String(styleHint || "").indexOf("watercolor") !== -1 || String(styleHint || "").indexOf("royal") !== -1) ? "painting" : "photo";
+    var fakeC = CONCEPTS_49[0];
+    getPoolForConceptAndMode(fakeC, modeId, promptText).then(function(pool) {
+      if (pool && pool.length) {
+        var pick = pool[Math.abs(seedNum || 0) % pool.length].url;
+        if (typeof aiLastImageUrl !== "undefined") aiLastImageUrl = pick;
+        var imgEl = document.querySelector("#ai-studio-body img");
+        if (imgEl) imgEl.src = pick;
+      }
+    });
+    return getInstantAtmosphericBase({ concept: CONCEPTS_49[Math.abs(seedNum || 0) % CONCEPTS_49.length], modeIdx: 0 });
+  };
+
+  /* ---------------- 6. HOOK SPOTLIGHT, READER, GRID & KAVYA KOSH ---------------- */
+  var _prevRenderSpot49 = window.renderSpotlight;
+  if (typeof _prevRenderSpot49 === "function") {
+    window.renderSpotlight = function(shouldFlash) {
+      _prevRenderSpot49(shouldFlash);
+      var wrap = document.getElementById("spotlight-wrap");
+      if (!wrap) return;
+      var pool = (typeof getChaupalSahityaPoems === "function") ? getChaupalSahityaPoems() : (state.poems || []);
+      if (!pool.length) return;
+      var feat = pool[state.spotlightIdx % pool.length] || pool[0];
+      var oldThumb = wrap.querySelector(".spotlight-bhav-thumb, .kc-spot-poster-wrap");
+      if (oldThumb && feat) {
+        var box = document.createElement("div");
+        box.className = "kc-spot-poster-wrap";
+        box.onclick = function() { openReader(feat.id); };
+        box.innerHTML = buildPosterMediaHTML49(feat, { hideTopBar: true });
+        oldThumb.replaceWith(box);
+        scheduleHydrateVisibleCovers();
+      }
+    };
+  }
+
+  var _prevOpenReader49 = window.openReader;
+  if (typeof _prevOpenReader49 === "function") {
     window.openReader = function(poemId) {
-      _prevOpenReader48(poemId);
+      _prevOpenReader49(poemId);
       var p = (state.poems || []).find(function(x) { return x.id === poemId; });
       var body = document.getElementById("reader-body");
       if (!p || !body) return;
-      var info = pickScene48(p);
+      var info = analyzePoemConcept49(p);
       var newHero = document.createElement("div");
       newHero.id = "kc-reader-poster-box";
       newHero.className = "kc-reader-poster-wrap";
       newHero.innerHTML =
-        buildPosterMediaHTML48(p, { hideTopBar: true }) +
+        buildPosterMediaHTML49(p, { hideTopBar: true }) +
         "<div class=\"kc-reader-art-tools\">" +
-          "<button type=\"button\" class=\"sm-btn\" onclick=\"regeneratePoemBhavArt(dec('" + arg(p.id) + "'))\">🎨 नया भाव-चित्र</button>" +
-          "<button type=\"button\" class=\"sm-btn\" onclick=\"cyclePoemBhavStyle(dec('" + arg(p.id) + "'))\">" + esc(info.style.label) + "</button>" +
+          "<button type=\"button\" class=\"sm-btn\" onclick=\"regeneratePoemBhavArt(dec('" + arg(p.id) + "'))\">🔄 अगला अनूठा चित्र</button>" +
+          "<button type=\"button\" class=\"sm-btn\" onclick=\"cyclePoemBhavStyle(dec('" + arg(p.id) + "'))\">" + esc(info.mode.label) + "</button>" +
+          "<button type=\"button\" class=\"sm-btn\" style=\"border-color:var(--gold);\" onclick=\"togglePoemArtPicker(dec('" + arg(p.id) + "'))\">🔍 भाव-दृश्य चुनें</button>" +
           "<label class=\"sm-btn\" style=\"cursor:pointer; margin:0;\">📷 अपना चित्र<input type=\"file\" accept=\"image/*\" style=\"display:none;\" onchange=\"uploadCustomPoemCover(dec('" + arg(p.id) + "'), this)\" /></label>" +
-          "<button type=\"button\" class=\"sm-btn\" style=\"border-color:var(--gold);\" onclick=\"downloadCinematicPoster34(dec('" + arg(p.id) + "'))\">📥 3:4 पोस्टर</button>" +
+          "<button type=\"button\" class=\"sm-btn\" onclick=\"downloadCinematicPoster34(dec('" + arg(p.id) + "'))\">📥 3:4 पोस्टर</button>" +
+        "</div>" +
+        "<div id=\"kc-art-picker-drawer\" class=\"kc-art-picker-drawer\" style=\"display:none;\">" +
+          "<div style=\"font-size:12px; font-weight:700; color:var(--primary); margin-bottom:6px;\">🎨 इस रचना हेतु मनचाहा भाव-चित्र चुनें (निःशुल्क व असीमित):</div>" +
+          "<div style=\"display:flex; gap:6px;\">" +
+            "<input id=\"kc-art-search-inp\" type=\"text\" placeholder=\"जैसे: गुलाब, चाँद, बारिश, हिमालय, दीपक...\" style=\"flex:1; padding:7px 10px; border-radius:9px; border:1px solid var(--border); background:var(--bg-elevated); color:var(--text); font-family:inherit; font-size:12.5px;\" />" +
+            "<button type=\"button\" class=\"action-btn primary\" style=\"padding:7px 11px; font-size:12px;\" onclick=\"searchPoemGalleryArt(dec('" + arg(p.id) + "'))\">खोजें</button>" +
+          "</div>" +
+          "<div id=\"kc-art-picker-results\"></div>" +
         "</div>";
 
       var oldBox = body.querySelector("#kc-reader-poster-box");
@@ -24584,22 +24530,33 @@ function renderStudioPane() {
         var poetBtn = paper ? paper.querySelector(".reader-poet-btn") : null;
         if (poetBtn && poetBtn.parentNode) poetBtn.parentNode.insertAdjacentElement("afterend", newHero);
       }
+      hydrateSinglePoemCover(p, false);
     };
   }
 
-  var _prevRenderPoemsGrid48 = window.renderPoemsGrid;
-  if (typeof _prevRenderPoemsGrid48 === "function") {
+  var _prevRenderPoemsGrid49 = window.renderPoemsGrid;
+  if (typeof _prevRenderPoemsGrid49 === "function") {
     window.renderPoemsGrid = function() {
-      _prevRenderPoemsGrid48();
-      renderFeaturedShelf48();
+      _prevRenderPoemsGrid49();
+      renderFeaturedShelf49();
+      scheduleHydrateVisibleCovers();
     };
   }
 
-  var _prevRenderAll48 = window.renderAll;
-  if (typeof _prevRenderAll48 === "function") {
+  var _prevRenderKosh49 = window.renderKavyaKoshTab;
+  if (typeof _prevRenderKosh49 === "function") {
+    window.renderKavyaKoshTab = function() {
+      _prevRenderKosh49();
+      scheduleHydrateVisibleCovers();
+    };
+  }
+
+  var _prevRenderAll49 = window.renderAll;
+  if (typeof _prevRenderAll49 === "function") {
     window.renderAll = function() {
-      _prevRenderAll48();
-      renderFeaturedShelf48();
+      _prevRenderAll49();
+      renderFeaturedShelf49();
+      scheduleHydrateVisibleCovers();
     };
   }
 
