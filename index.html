@@ -19503,5 +19503,74 @@ function renderStudioPane() {
 })();
 </script>
 
+
+<script>
+/* ============================================================================
+   KAVYA CHAUPAL v12.45 — PHONETIC (उच्चारण-आधारित) & STRICT MAAPNI ENGINE
+   ============================================================================ */
+(function() {
+  var PHONETIC_WORD_MAP = {
+    "बहुत": [{ text: "ब", weight: 1 }, { text: "हुत", weight: 2 }],
+    "सचिन": [{ text: "स", weight: 1 }, { text: "चिन", weight: 2 }],
+    "गजल": [{ text: "ग", weight: 1 }, { text: "ज़ल", weight: 2 }],
+    "ग़ज़ल": [{ text: "ग़", weight: 1 }, { text: "ज़ल", weight: 2 }],
+    "मलकर": [{ text: "मल", weight: 2 }, { text: "कर", weight: 2 }],
+    "ढलकर": [{ text: "ढल", weight: 2 }, { text: "कर", weight: 2 }],
+    "अंदर": [{ text: "अं", weight: 2 }, { text: "दर", weight: 2 }],
+    "दुनिया": [{ text: "दु", weight: 1 }, { text: "नि", weight: 2 }, { text: "या", weight: 2 }],
+    "हिला": [{ text: "हि", weight: 1 }, { text: "ला", weight: 2 }],
+    "देगी": [{ text: "दे", weight: 2 }, { text: "गी", weight: 2 }],
+    "चली": [{ text: "च", weight: 1 }, { text: "ली", weight: 2 }],
+    "महबूब": [{ text: "मह", weight: 2 }, { text: "बू", weight: 2 }, { text: "ब", weight: 1 }],
+    "बहारों": [{ text: "ब", weight: 1 }, { text: "हा", weight: 2 }, { text: "रों", weight: 2 }],
+    "बरसाओ": [{ text: "बर", weight: 2 }, { text: "सा", weight: 2 }, { text: "ओ", weight: 2 }],
+    "मिरा": [{ text: "मि", weight: 1 }, { "रा", weight: 2 }]
+  };
+
+  window.tokenizeLineWithPatan = function(line) {
+    var raw = String(line || "").trim();
+    if (!raw) return [];
+    var parts = raw.split(/[\s,।॥;!?“”"‘’()\-—]+/).filter(Boolean);
+    var out = [];
+    parts.forEach(function(word) {
+      // Matra-patan symbol `'` (apostrophe / keyboard single-quote) or legacy `~` / `⌄`
+      var hasPatan = /['`~⌄ˇ]/.test(word);
+      var cleanWord = word.replace(/['`~⌄ˇ]/g, "");
+      var toks = null;
+      if (PHONETIC_WORD_MAP[cleanWord]) {
+        toks = PHONETIC_WORD_MAP[cleanWord].map(function(x) { return { text: x.text, weight: x.weight }; });
+      } else if (typeof analyzeHindiWord === "function") {
+        toks = analyzeHindiWord(cleanWord);
+      } else {
+        toks = [];
+      }
+      if (hasPatan && toks.length > 0) {
+        var targetIdx = toks.length - 1;
+        for (var k = toks.length - 1; k >= 0; k--) {
+          if (toks[k].weight === 2) { targetIdx = k; break; }
+        }
+        toks[targetIdx] = {
+          text: toks[targetIdx].text + "'",
+          weight: 1,
+          patanApplied: true
+        };
+      }
+      toks.forEach(function(t) { out.push(t); });
+    });
+    return out;
+  };
+
+  // Update the Matra-Patan legend & helper note to highlight the easy keyboard `'` symbol
+  var _prevRenderMatraV45 = window.renderMatraPane;
+  window.renderMatraPane = function() {
+    if (typeof _prevRenderMatraV45 === "function") _prevRenderMatraV45();
+    var pNote = document.getElementById("kc-patan-rule-note");
+    if (pNote) {
+      pNote.innerHTML = "<span class=\"kc-patan-legend\">✂️ मात्रा-पतन चिह्न: <code>'</code> (कीबोर्ड का साधारण चिह्न — जहाँ लगा हो वहाँ <strong>1</strong> लघु पढ़ा जाएगा • मापनी-युक्त में <code>1+1</code> → <code>2</code>)</span>";
+    }
+  };
+})();
+</script>
+
 </body>
 </html>
