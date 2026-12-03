@@ -2854,91 +2854,68 @@
 }
 
 
-/* ================= v12.43 — NATIVE APP SMOOTHNESS, ZERO TAP DELAY & CIRCULAR PTR ================= */
+/* ================= v12.43 — NATIVE APP SMOOTHNESS, CIRCULAR REFRESH & INSTANT TOUCH ================= */
 html, body {
   overscroll-behavior-y: contain !important;
   -webkit-overflow-scrolling: touch;
   scroll-behavior: smooth;
 }
-button, a, .quick-tile, .poem-card, .person-card, .pill-chip, .poet-chip, .nav-btn, .hub-tab-btn, .chhand-subbtn, .kc-metric-pill, .kc-mode-pill, .action-btn, .sm-btn {
+button, a, select, input, .quick-tile, .poem-card, .person-card, .nav-btn, .hub-tab-btn, .chhand-subbtn, .kc-metric-pill {
   touch-action: manipulation !important;
-  -webkit-user-select: none;
-  user-select: none;
-  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, opacity 0.16s ease !important;
+  -webkit-tap-highlight-color: transparent;
 }
-button:active, .quick-tile:active, .nav-btn:active, .action-btn:active, .sm-btn:active {
-  transform: scale(0.96) !important;
+.modal-sheet, .tab-view {
+  will-change: transform, opacity;
 }
-#kc-app-ptr-spinner {
+#kc-native-ptr-spinner {
   position: fixed;
   top: 72px;
   left: 50%;
-  transform: translateX(-50%) translateY(-60px) scale(0.75);
-  z-index: 9990;
+  transform: translateX(-50%) translateY(-70px) scale(0.75);
+  z-index: 10150;
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: var(--bg-elevated);
-  border: 2px solid var(--gold);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: linear-gradient(135deg, #5B1118 0%, #36080E 100%);
+  border: 2px solid #F7DC8B;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  display: grid;
+  place-items: center;
   opacity: 0;
   pointer-events: none;
-  transition: transform 0.22s ease, opacity 0.22s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
 }
-#kc-app-ptr-spinner.visible {
+#kc-native-ptr-spinner.visible {
+  transform: translateX(-50%) translateY(6px) scale(1);
   opacity: 1;
-  transform: translateX(-50%) translateY(8px) scale(1);
 }
-.kc-spinner-ring {
-  width: 24px;
-  height: 24px;
+.kc-spin-ring {
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  border: 3px solid var(--gold-soft);
-  border-top-color: var(--primary);
-  animation: kcSpinApp 0.72s linear infinite;
+  border: 3px solid rgba(247, 220, 139, 0.25);
+  border-top-color: #F7DC8B;
+  animation: kcNativeSpin 0.72s linear infinite;
 }
-@keyframes kcSpinApp {
-  from { transform: rotate(0deg); }
+@keyframes kcNativeSpin {
   to { transform: rotate(360deg); }
 }
-.kc-acct-sheet-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 10150;
-  background: rgba(15, 7, 10, 0.74);
-  backdrop-filter: blur(6px);
-  display: none;
-  align-items: flex-end;
-  justify-content: center;
-}
-.kc-acct-sheet-overlay.open { display: flex; }
-@media (min-width: 560px) { .kc-acct-sheet-overlay { align-items: center; padding: 16px; } }
-.kc-acct-sheet {
-  width: 100%;
-  max-width: 440px;
-  background: var(--bg-elevated);
-  border-radius: 24px 24px 0 0;
-  border-top: 2.5px solid var(--gold);
-  padding: 18px 16px 22px;
-  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.4);
-  animation: slideUp 0.22s ease;
-}
-@media (min-width: 560px) { .kc-acct-sheet { border-radius: 24px; border: 2px solid var(--gold); } }
 .kc-acct-row {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 10px 12px;
-  border-radius: 14px;
+  padding: 11px 13px;
+  border-radius: 15px;
+  background: var(--bg-elevated);
   border: 1.5px solid var(--border);
-  background: var(--bg);
-  margin-bottom: 8px;
+  margin-bottom: 9px;
   cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease;
 }
-.kc-acct-row:hover { border-color: var(--gold); background: var(--gold-soft); }
+.kc-acct-row:active {
+  transform: scale(0.98);
+  border-color: var(--gold);
+}
 
 </style>
 </head>
@@ -19058,14 +19035,17 @@ function renderStudioPane() {
       });
     }
 
-    var matchedExactPattern = matchedMaapniChhand ? matchedMaapniChhand.maapni : (matchedBahar ? matchedBahar.maapni : "");
-    var possibleAlternatives = [];
-    if (!matchedExactPattern && !matchedVarnik && !(coreDet && coreDet.id) && firstLA && firstLA.total > 0) {
-      var tM = firstLA.total;
-      if (Math.abs(tM - 28) <= 2) possibleAlternatives.push("विधाता छंद / बह्र-ए-हज़ज (१२२२×4 = 28 मात्रा) या हरिगीतिका (16+12 = 28 मात्रा) बनाने हेतु " + (tM === 28 ? "लघु-गुरु क्रम मिलाएँ" : ((28 - tM > 0 ? (28 - tM) + " मात्रा बढ़ाएँ" : (tM - 28) + " मात्रा घटाएँ"))) + "।");
-      if (Math.abs(tM - 26) <= 2) possibleAlternatives.push("गीतिका छंद (२१२२×3+२१२ = 26 मात्रा) बनाने हेतु " + (tM === 26 ? "मापनी मिलाएँ" : ((26 - tM > 0 ? (26 - tM) + " मात्रा बढ़ाएँ" : (tM - 26) + " मात्रा घटाएँ"))) + "।");
-      if (Math.abs(tM - 24) <= 2) possibleAlternatives.push("दोहा (13+11), रोला (11+13) या पञ्चचामर (१२१२×4 = 24 मात्रा) बनाने हेतु " + (tM === 24 ? "यति/मापनी मिलाएँ" : ((24 - tM > 0 ? (24 - tM) + " मात्रा बढ़ाएँ" : (tM - 24) + " मात्रा घटाएँ"))) + "।");
-      if (Math.abs(tM - 16) <= 2) possibleAlternatives.push("चौपाई छंद (16 मात्रा) बनाने हेतु " + (tM === 16 ? "अंत में गुरु-गुरु रखें" : ((16 - tM > 0 ? (16 - tM) + " मात्रा बढ़ाएँ" : (tM - 16) + " मात्रा घटाएँ"))) + "।");
+    var confirmedRaw = matchedMaapniChhand ? matchedMaapniChhand.maapni : (matchedBahar ? matchedBahar.maapni : "");
+    var confirmedGrouped = confirmedRaw ? confirmedRaw.replace(/(.{4})/g, "$1 ").trim() : "";
+
+    // ONLY compute "अन्य संभावित छंद व निकटतम सुझाव" if NO exact chhand/bahar was confirmed!
+    var possibleChhands = [];
+    if (!matchedMaapniChhand && !matchedBahar && !matchedVarnik && !(coreDet && coreDet.id) && firstLA) {
+      var mTot = firstLA.total;
+      if (Math.abs(mTot - 16) <= 2) possibleChhands.push("चौपाई (16 मात्रा): " + (mTot === 16 ? "मात्रा सटीक है, अंत में दो गुरु (२२) रखें।" : (mTot > 16 ? (mTot - 16) + " मात्रा कम करें।" : (16 - mTot) + " मात्रा बढ़ाएँ।")));
+      if (Math.abs(mTot - 24) <= 2) possibleChhands.push("दोहा / रोला (24 मात्रा): दोहा हेतु 13+11 यति (अंत २१) या रोला हेतु 11+13 यति रखें।");
+      if (Math.abs(mTot - 26) <= 2) possibleChhands.push("गीतिका (26 मात्रा • २१२२ × 3 + २१२): 14+12 यति व अंत में लघु-गुरु (१ २) रखें।");
+      if (Math.abs(mTot - 28) <= 2) possibleChhands.push("विधाता (१२२२×4) या हरिगीतिका (28 मात्रा • 16+12 यति): मापनी या यति के अनुसार समायोजन करें।");
     }
 
     return {
@@ -19073,12 +19053,13 @@ function renderStudioPane() {
       detectedChhand: detectedChhandName,
       maapniFormula: detectedMaapniStr,
       chhandNote: detectedRuleNote,
+      confirmedMaapniRaw: confirmedRaw,
+      confirmedMaapniGrouped: confirmedGrouped,
+      possibleChhands: possibleChhands,
       detectedVidha: detectedVidha,
       vidhaInfo: vidhaInfo,
       totalAllMatra: totalAllMatra,
       lineAnalyses: lineAnalyses,
-      matchedExactPattern: matchedExactPattern,
-      possibleAlternatives: possibleAlternatives,
       errors: issuesAndTips
     };
   };
@@ -19098,21 +19079,22 @@ function renderStudioPane() {
           "<span class=\"mini-badge\">" + la.total + " मात्रा" + esc(charanStr) + " • " + la.tokens.length + " अक्षर</span>" +
         "</div>" +
         (chips ? ("<div class=\"syllable-wrap\">" + chips + "</div>") : "") +
-        "<div style=\"font-size:11.5px; color:var(--text-muted); margin-top:4px;\">📐 <strong>मापनी (१+१→२):</strong> <span class=\"kc-maapni-code\">" + esc((res.matchedExactPattern && matchesMaapniYuktPattern(la.rawSeq, res.matchedExactPattern)) ? res.matchedExactPattern.replace(/(.{4})/g, "$1 ").trim() : (la.groupedCollapsed || "—")) + "</span></div>" +
+        "<div style=\"font-size:11.5px; color:var(--text-muted); margin-top:4px;\">📐 <strong>मापनी (१+१→२):</strong> <span class=\"kc-maapni-code\">" + esc((res.confirmedMaapniGrouped && matchesMaapniYuktPattern(la.rawSeq, res.confirmedMaapniRaw)) ? res.confirmedMaapniGrouped : (la.groupedCollapsed || "—")) + "</span></div>" +
       "</div>";
     }).join("");
 
-    var altHtml = (res.possibleAlternatives && res.possibleAlternatives.length)
-      ? ("<div class=\"kc-fix-tip-box\" style=\"border-left-color:var(--gold);\"><strong style=\"color:var(--primary);\">🔍 अन्य संभावित छंद व सुझाव:</strong><ul style=\"margin:6px 0 0; padding-left:18px;\">" +
-          res.possibleAlternatives.map(function(a) { return "<li style=\"margin-bottom:4px;\">" + esc(a) + "</li>"; }).join("") +
-        "</ul></div>")
-      : "";
-
-    var tipsHtml = res.errors.length
-      ? ("<div class=\"kc-fix-tip-box\"><strong style=\"color:#B45309;\">🛠️ " + esc(res.detectedChhand) + " हेतु सुधार सुझाव (" + res.errors.length + "):</strong><ul style=\"margin:6px 0 0; padding-left:18px;\">" +
-          res.errors.map(function(t) { return "<li style=\"margin-bottom:4px;\">" + esc(t) + "</li>"; }).join("") +
-        "</ul></div>")
-      : ("<div class=\"kc-ok-banner\">✓ यह रचना <strong>" + esc(res.detectedChhand) + "</strong> के विधान पर पूर्णतः सटीक एवं संतुलित है।</div>" + altHtml);
+    var tipsHtml = "";
+    if (res.errors.length) {
+      tipsHtml = "<div class=\"kc-fix-tip-box\"><strong style=\"color:#B45309;\">🛠️ " + esc(res.detectedChhand) + " हेतु सुधार सुझाव (" + res.errors.length + "):</strong><ul style=\"margin:6px 0 0; padding-left:18px;\">" +
+        res.errors.map(function(t) { return "<li style=\"margin-bottom:4px;\">" + esc(t) + "</li>"; }).join("") +
+      "</ul></div>";
+    } else if (res.possibleChhands && res.possibleChhands.length) {
+      tipsHtml = "<div class=\"kc-fix-tip-box\"><strong style=\"color:var(--primary);\">💡 अन्य संभावित छंद व निकटतम सुझाव:</strong><ul style=\"margin:6px 0 0; padding-left:18px;\">" +
+        res.possibleChhands.map(function(t) { return "<li style=\"margin-bottom:4px;\">" + esc(t) + "</li>"; }).join("") +
+      "</ul></div>";
+    } else {
+      tipsHtml = "<div class=\"kc-ok-banner\">✓ " + esc(res.detectedChhand) + " — मापनी एवं मात्रा विधान पूर्णतः सटीक व संतुलित है।</div>";
+    }
 
     return "<div class=\"kc-chhand-report-box\">" +
       "<div class=\"section-head\" style=\"margin-top:0;\"><h4 class=\"section-title\">📊 प्रामाणिक छंद, मापनी व विधा विश्लेषण</h4><span class=\"mini-badge\">कुल " + res.totalAllMatra + " मात्रा</span></div>" +
@@ -19267,13 +19249,13 @@ function renderStudioPane() {
     }
   };
 
-  // Unified Single-Source Chhand/Bahar Result Renderer — ZERO duplicate or conflicting Chhand suggestions!
+  // Unified, contradiction-free Matra & Chhand Renderer (replaces legacy stacked cards completely)
   window.updateMatraResultsOnly = function() {
     var resBox = document.getElementById("matra-results-container");
     if (!resBox) return;
     var txt = String(state.matraInput || "").trim();
     if (!txt) {
-      resBox.innerHTML = "<div class=\"empty-box\">कृपया ऊपर कोई पंक्ति, दोहा, छंद या शेर लिखें—सटीक मात्रा, मापनी व छंद/बह्र तुरंत दिखेगा।</div>";
+      resBox.innerHTML = "<div class=\"empty-box\">कृपया ऊपर कोई भी पंक्ति, दोहा, छंद या शेर लिखें—सटीक मात्रा, मापनी और छंद स्वतः पहचाने जाएँगे।</div>";
       return;
     }
     resBox.innerHTML = "<div id=\"kc-live-maapni-diag\">" + buildPoemAnalysisHTML(txt, "") + "</div>";
@@ -19319,102 +19301,108 @@ function renderStudioPane() {
 </script>
 
 
-<div id="kc-app-ptr-spinner" aria-hidden="true"><div class="kc-spinner-ring"></div></div>
-<div id="kc-acct-sheet-overlay" class="kc-acct-sheet-overlay" onclick="if(event.target===this) closeInAppAccountPicker()">
-  <div class="kc-acct-sheet" id="kc-acct-sheet-body"></div>
+<!-- NATIVE CIRCULAR REFRESH SPINNER -->
+<div id="kc-native-ptr-spinner" aria-hidden="true"><div class="kc-spin-ring"></div></div>
+
+<!-- SMOOTH IN-APP ACCOUNT PICKER SHEET -->
+<div class="modal-overlay" id="kc-account-picker-modal" style="z-index:520;" onclick="closeModalOnBg(event, 'kc-account-picker-modal')">
+  <div class="modal-sheet" style="max-width:460px;">
+    <div class="modal-head">
+      <h3 class="modal-title">🔐 खाता चुनें — काव्य चौपाल</h3>
+      <button class="close-btn" onclick="closeModal('kc-account-picker-modal')">✕</button>
+    </div>
+    <div class="modal-body" id="kc-account-picker-body"></div>
+  </div>
 </div>
+
 <script>
 /* ============================================================================
-   KAVYA CHAUPAL v12.43 — NATIVE APP PTR SPINNER & IN-APP ACCOUNT PICKER
+   KAVYA CHAUPAL v12.43 — NATIVE CIRCULAR REFRESH & IN-APP ACCOUNT PICKER
    ============================================================================ */
 (function() {
-  /* 1. Custom Native-App Circular Pull-to-Refresh (No Browser Progress Bar!) */
-  var ptrStartY = 0;
-  var ptrPulling = false;
-  var ptrTriggered = false;
-  var ptrEl = document.getElementById("kc-app-ptr-spinner");
-
-  window.triggerInAppSmoothRefresh = function() {
-    if (!ptrEl) return;
-    ptrEl.classList.add("visible");
-    setTimeout(function() {
-      try {
-        if (typeof sendMemberPresenceHeartbeat === "function") sendMemberPresenceHeartbeat(false);
-        if (typeof renderAll === "function") renderAll();
-      } catch (e) {}
-      setTimeout(function() {
-        ptrEl.classList.remove("visible");
-        showToast("✓ काव्य चौपाल ताज़ा (रिफ्रेश) हो गया");
-      }, 420);
-    }, 320);
-  };
-
-  document.addEventListener("touchstart", function(e) {
-    if (window.scrollY <= 2 && e.touches && e.touches.length === 1) {
-      ptrStartY = e.touches[0].clientY;
-      ptrPulling = true;
-      ptrTriggered = false;
-    }
-  }, { passive: true });
-
-  document.addEventListener("touchmove", function(e) {
-    if (!ptrPulling || !e.touches || e.touches.length !== 1) return;
-    var dy = e.touches[0].clientY - ptrStartY;
-    if (dy > 62 && window.scrollY <= 2 && !ptrTriggered) {
-      ptrTriggered = true;
-      if (ptrEl) ptrEl.classList.add("visible");
-    }
-  }, { passive: true });
-
-  document.addEventListener("touchend", function() {
-    if (ptrPulling && ptrTriggered) {
-      window.triggerInAppSmoothRefresh();
-    }
-    ptrPulling = false;
-    ptrTriggered = false;
-  }, { passive: true });
-
-  /* 2. In-App Smooth Account Picker (Saves recent accounts & uses Popup without browser redirect feel) */
   var SAVED_ACCTS_KEY = "kc_saved_accounts_v1";
-  function getSavedAccountsList() {
+
+  function getSavedAccounts() {
     try {
       var arr = JSON.parse(localStorage.getItem(SAVED_ACCTS_KEY) || "[]");
       return Array.isArray(arr) ? arr : [];
     } catch (e) { return []; }
   }
-  function rememberAccountInApp(uObj) {
-    if (!uObj || !uObj.email) return;
-    var em = uObj.email.toLowerCase().trim();
-    var list = getSavedAccountsList().filter(function(a) { return a.email !== em; });
+
+  function rememberAccount(userObj) {
+    if (!userObj || !userObj.email) return;
+    var em = String(userObj.email).toLowerCase().trim();
+    var list = getSavedAccounts().filter(function(a) { return a.email !== em; });
     list.unshift({
       email: em,
-      displayName: uObj.displayName || em.split("@")[0],
-      photoURL: uObj.photoURL || "",
-      uid: uObj.uid || ""
+      displayName: userObj.displayName || em.split("@")[0],
+      photoURL: userObj.photoURL || "",
+      uid: userObj.uid || ""
     });
-    try { localStorage.setItem(SAVED_ACCTS_KEY, JSON.stringify(list.slice(0, 6))); } catch (e) {}
+    if (list.length > 8) list = list.slice(0, 8);
+    try { localStorage.setItem(SAVED_ACCTS_KEY, JSON.stringify(list)); } catch (e) {}
   }
 
-  // Remember current user automatically if logged in
-  if (state.currentUser && state.currentUser.email) {
-    rememberAccountInApp(state.currentUser);
+  // Remember current logged-in user automatically
+  if (state && state.currentUser && state.currentUser.email) {
+    rememberAccount(state.currentUser);
   }
 
-  window.closeInAppAccountPicker = function() {
-    var ov = document.getElementById("kc-acct-sheet-overlay");
-    if (ov) ov.classList.remove("open");
+  window.kcTriggerNativeCircularRefresh = function() {
+    var sp = document.getElementById("kc-native-ptr-spinner");
+    if (sp) sp.classList.add("visible");
+    try {
+      if (typeof sendMemberPresenceHeartbeat === "function") sendMemberPresenceHeartbeat(false);
+      if (typeof renderAll === "function") renderAll();
+    } catch (e) {}
+    setTimeout(function() {
+      if (sp) sp.classList.remove("visible");
+      showToast("✓ मंच नवीनतम डेटा के साथ ताज़ा हो गया");
+    }, 650);
   };
 
-  window.selectSavedInAppAccount = function(emailStr, context) {
-    var list = getSavedAccountsList();
-    var acc = list.find(function(a) { return a.email === emailStr; });
-    closeInAppAccountPicker();
-    if (!acc) return;
+  // Custom Native Pull-to-Refresh gesture (circular spinner, no browser top progress bar!)
+  var ptrStartY = 0;
+  var ptrPulling = false;
+  document.addEventListener("touchstart", function(e) {
+    if (window.scrollY <= 2 && e.touches && e.touches.length === 1) {
+      ptrStartY = e.touches[0].clientY;
+      ptrPulling = true;
+    } else {
+      ptrPulling = false;
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchmove", function(e) {
+    if (!ptrPulling || !e.touches || !e.touches.length) return;
+    var dy = e.touches[0].clientY - ptrStartY;
+    var sp = document.getElementById("kc-native-ptr-spinner");
+    if (dy > 55 && window.scrollY <= 2) {
+      if (sp) sp.classList.add("visible");
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchend", function() {
+    if (!ptrPulling) return;
+    ptrPulling = false;
+    var sp = document.getElementById("kc-native-ptr-spinner");
+    if (sp && sp.classList.contains("visible")) {
+      kcTriggerNativeCircularRefresh();
+    }
+  }, { passive: true });
+
+  // Smooth In-App Account Picker Sheet before falling back to Google popup
+  var _origSignInWithGoogle = window.signInWithGoogle;
+
+  window.kcQuickSelectSavedAccount = function(email, context) {
+    var em = String(email || "").toLowerCase().trim();
+    var acct = getSavedAccounts().find(function(a) { return a.email === em; });
+    if (!acct) return;
     state.currentUser = {
-      uid: acc.uid || ("g_" + Date.now()),
-      email: acc.email,
-      displayName: acc.displayName || acc.email.split("@")[0],
-      photoURL: acc.photoURL || ""
+      uid: acct.uid || ("g_" + btoa(unescape(encodeURIComponent(em))).replace(/[^a-zA-Z0-9]/g, "").slice(0, 20)),
+      email: em,
+      displayName: acct.displayName || em.split("@")[0],
+      photoURL: acct.photoURL || ""
     };
     saveLocalCache();
     syncLinkedProfilesForCurrentUser(state.currentUser);
@@ -19422,85 +19410,76 @@ function renderStudioPane() {
       state.adminUnlocked = true;
       renderAdminStudio();
     }
+    closeModal("kc-account-picker-modal");
     renderAll();
-    var sm = document.getElementById("submit-modal");
-    if (sm && sm.classList.contains("open")) renderSubmitModal();
-    showToast("✓ " + (acc.displayName || acc.email) + " से तुरंत लॉगिन हो गया");
+    showToast("✓ " + (acct.displayName || em) + " से तुरंत लॉगिन सफल");
   };
 
-  var _origSignInWithGoogle = window.signInWithGoogle;
-  window.proceedDirectGooglePopup = function(context) {
-    closeInAppAccountPicker();
+  window.kcLaunchDirectGooglePopup = function(context) {
+    closeModal("kc-account-picker-modal");
     if (!auth || !window.firebase || !firebase.auth || !firebase.auth.GoogleAuthProvider) {
       if (typeof _origSignInWithGoogle === "function") _origSignInWithGoogle(context);
       return;
     }
     var provider = new firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
+    var sp = document.getElementById("kc-native-ptr-spinner");
+    if (sp) sp.classList.add("visible");
     auth.signInWithPopup(provider).then(function(res) {
+      if (sp) sp.classList.remove("visible");
       if (res && res.user && res.user.email) {
-        var u = {
+        rememberAccount(res.user);
+        state.currentUser = {
           uid: res.user.uid,
           email: res.user.email.toLowerCase().trim(),
           displayName: res.user.displayName || res.user.email.split("@")[0],
           photoURL: res.user.photoURL || ""
         };
-        rememberAccountInApp(u);
-        state.currentUser = u;
         saveLocalCache();
-        syncLinkedProfilesForCurrentUser(u);
-        if (context === "admin") {
-          state.adminUnlocked = true;
-          renderAdminStudio();
-        }
+        syncLinkedProfilesForCurrentUser(state.currentUser);
+        if (context === "admin") { state.adminUnlocked = true; renderAdminStudio(); }
         renderAll();
-        var sm = document.getElementById("submit-modal");
-        if (sm && sm.classList.contains("open")) renderSubmitModal();
-        showToast("✓ Google खाता चयन व लॉगिन सफल");
+        showToast("✓ Google लॉगिन सफल");
       }
     }).catch(function(err) {
+      if (sp) sp.classList.remove("visible");
       if (err && (err.code === "auth/popup-blocked" || err.code === "auth/operation-not-supported-in-this-environment")) {
         if (typeof _origSignInWithGoogle === "function") _origSignInWithGoogle(context);
-      } else {
-        showToast("लॉगिन रद्द या समस्या: कृपया पुनः प्रयास करें");
+      } else if (err && err.code !== "auth/popup-closed-by-user") {
+        showToast("लॉगिन सूचना: " + (err.message || "").slice(0, 60));
       }
     });
   };
 
   window.signInWithGoogle = function(context) {
-    var saved = getSavedAccountsList();
-    var ov = document.getElementById("kc-acct-sheet-overlay");
-    var body = document.getElementById("kc-acct-sheet-body");
-    if (!ov || !body) {
-      proceedDirectGooglePopup(context);
+    var saved = getSavedAccounts();
+    var body = document.getElementById("kc-account-picker-body");
+    var modal = document.getElementById("kc-account-picker-modal");
+    if (!body || !modal) {
+      kcLaunchDirectGooglePopup(context);
       return;
     }
-    var ctx = context || "poet";
-    body.innerHTML =
-      "<div style=\"display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;\">" +
-        "<div>" +
-          "<div style=\"font-size:11.5px; color:var(--gold); font-weight:700;\">काव्य चौपाल • त्वरित खाता चयन</div>" +
-          "<h3 class=\"font-royal\" style=\"margin:2px 0 0; font-size:21px; color:var(--primary);\">अपना खाता चुनें</h3>" +
-        "</div>" +
-        "<button type=\"button\" class=\"close-btn\" style=\"background:var(--bg-soft); color:var(--text);\" onclick=\"closeInAppAccountPicker()\">✕</button>" +
-      "</div>" +
-      (saved.length ? (
-        "<div style=\"font-size:12px; color:var(--text-muted); margin-bottom:8px;\">इस डिवाइस पर पहले उपयोग किए गए खाते (एक स्पर्श में लॉगिन):</div>" +
-        saved.map(function(a) {
-          var av = a.photoURL ? ("<img src=\"" + esc(a.photoURL) + "\" style=\"width:38px; height:38px; border-radius:50%; object-fit:cover; border:1.5px solid var(--gold);\">")
-                              : ("<div style=\"width:38px; height:38px; border-radius:50%; background:var(--primary); color:#F7DC8B; display:grid; place-items:center; font-weight:700;\">" + esc(initials(a.displayName)) + "</div>");
-          return "<div class=\"kc-acct-row\" onclick=\"selectSavedInAppAccount(dec('" + arg(a.email) + "'), '" + esc(ctx) + "')\">" +
-            av +
-            "<div style=\"min-width:0; flex:1;\">" +
-              "<div style=\"font-weight:700; font-size:14px; color:var(--text);\">" + esc(a.displayName) + "</div>" +
-              "<div style=\"font-size:12px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;\">" + esc(a.email) + "</div>" +
-            "</div>" +
-            "<span class=\"mini-badge\">चुनें →</span>" +
-          "</div>";
-        }).join("")
-      ) : "") +
-      "<button type=\"button\" class=\"google-auth-btn\" style=\"margin-top:6px;\" onclick=\"proceedDirectGooglePopup('" + esc(ctx) + "')\">🌐 नया / अन्य Google खाता चुनें</button>";
-    ov.classList.add("open");
+    var savedHtml = saved.length
+      ? ("<div style=\"font-size:12px; font-weight:700; color:var(--text-muted); margin-bottom:8px;\">इस ऐप में सहेजे गए खाते (एक स्पर्श में लॉगिन):</div>" +
+          saved.map(function(a) {
+            var av = a.photoURL ? ("<img src=\"" + esc(a.photoURL) + "\">") : esc(initials(a.displayName || a.email));
+            return "<div class=\"kc-acct-row\" onclick=\"kcQuickSelectSavedAccount(dec('" + arg(a.email) + "'), '" + esc(context || "poet") + "')\">" +
+              "<div class=\"avatar-sm\">" + av + "</div>" +
+              "<div style=\"min-width:0; flex:1;\">" +
+                "<div style=\"font-weight:700; font-size:14px; color:var(--text);\">" + esc(a.displayName || a.email) + "</div>" +
+                "<div style=\"font-size:12px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis;\">" + esc(a.email) + "</div>" +
+              "</div>" +
+              "<span class=\"mini-badge\">चुनें →</span>" +
+            "</div>";
+          }).join(""))
+      : "<div style=\"font-size:13px; color:var(--text-muted); margin-bottom:12px;\">नीचे से अपना Google खाता चुनें—यह ऐप के भीतर ही पॉपअप में खुलेगा।</div>";
+
+    body.innerHTML = savedHtml +
+      "<button type=\"button\" class=\"google-auth-btn\" style=\"margin-top:6px;\" onclick=\"kcLaunchDirectGooglePopup('" + esc(context || "poet") + "')\">🌐 अन्य Google खाते से जुड़ें</button>" +
+      "<div style=\"text-align:center; margin-top:10px;\">" +
+        "<button type=\"button\" class=\"sm-btn\" onclick=\"closeModal('kc-account-picker-modal'); openSubmitModal('poet')\">✉️ ईमेल व पासवर्ड से लॉगिन करें</button>" +
+      "</div>";
+    modal.classList.add("open");
   };
 })();
 </script>
