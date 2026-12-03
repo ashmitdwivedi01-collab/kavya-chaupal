@@ -10552,7 +10552,7 @@ function renderSubmitModal() {
           "<div class=\"field\"><label>संपूर्ण रचना *</label><textarea id=\"sub-poem-content\" style=\"min-height:135px;\" placeholder=\"अपनी कविता, गीत, ग़ज़ल, दोहा, कहानी, लेख या संस्मरण यहाँ लिखें...\">" + esc(editingOwnObj ? editingOwnObj.content : "") + "</textarea></div>" +
           "<div style=\"font-size:12px; color:var(--text-muted); margin-bottom:10px;\">✨ " + (editingPendObj ? "समीक्षाधीन प्रविष्टि सीधे अपडेट हो जाएगी और एडमिन के अप्रूवल पैनल में नवीनतम रूप दिखेगा।" : (editingOwnObj ? "संपादित रचना एडमिन स्वीकृति के बाद प्रकाशित होगी; पूर्व प्रकाशित संस्करण एडमिन अप्रूवल तक सुरक्षित रहेगा।" : "रचना पोस्ट होते ही आपके चुने हुए भाव के अनुसार AI द्वारा सुंदर <strong>भाव चित्र</strong> स्वतः निर्मित होकर आपकी रचना के साथ जुड़ जाएगा।")) + "</div>" +
           "<div style=\"display:flex; gap:8px; flex-wrap:wrap;\">" +
-            "<button type=\"button\" class=\"action-btn primary\" style=\"flex:1;\" onclick=\"submitPublicPoem()\">" + (editingPendObj ? "💾 समीक्षाधीन रचना अपडेट करें" : (editingOwnObj ? "⏳ संपादन एडमिन स्वीकृति हेतु भेजें" : "✨ रचना पोस्ट करें व भाव चित्र बनाएँ")) + "</button>" +
+            "<button type=\"button\" class=\"action-btn primary\" style=\"flex:1;\" onclick=\"submitPublicPoem()\">" + (editingPendObj ? "✨ रचना सीधे प्रकाशित करें" : (editingOwnObj ? "💾 रचना सीधे अपडेट व प्रकाशित करें" : "✨ रचना पोस्ट करें व भाव चित्र बनाएँ")) + "</button>" +
             (editingOwnObj ? "<button type=\"button\" class=\"sm-btn\" onclick=\"state.editingMyPoemId=null; state.editingMyPendingPoemId=null; renderSubmitModal()\">रद्द करें</button>" : "") +
           "</div>" +
         "</div>";
@@ -10802,112 +10802,7 @@ function editMyPendingPoem(pendId) {
   renderSubmitModal();
 }
 
-function submitPublicPoem() {
-  var userEmail = state.currentUser && state.currentUser.email;
-  var poetObj = getPendingPoetByEmail(userEmail) || getPoetByEmail(userEmail);
-  if (!userEmail || !poetObj) { showToast("पहले लॉगिन व प्रोफ़ाइल पूर्ण करें"); return; }
-  var title = (document.getElementById("sub-poem-title") || { value: "" }).value.trim();
-  var genre = ((document.getElementById("sub-poem-genre") || { value: "" }).value || "").trim() || "कविता";
-  var mood = ((document.getElementById("sub-poem-mood") || { value: "" }).value || "").trim() || detectPoemMood("");
-  var content = (document.getElementById("sub-poem-content") || { value: "" }).value.trim();
-  if (!title || !content) { showToast("शीर्षक और रचना भरें"); return; }
-
-  var existingPendPoem = state.editingMyPendingPoemId ? state.pendingPoems.find(function(x) { return x.id === state.editingMyPendingPoemId; }) : null;
-  var targetPubId = existingPendPoem ? (existingPendPoem.targetPublishedId || "") : (state.editingMyPoemId || "");
-  var existingPubPoem = targetPubId ? state.poems.find(function(x) { return x.id === targetPubId; }) : null;
-  var id = "poem_" + Date.now();
-  var autoImg = generateAutoBhavImage({ id: id, title: title, poet: poetObj.name, genre: genre, mood: mood, content: content });
-  var item = {
-    id: id,
-    targetPublishedId: existingPubPoem ? existingPubPoem.id : "",
-    title: title,
-    poet: poetObj.name,
-    genre: genre,
-    mood: mood,
-    bhavImage: autoImg,
-    content: content,
-    ownerEmail: userEmail,
-    createdAt: Date.now()
-  };
-
-  var pendId = existingPendPoem ? existingPendPoem.id : ("pend_poem_" + Date.now());
-  var pendItem = Object.assign({}, item, { id: pendId, submittedAt: Date.now() });
-  if (existingPendPoem) {
-    state.pendingPoems = state.pendingPoems.map(function(x) { return x.id === pendId ? pendItem : x; });
-  } else {
-    state.pendingPoems.unshift(pendItem);
-  }
-  state.lastPublishedPoemId = "";
-  state.editingMyPoemId = null;
-  state.editingMyPendingPoemId = null;
-  cloudSaveDoc("pending_poems", pendId, pendItem).then(function() {
-    pushNotification(
-      existingPendPoem ? ("समीक्षाधीन रचना अपडेट हुई: “" + title + "”") : (existingPubPoem ? ("रचना संपादन स्वीकृति हेतु प्राप्त: “" + title + "”") : ("नई रचना स्वीकृति हेतु प्राप्त: “" + title + "”")),
-      poetObj.name + " • " + genre + " (" + mood + ")",
-      "approval",
-      pendId,
-      ""
-    );
-    state.submitSuccessMsg = existingPendPoem
-      ? ("आपकी समीक्षाधीन रचना “" + title + "” सफलतापूर्वक अपडेट कर दी गई है। एडमिन स्वीकृति मिलते ही यह प्रकाशित हो जाएगी।")
-      : (existingPubPoem
-        ? ("आपकी संपादित रचना “" + title + "” एडमिन स्वीकृति के लिए भेज दी गई है। स्वीकृति मिलते ही यह प्रकाशित हो जाएगी।")
-        : ("आपकी रचना “" + title + "” और स्वतः निर्मित भाव-चित्र एडमिन मण्डल के पास प्रिव्यू एवं स्वीकृति हेतु भेज दिए गए हैं।"));
-    renderAll();
-    renderSubmitModal();
-    showToast(existingPendPoem ? "समीक्षाधीन रचना अपडेट हुई ✓" : "रचना स्वीकृति हेतु भेजी गई ⏳");
-  });
-}
-
-function submitPublicPoet() {
-  var userEmail = state.currentUser && state.currentUser.email;
-  if (!userEmail) { showToast("पहले लॉगिन करें"); return; }
-  var name = (document.getElementById("sub-poet-name") || { value: "" }).value.trim();
-  var birthLoc = readLocationCascadeValue("sub-birth");
-  var currLoc = readLocationCascadeValue("sub-curr");
-  var city = currLoc.formatted;
-  if (!name || !city) { showToast("कृपया नाम और वर्तमान स्थान (शहर) चुनें"); return; }
-  var existingPub = getPoetByEmail(userEmail);
-  var id = existingPub ? existingPub.id : ("poet_" + Date.now());
-  var finalPhoto = state.tempPublicPoetPhoto || (existingPub && existingPub.photo) || "";
-  var item = {
-    id: id,
-    ownerEmail: userEmail,
-    name: name,
-    birthPlace: birthLoc.formatted,
-    birthPlaceObj: birthLoc.obj,
-    city: city,
-    cityObj: currLoc.obj,
-    mobile: (document.getElementById("sub-poet-mobile") || { value: "" }).value.trim(),
-    birth: (document.getElementById("sub-poet-birth") || { value: "" }).value.trim(),
-    death: (document.getElementById("sub-poet-death") || { value: "" }).value.trim(),
-    education: (document.getElementById("sub-poet-edu") || { value: "" }).value.trim(),
-    occupation: (document.getElementById("sub-poet-occ") || { value: "" }).value.trim(),
-    mainGenres: readMultiGenreSelectorValue("sub-poet"),
-    publications: (document.getElementById("sub-poet-pubs") || { value: "" }).value.trim(),
-    awards: (document.getElementById("sub-poet-awards") || { value: "" }).value.trim(),
-    quote: (document.getElementById("sub-poet-quote") || { value: "" }).value.trim(),
-    special: (document.getElementById("sub-poet-special") || { value: "" }).value.trim(),
-    photo: finalPhoto,
-    bio: "",
-    views: Number((existingPub && existingPub.views) || 0),
-    hideViews: !!((document.getElementById("sub-poet-hide-views") || { checked: false }).checked)
-  };
-  var existingPend = getPendingPoetByEmail(userEmail);
-  var pendId = existingPend ? existingPend.id : ("pend_poet_" + Date.now());
-  var pendItem = Object.assign({}, item, { id: pendId, submittedAt: Date.now() });
-  var pIdx = state.pendingPoets.findIndex(function(x) { return x.id === pendId; });
-  if (pIdx >= 0) state.pendingPoets[pIdx] = pendItem; else state.pendingPoets.unshift(pendItem);
-  state.lastPublishedPoemId = "";
-  cloudSaveDoc("pending_poets", pendId, pendItem).then(function() {
-    state.tempPublicPoetPhoto = "";
-    pushNotification("नया कवि परिचय स्वीकृति हेतु प्राप्त: " + name, (item.occupation || "रचनाकार") + " • " + city, "approval", pendId, "");
-    state.submitSuccessMsg = name + " जी, आपकी प्रोफ़ाइल व कवि चित्र एडमिन मण्डल के पास प्रिव्यू एवं स्वीकृति हेतु भेज दिए गए हैं।";
-    renderAll();
-    renderSubmitModal();
-    showToast("प्रोफ़ाइल स्वीकृति हेतु भेजी गई ⏳");
-  });
-}
+/* [v12.49] Duplicate approval-gate submitPublicPoem/submitPublicPoet removed — direct publishing active! */
 
 function openAdminSubmissionPreview(kind, id) {
   var body = document.getElementById("admin-preview-body");
@@ -24119,6 +24014,821 @@ function renderStudioPane() {
       });
     }
   };
+})();
+</script>
+
+
+<!-- ================= ADMIN QUICK ADD MODAL: SAHITYAKAR & RIDDLE (v12.49) ================= -->
+<div class="modal-overlay" id="kc-v49-add-modal" style="z-index:490;" onclick="closeModalOnBg(event, 'kc-v49-add-modal')">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+        <button class="close-btn" style="width:auto; padding:0 11px; border-radius:99px; font-size:13px; font-weight:700;" onclick="closeModal('kc-v49-add-modal')">← वापस</button>
+        <h3 class="modal-title" id="kc-v49-add-title">➕ नई प्रविष्टि जोड़ें</h3>
+      </div>
+      <button class="close-btn" onclick="closeModal('kc-v49-add-modal')">✕</button>
+    </div>
+    <div class="modal-body" id="kc-v49-add-body"></div>
+  </div>
+</div>
+
+<script>
+/* ============================================================================
+   KAVYA CHAUPAL v12.49 —
+   1. रचना व प्रोफ़ाइल का 100% सीधा प्रकाशन एवं संपादन (बिना किसी अप्रूवल के)
+   2. एडमिन हेतु हर रचना, रीडर व हर प्रोफ़ाइल पर सीधा '✏️ एडिट' एवं '📖 चौपाल साहित्य में जोड़ें' बटन
+   3. 60+ साहित्यकार विशेष एवं असीमित नई प्रविष्टियाँ + '← पिछला / अगला →' बटन
+   4. 60+ काव्य पहेलियाँ एवं असीमित नई पहेलियाँ + '← पिछली / अगली →' बटन
+   ============================================================================ */
+(function() {
+  function isAdminV49() {
+    if (typeof isCurrentUserAdmin === "function" && isCurrentUserAdmin()) return true;
+    return !!(state && (state.adminUnlocked || state.isAdmin));
+  }
+
+  /* ---------------- 1. DIRECT PUBLISH GUARANTEE FOR POEMS & POET PROFILES (NO APPROVAL NEEDED) ---------------- */
+  window.submitPublicPoem = function() {
+    var userEmail = (state.currentUser && state.currentUser.email) ? state.currentUser.email.toLowerCase().trim() : "";
+    var poetObj = (userEmail && (getPoetByEmail(userEmail) || getPendingPoetByEmail(userEmail))) || null;
+    var title = (document.getElementById("sub-poem-title") || { value: "" }).value.trim();
+    var authorInput = (document.getElementById("sub-poem-author") || { value: "" }).value.trim();
+    var poetName = (poetObj && poetObj.name) || authorInput || (state.currentUser && state.currentUser.displayName) || "काव्य चौपाल रचनाकार";
+    var genre = ((document.getElementById("sub-poem-genre") || { value: "" }).value || "").trim() || "कविता";
+    var mood = ((document.getElementById("sub-poem-mood") || { value: "" }).value || "").trim() || detectPoemMood("");
+    var content = (document.getElementById("sub-poem-content") || { value: "" }).value.trim();
+    if (!title || !content) { showToast("कृपया शीर्षक और रचना लिखें"); return; }
+
+    // Auto-create published poet profile if not already present (no approval needed)
+    if (!getAllPoetObjects().some(function(x) { return (x.name || "").trim() === poetName.trim(); })) {
+      var autoPoetId = "poet_" + Date.now();
+      var autoPoet = {
+        id: autoPoetId,
+        ownerEmail: userEmail,
+        name: poetName,
+        city: "काव्य चौपाल रचनाकार",
+        occupation: "कवि",
+        mainGenres: genre,
+        photo: (state.currentUser && state.currentUser.photoURL) || "",
+        bio: "",
+        views: 0,
+        updatedAt: Date.now()
+      };
+      state.poets.unshift(autoPoet);
+      cloudSaveDoc("poets", autoPoetId, autoPoet);
+    }
+
+    // If editing an existing published poem (or legacy pending poem), publish directly into state.poems!
+    var legacyPendId = state.editingMyPendingPoemId || "";
+    var legacyPendObj = legacyPendId ? (state.pendingPoems || []).find(function(x) { return x.id === legacyPendId; }) : null;
+    var existingPubId = state.editingMyPoemId || (legacyPendObj && legacyPendObj.targetPublishedId) || "";
+    var existingPubPoem = existingPubId ? state.poems.find(function(x) { return x.id === existingPubId; }) : null;
+
+    var id = existingPubPoem ? existingPubPoem.id : ("poem_" + Date.now());
+    var autoImg = generateAutoBhavImage({ id: id, title: title, poet: poetName, genre: genre, mood: mood, content: content });
+    var item = {
+      id: id,
+      title: title,
+      poet: poetName,
+      genre: genre,
+      mood: mood,
+      bhavImage: autoImg || (existingPubPoem && existingPubPoem.bhavImage) || "",
+      content: content,
+      ownerEmail: userEmail || (existingPubPoem && existingPubPoem.ownerEmail) || "",
+      views: Number((existingPubPoem && existingPubPoem.views) || 0),
+      createdAt: (existingPubPoem && existingPubPoem.createdAt) || Date.now(),
+      updatedAt: Date.now()
+    };
+
+    if (existingPubPoem) {
+      state.poems = state.poems.map(function(x) { return x.id === id ? item : x; });
+    } else {
+      state.poems.unshift(item);
+    }
+
+    if (legacyPendId) {
+      state.pendingPoems = (state.pendingPoems || []).filter(function(x) { return x.id !== legacyPendId; });
+      cloudDeleteDoc("pending_poems", legacyPendId);
+    }
+
+    state.lastPublishedPoemId = id;
+    state.editingMyPoemId = null;
+    state.editingMyPendingPoemId = null;
+
+    cloudSaveDoc("poems", id, item).then(function() {
+      pushNotification(
+        existingPubPoem ? ("✏️ रचना अपडेट होकर प्रकाशित हुई: “" + title + "”") : ("📜 नई रचना प्रकाशित हुई: “" + title + "”"),
+        poetName + " • " + genre + " (" + mood + ")",
+        "poem",
+        id,
+        ""
+      );
+      state.submitSuccessMsg = existingPubPoem
+        ? ("आपकी रचना “" + title + "” सीधे अपडेट होकर तुरंत प्रकाशित हो गई है!")
+        : ("आपकी रचना “" + title + "” और कलात्मक भाव-चित्र बिना किसी प्रतीक्षा के सीधे प्रकाशित हो गए हैं!");
+      renderAll();
+      renderSubmitModal();
+      showToast("✦ रचना सीधे प्रकाशित हो गई!");
+    });
+  };
+
+  window.submitPublicPoet = function() {
+    var userEmail = (state.currentUser && state.currentUser.email) ? state.currentUser.email.toLowerCase().trim() : "";
+    var name = (document.getElementById("sub-poet-name") || { value: "" }).value.trim();
+    var birthLoc = readLocationCascadeValue("sub-birth");
+    var currLoc = readLocationCascadeValue("sub-curr");
+    var city = currLoc.formatted || "लखनऊ, उत्तर प्रदेश";
+    if (!name) { showToast("कृपया अपना नाम लिखें"); return; }
+
+    var existingPub = (userEmail && getPoetByEmail(userEmail)) || state.poets.find(function(x) { return (x.name || "").trim() === name; });
+    var id = existingPub ? existingPub.id : ("poet_" + Date.now());
+    var finalPhoto = state.tempPublicPoetPhoto || (existingPub && existingPub.photo) || (state.currentUser && state.currentUser.photoURL) || "";
+    var item = {
+      id: id,
+      ownerEmail: userEmail || (existingPub && existingPub.ownerEmail) || "",
+      name: name,
+      birthPlace: birthLoc.formatted,
+      birthPlaceObj: birthLoc.obj,
+      city: city,
+      cityObj: currLoc.obj,
+      mobile: (document.getElementById("sub-poet-mobile") || { value: "" }).value.trim(),
+      birth: (document.getElementById("sub-poet-birth") || { value: "" }).value.trim(),
+      death: (document.getElementById("sub-poet-death") || { value: "" }).value.trim(),
+      education: (document.getElementById("sub-poet-edu") || { value: "" }).value.trim(),
+      occupation: (document.getElementById("sub-poet-occ") || { value: "" }).value.trim() || "कवि",
+      mainGenres: readMultiGenreSelectorValue("sub-poet"),
+      publications: (document.getElementById("sub-poet-pubs") || { value: "" }).value.trim(),
+      awards: (document.getElementById("sub-poet-awards") || { value: "" }).value.trim(),
+      quote: (document.getElementById("sub-poet-quote") || { value: "" }).value.trim(),
+      special: (document.getElementById("sub-poet-special") || { value: "" }).value.trim(),
+      photo: finalPhoto,
+      bio: (document.getElementById("sub-poet-bio") || { value: "" }).value.trim() || (existingPub && existingPub.bio) || "",
+      views: Number((existingPub && existingPub.views) || 0),
+      hideViews: !!((document.getElementById("sub-poet-hide-views") || { checked: false }).checked),
+      updatedAt: Date.now()
+    };
+
+    if (existingPub) {
+      state.poets = state.poets.map(function(x) { return x.id === id ? item : x; });
+    } else {
+      state.poets.unshift(item);
+    }
+
+    // Clear any legacy pending poet entry for this user
+    var oldPend = userEmail ? getPendingPoetByEmail(userEmail) : null;
+    if (oldPend) {
+      state.pendingPoets = (state.pendingPoets || []).filter(function(x) { return x.id !== oldPend.id; });
+      cloudDeleteDoc("pending_poets", oldPend.id);
+    }
+
+    if (typeof syncPoetToLinkedAdmin === "function") {
+      try { syncPoetToLinkedAdmin(item); } catch (e) {}
+    }
+
+    state.lastPublishedPoemId = "";
+    cloudSaveDoc("poets", id, item).then(function() {
+      state.tempPublicPoetPhoto = "";
+      state.submitSuccessMsg = "आपकी रचनाकार प्रोफ़ाइल (“" + name + "”) सीधे प्रकाशित एवं अपडेट हो गई है — अब किसी अप्रूवल की आवश्यकता नहीं है!";
+      renderAll();
+      renderSubmitModal();
+      showToast("✓ कवि प्रोफ़ाइल सीधे प्रकाशित हो गई!");
+    });
+  };
+
+  /* ---------------- 2. ADMIN QUICK EDIT & CHAUPAL SAHITYA CONTROLS ON EVERY POEM & PROFILE ---------------- */
+  window.adminQuickEditPoem = function(poemId) {
+    if (!isAdminV49()) { showToast("यह विकल्प केवल एडमिन के लिए है 👑"); return; }
+    state.adminUnlocked = true;
+    state.adminTab = "poems";
+    state.editingPoemId = poemId;
+    if (typeof closeModal === "function") closeModal("reader-modal");
+    if (typeof openAdminStudio === "function") openAdminStudio();
+    setTimeout(function() {
+      var ab = document.getElementById("admin-body");
+      if (ab) ab.scrollTop = 0;
+    }, 60);
+  };
+
+  window.adminQuickEditPoet = function(poetNameOrId) {
+    if (!isAdminV49()) { showToast("यह विकल्प केवल एडमिन के लिए है 👑"); return; }
+    state.adminUnlocked = true;
+    var pt = (state.poets || []).find(function(x) { return x.id === poetNameOrId || (x.name || "").trim() === String(poetNameOrId || "").trim(); });
+    if (!pt) {
+      // Auto-materialize poet record so admin can immediately edit bio, photo, city, etc.
+      var cleanNm = String(poetNameOrId || "").replace(/^auto_/, "").trim();
+      if (!cleanNm) { showToast("कवि प्रोफ़ाइल नहीं मिली"); return; }
+      pt = { id: "poet_" + Date.now(), name: cleanNm, city: "", occupation: "कवि", mainGenres: "", photo: "", bio: "", views: 0, updatedAt: Date.now() };
+      state.poets.unshift(pt);
+      cloudSaveDoc("poets", pt.id, pt);
+    }
+    state.adminTab = "poets";
+    state.editingPoetId = pt.id;
+    state.tempPoetPhoto = "";
+    if (typeof closeModal === "function") closeModal("reader-modal");
+    if (typeof openAdminStudio === "function") openAdminStudio();
+    setTimeout(function() {
+      var ab = document.getElementById("admin-body");
+      if (ab) ab.scrollTop = 0;
+    }, 60);
+  };
+
+  window.adminQuickEditAdmin = function(adminId) {
+    if (!isAdminV49()) { showToast("यह विकल्प केवल एडमिन के लिए है 👑"); return; }
+    state.adminUnlocked = true;
+    state.adminTab = "admins";
+    state.editingAdminId = adminId;
+    state.tempAdminPhoto = "";
+    if (typeof openAdminStudio === "function") openAdminStudio();
+    setTimeout(function() {
+      var ab = document.getElementById("admin-body");
+      if (ab) ab.scrollTop = 0;
+    }, 60);
+  };
+
+  var _origToggleChaupalSahityaV49 = window.toggleChaupalSahityaPoem;
+  window.toggleChaupalSahityaPoem = function(poemId) {
+    if (!isAdminV49()) {
+      showToast("चौपाल साहित्य में रचना जोड़ने या हटाने का अधिकार केवल एडमिन को है 🔒");
+      return;
+    }
+    state.adminUnlocked = true;
+    if (typeof _origToggleChaupalSahityaV49 === "function") {
+      _origToggleChaupalSahityaV49(poemId);
+    }
+    // Immediately refresh all views + open Reader button state!
+    if (typeof renderPoemsGrid === "function") renderPoemsGrid();
+    if (typeof renderKavyaKoshTab === "function") renderKavyaKoshTab();
+    if (typeof renderFavorites === "function") renderFavorites();
+    if (state.activePoetName && typeof renderPoetDetail === "function") renderPoetDetail(state.activePoetName);
+    var rBtn = document.getElementById("kc-reader-sahitya-btn");
+    if (rBtn && state.currentReaderPoemId === poemId) {
+      var inCS = (state.chaupalSahityaIds || []).indexOf(poemId) !== -1;
+      rBtn.textContent = inCS ? "✅ चौपाल साहित्य में चयनित (हटाएँ)" : "📖 चौपाल साहित्य में जोड़ें";
+      rBtn.className = inCS ? "action-btn gold" : "action-btn primary";
+    }
+  };
+
+  // Enhance poemCardHTML so admins see '✏️ एडिट' + '📖 चौपाल साहित्य' on EVERY poem card across Home, Kavya Kosh, Favorites, Poet Detail & Sahitya Corner!
+  var _origPoemCardV49 = window.poemCardHTML;
+  window.poemCardHTML = function(p) {
+    var html = _origPoemCardV49(p);
+    if (!p || !isAdminV49()) return html;
+    var inCS = Array.isArray(state.chaupalSahityaIds) && state.chaupalSahityaIds.indexOf(p.id) !== -1;
+    var adminRow =
+      "<div style=\"display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-top:9px; padding-top:8px; border-top:1px dashed var(--gold);\" onclick=\"event.stopPropagation();\">" +
+        "<button type=\"button\" class=\"sm-btn\" style=\"border-color:var(--gold);\" onclick=\"event.stopPropagation(); adminQuickEditPoem(dec('" + arg(p.id) + "'))\">✏️ एडिट</button>" +
+        "<button type=\"button\" class=\"sm-btn\" style=\"" + (inCS ? "background:linear-gradient(135deg,#F6DA86,#C6922C); color:#2B080D; border-color:#C6922C;" : "border-color:var(--primary); color:var(--primary);") + "\" onclick=\"event.stopPropagation(); toggleChaupalSahityaPoem(dec('" + arg(p.id) + "'))\">" + (inCS ? "✅ चौपाल साहित्य में" : "📖 चौपाल साहित्य में जोड़ें") + "</button>" +
+      "</div>";
+    var closeIdx = html.lastIndexOf("</article>");
+    if (closeIdx !== -1) {
+      return html.slice(0, closeIdx) + adminRow + html.slice(closeIdx);
+    }
+    return html + adminRow;
+  };
+
+  // Enhance openReader so admin has 1-tap '✏️ एडिट', '📖 चौपाल साहित्य में जोड़ें', and '✒️ कवि एडिट' right while reading!
+  var _prevOpenReaderV49 = window.openReader;
+  window.openReader = function(poemId) {
+    _prevOpenReaderV49(poemId);
+    if (!isAdminV49()) return;
+    var p = (state.poems || []).find(function(x) { return x.id === poemId; });
+    var body = document.getElementById("reader-body");
+    if (!p || !body || body.querySelector("#kc-reader-admin-bar")) return;
+    var inCS = Array.isArray(state.chaupalSahityaIds) && state.chaupalSahityaIds.indexOf(p.id) !== -1;
+    var bar = document.createElement("div");
+    bar.id = "kc-reader-admin-bar";
+    bar.style.cssText = "margin-bottom:12px; padding:10px 12px; border-radius:14px; background:var(--gold-soft); border:1.5px solid var(--gold); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;";
+    bar.innerHTML =
+      "<span style=\"font-size:12px; font-weight:800; color:var(--primary);\">👑 एडमिन त्वरित नियंत्रण</span>" +
+      "<div style=\"display:flex; gap:7px; flex-wrap:wrap;\">" +
+        "<button type=\"button\" class=\"action-btn\" style=\"padding:7px 12px; font-size:12px; border-color:var(--gold);\" onclick=\"adminQuickEditPoem(dec('" + arg(p.id) + "'))\">✏️ रचना एडिट करें</button>" +
+        "<button type=\"button\" id=\"kc-reader-sahitya-btn\" class=\"action-btn " + (inCS ? "gold" : "primary") + "\" style=\"padding:7px 12px; font-size:12px;\" onclick=\"toggleChaupalSahityaPoem(dec('" + arg(p.id) + "'))\">" + (inCS ? "✅ चौपाल साहित्य में चयनित (हटाएँ)" : "📖 चौपाल साहित्य में जोड़ें") + "</button>" +
+        "<button type=\"button\" class=\"action-btn\" style=\"padding:7px 11px; font-size:12px;\" onclick=\"adminQuickEditPoet(dec('" + arg(p.poet || "") + "'))\">✒️ कवि एडिट</button>" +
+      "</div>";
+    body.insertBefore(bar, body.firstChild);
+  };
+
+  // Enhance Poet Directory cards, Kavya Kosh Poet cards, Poet Detail, Admin Directory cards & Admin Detail with Admin '✏️ एडिट' button!
+  function injectAdminEditOnPersonCards(gridEl, mode) {
+    if (!gridEl || !isAdminV49()) return;
+    gridEl.querySelectorAll(".person-card").forEach(function(card) {
+      if (card.querySelector(".kc-person-admin-edit")) return;
+      var oc = card.getAttribute("onclick") || "";
+      var m = oc.match(/dec\('([^']+)'\)/);
+      if (!m) return;
+      var keyVal = dec(m[1]);
+      var info = card.querySelector(".person-info") || card;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sm-btn kc-person-admin-edit";
+      btn.style.cssText = "margin-top:7px; border-color:var(--gold); background:var(--gold-soft); color:var(--primary);";
+      btn.textContent = "✏️ प्रोफ़ाइल एडिट करें";
+      btn.onclick = function(ev) {
+        ev.stopPropagation();
+        if (mode === "admin") adminQuickEditAdmin(keyVal);
+        else adminQuickEditPoet(keyVal);
+      };
+      info.appendChild(btn);
+    });
+  }
+
+  var _prevRenderPoetsDirV49 = window.renderPoetsDirectory;
+  if (typeof _prevRenderPoetsDirV49 === "function") {
+    window.renderPoetsDirectory = function() {
+      _prevRenderPoetsDirV49();
+      injectAdminEditOnPersonCards(document.getElementById("poets-dir-grid"), "poet");
+    };
+  }
+
+  var _prevRenderKoshV49 = window.renderKavyaKoshTab;
+  if (typeof _prevRenderKoshV49 === "function") {
+    window.renderKavyaKoshTab = function() {
+      _prevRenderKoshV49();
+      injectAdminEditOnPersonCards(document.getElementById("kosh-poets-grid"), "poet");
+    };
+  }
+
+  var _prevRenderPoetDetailV49 = window.renderPoetDetail;
+  if (typeof _prevRenderPoetDetailV49 === "function") {
+    window.renderPoetDetail = function(poetName) {
+      _prevRenderPoetDetailV49(poetName);
+      if (!isAdminV49()) return;
+      var c = document.getElementById("poet-detail-view");
+      if (!c || c.querySelector(".kc-poet-detail-admin-edit")) return;
+      var hero = c.querySelector(".profile-hero");
+      if (hero) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "action-btn gold kc-poet-detail-admin-edit";
+        b.style.cssText = "margin-top:11px; padding:8px 14px; font-size:12.5px;";
+        b.textContent = "✏️ एडमिन: इस कवि प्रोफ़ाइल को एडिट करें";
+        b.onclick = function() { adminQuickEditPoet(poetName); };
+        hero.appendChild(b);
+      }
+    };
+  }
+
+  var _prevRenderAdminsDirV49 = window.renderAdminsDirectory;
+  if (typeof _prevRenderAdminsDirV49 === "function") {
+    window.renderAdminsDirectory = function() {
+      _prevRenderAdminsDirV49();
+      injectAdminEditOnPersonCards(document.getElementById("admins-dir-grid"), "admin");
+    };
+  }
+
+  var _prevRenderAdminDetailV49 = window.renderAdminDetail;
+  if (typeof _prevRenderAdminDetailV49 === "function") {
+    window.renderAdminDetail = function(id) {
+      _prevRenderAdminDetailV49(id);
+      if (!isAdminV49()) return;
+      var c = document.getElementById("admin-detail-view");
+      if (!c || c.querySelector(".kc-admin-detail-edit-btn")) return;
+      var hero = c.querySelector(".profile-hero");
+      if (hero) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "action-btn gold kc-admin-detail-edit-btn";
+        b.style.cssText = "margin-top:11px; padding:8px 14px; font-size:12.5px;";
+        b.textContent = "✏️ एडमिन: इस प्रोफ़ाइल को एडिट करें";
+        b.onclick = function() { adminQuickEditAdmin(id); };
+        hero.appendChild(b);
+      }
+    };
+  }
+
+  /* ---------------- 3. 60+ BUILT-IN + UNLIMITED CUSTOM SAHITYAKAR VISHESH WITH PREV / NEXT ---------------- */
+  var CUSTOM_SAHITYAKAR_LS = "kavya_chaupal_custom_sahityakars_v1";
+  var CUSTOM_RIDDLES_LS = "kavya_chaupal_custom_riddles_v1";
+
+  var EXPANDED_SAHITYAKARS = [
+    { m: 1, d: 4, name: "गोपाल दास 'नीरज'", era: "1925–2018", note: "महाकवि एवं गीतकार", line: "कारवाँ गुज़र गया, गुबार देखते रहे,\nहम खड़े-खड़े यहाँ, बहार देखते रहे।" },
+    { m: 1, d: 11, name: "राहुल द्विवेदी 'स्मित'", era: "जन्मतिथि विशेष", note: "कवि एवं संस्थापक — काव्य चौपाल", line: "साँझ की मैं देहरी पर प्राण देकर जा रहा था,\nरात्रि के सूने प्रहर में प्राण लेकर आ गये तुम।" },
+    { m: 1, d: 14, name: "कैफ़ी आज़मी", era: "1919–2002", note: "प्रगतिशील उर्दू शायर व गीतकार", line: "कर चले हम फ़िदा जान-ओ-तन साथियो,\nअब तुम्हारे हवाले वतन साथियो।" },
+    { m: 1, d: 30, name: "जयशंकर प्रसाद", era: "1889–1937", note: "छायावाद के प्रवर्तक • कामायनीकार", line: "हिमाद्रि तुंग श्रृंग से प्रबुद्ध शुद्ध भारती,\nस्वयंप्रभा समुज्ज्वला स्वतंत्रता पुकारती।" },
+    { m: 2, d: 13, name: "फ़ैज़ अहमद फ़ैज़", era: "1911–1984", note: "क्रांतिकारी व संवेदनशील शायर", line: "हम देखेंगे, लाज़िम है कि हम भी देखेंगे,\nवो दिन कि जिस का वादा है।" },
+    { m: 2, d: 17, name: "सूर्यकांत त्रिपाठी 'निराला'", era: "1899–1961", note: "छायावाद के शलाका पुरुष", line: "वर दे, वीणावादिनी वर दे!\nप्रिय स्वतंत्र रव अमृत मंत्र नव भारत में भर दे।" },
+    { m: 2, d: 22, name: "सोहनलाल द्विवेदी", era: "1906–1988", note: "राष्ट्रकवि एवं बाल साहित्यकार", line: "कोशिश करने वालों की कभी हार नहीं होती,\nलहरों से डर कर नौका पार नहीं होती।" },
+    { m: 3, d: 4, name: "फणीश्वरनाथ 'रेणु'", era: "1921–1977", note: "आंचलिक उपन्यास सम्राट", line: "मैला आँचल और लोक-संस्कृति के अद्वितीय चितेरे।" },
+    { m: 3, d: 7, name: "सच्चिदानंद हीरानंद वात्स्यायन 'अज्ञेय'", era: "1911–1987", note: "प्रयोगवाद एवं नई कविता के पुरोधा", line: "नदी के द्वीप हैं हम, नहीं हैं हम बहते,\nकि बहना रेत होना है।" },
+    { m: 3, d: 8, name: "साहिर लुधियानवी", era: "1921–1980", note: "जनवादी शायर एवं फ़िल्म गीतकार", line: "मैं पल दो पल का शायर हूँ,\nपल दो पल मेरी कहानी है।" },
+    { m: 3, d: 26, name: "महादेवी वर्मा", era: "1907–1987", note: "आधुनिक मीरा • छायावाद कवयित्री", line: "मैं नीर भरी दुख की बदली,\nस्पंदन में चिर निस्पंद बसा।" },
+    { m: 3, d: 29, name: "भवानीप्रसाद मिश्र", era: "1913–1985", note: "गीतफ़रोश • गांधीवादी कवि", line: "जी हाँ हुज़ूर मैं गीत बेचता हूँ,\nमैं तरह-तरह के गीत बेचता हूँ।" },
+    { m: 4, d: 4, name: "माखनलाल चतुर्वेदी", era: "1889–1968", note: "एक भारतीय आत्मा • प्रथम साहित्य अकादमी विजेता", line: "चाह नहीं मैं सुरबाला के गहनों में गूँथा जाऊँ,\nमुझे तोड़ लेना वनमाली, उस पथ पर देना तुम फेंक।" },
+    { m: 4, d: 25, name: "सूरदास", era: "भक्तिकाल • वात्सल्य सम्राट", note: "सूरसागर के अमर रचयिता", line: "मैया मोरी मैं नहिं माखन खायो,\nभोर भयो गैयन के पाछे मधुबन मोहि पठायो।" },
+    { m: 5, d: 15, name: "रसखान", era: "भक्तिकाल • कृष्णभक्ति कवि", note: "प्रेमवाटिका व सवैया सम्राट", line: "मानुष हौं तो वही रसखानि बसौं ब्रज गोकुल गाँव के ग्वारन।" },
+    { m: 5, d: 20, name: "सुमित्रानंदन पंत", era: "1900–1977", note: "प्रकृति के सुकुमार कवि • प्रथम ज्ञानपीठ विजेता", line: "छोड़ द्रुमों की मृदु छाया, तोड़ प्रकृति से भी माया,\nबाले! तेरे बाल-जाल में कैसे उलझा दूँ लोचन?" },
+    { m: 6, d: 1, name: "कुँवर बेचैन", era: "1942–2021", note: "सुप्रसिद्ध गीतकार एवं ग़ज़लकार", line: "नदी ने धूप से पूछा कि क्या हाल-चाल है,\nधूप ने हँसकर कहा पानी बहुत कमाल है।" },
+    { m: 6, d: 14, name: "संत कबीरदास", era: "भक्तिकाल • निर्गुण संत कवि", note: "बीजक, साखी व दोहा सम्राट", line: "ऐसी वाणी बोलिए मन का आपा खोय,\nऔरन को शीतल करै आपहुँ शीतल होय।" },
+    { m: 6, d: 27, name: "बंकिम चंद्र चट्टोपाध्याय", era: "1838–1894", note: "वन्दे मातरम् के रचयिता", line: "वन्दे मातरम्! सुजलां सुफलां मलयजशीतलाम्,\nशस्यश्यामलां मातरम्!" },
+    { m: 6, d: 30, name: "नागार्जुन (बाबा नागार्जुन)", era: "1911–1998", note: "जनवादी महाकवि", line: "कई दिनों तक चूल्हा रोया, चक्की रही उदास,\nकई दिनों तक कानी कुतिया सोई उनके पास।" },
+    { m: 7, d: 1, name: "डॉ. राही मासूम रज़ा", era: "1927–1992", note: "प्रसिद्ध लेखक, कवि व संवादकार", line: "हम तो हैं परदेस में, देस में निकला होगा चाँद।" },
+    { m: 7, d: 15, name: "इब्न-ए-इंशा", era: "1927–1978", note: "लोकप्रिय शायर व व्यंग्यकार", line: "कल चौदहवीं की रात थी, शब भर रहा चर्चा तिरा,\nकुछ ने कहा ये चाँद है, कुछ ने कहा चेहरा तिरा।" },
+    { m: 7, d: 31, name: "मुंशी प्रेमचंद", era: "1880–1936", note: "उपन्यास एवं कथा सम्राट", line: "साहित्य समाज का दर्पण नहीं, बल्कि उसके आगे चलने वाली मशाल है।" },
+    { m: 8, d: 3, name: "मैथिलीशरण गुप्त", era: "1886–1964", note: "राष्ट्रकवि • साकेत व भारत-भारतीकार", line: "नर हो न निराश करो मन को,\nकुछ काम करो कुछ काम करो।" },
+    { m: 8, d: 5, name: "शिवमंगल सिंह 'सुमन'", era: "1915–2002", note: "ओज व प्रगतिशील महाकवि", line: "हम पंछी उन्मुक्त गगन के,\nपिंजरबद्ध न गा पाएँगे।" },
+    { m: 8, d: 11, name: "गोस्वामी तुलसीदास", era: "भक्तिकाल • महाकवि", note: "श्रीरामचरितमानस के अमर रचयिता", line: "परहित सरिस धर्म नहिं भाई,\nपरपीड़ा सम नहिं अधमाई।" },
+    { m: 8, d: 16, name: "सुभद्रा कुमारी चौहान", era: "1904–1948", note: "वीर रस की अमर कवयित्री", line: "बुंदेले हरबोलों के मुँह हमने सुनी कहानी थी,\nखूब लड़ी मर्दानी वह तो झाँसी वाली रानी थी।" },
+    { m: 8, d: 29, name: "भगवतीचरण वर्मा", era: "1903–1981", note: "कवि एवं चित्रलेखाकार", line: "हम दीवानों की क्या हस्ती, हैं आज यहाँ कल वहाँ चले,\nमस्ती का आलम साथ चला, हम धूल उड़ाते जहाँ चले।" },
+    { m: 8, d: 30, name: "शैलेंद्र (शंकरदास केसरीलाल)", era: "1923–1966", note: "महान जनकवि एवं फ़िल्म गीतकार", line: "तू ज़िंदा है तो ज़िंदगी की जीत में यक़ीन कर,\nअगर कहीं है स्वर्ग तो उतार ला ज़मीन पर।" },
+    { m: 9, d: 1, name: "दुष्यंत कुमार", era: "1933–1975", note: "हिंदी ग़ज़ल के शिखर पुरुष", line: "हो गई है पीर पर्वत-सी पिघलनी चाहिए,\nइस हिमालय से कोई गंगा निकलनी चाहिए।" },
+    { m: 9, d: 4, name: "सियारामशरण गुप्त", era: "1895–1963", note: "संवेदनशील कवि एवं साहित्यकार", line: "एक फूल की चाह और करुणा के कालजयी रचनाकार।" },
+    { m: 9, d: 9, name: "भारतेंदु हरिश्चंद्र", era: "1850–1885", note: "आधुनिक हिंदी साहित्य के जनक", line: "निज भाषा उन्नति अहै, सब उन्नति को मूल,\nबिन निज भाषा-ज्ञान के, मिटत न हिय को सूल।" },
+    { m: 9, d: 23, name: "रामधारी सिंह 'दिनकर'", era: "1908–1974", note: "राष्ट्रकवि • रश्मिरथी व उर्वशीकार", line: "सच है विपत्ति जब आती है, कायर को ही दहलाती है,\nसूरमा नहीं विचलित होते, क्षण एक नहीं धीरज खोते।" },
+    { m: 10, d: 1, name: "मजरूह सुल्तानपुरी", era: "1919–2000", note: "दादासाहेब फाल्के विजेता शायर", line: "मैं अकेला ही चला था जानिब-ए-मंज़िल मगर,\nलोग साथ आते गए और कारवाँ बनता गया।" },
+    { m: 10, d: 12, name: "निदा फ़ाज़ली", era: "1938–2016", note: "प्रसिद्ध शायर एवं दोहाकार", line: "कभी किसी को मुकम्मल जहाँ नहीं मिलता,\nकहीं ज़मीन तो कहीं आसमाँ नहीं मिलता।" },
+    { m: 10, d: 22, name: "अदम गोंडवी", era: "1947–2011", note: "लोक-सरोकार के क्रांतिकारी ग़ज़लकार", line: "तुम्हारी फ़ाइलों में गाँव का मौसम गुलाबी है,\nमगर ये आँकड़े झूठे हैं ये दावा किताबी है।" },
+    { m: 11, d: 1, name: "राहत इंदौरी", era: "1950–2020", note: "मंच के ओजस्वी व लोकप्रिय शायर", line: "बुलाती है मगर जाने का नईं,\nये दुनिया है इधर जाने का नईं।" },
+    { m: 11, d: 8, name: "रमानाथ अवस्थी", era: "1924–2002", note: "प्रसिद्ध नवगीत व गीतकार", line: "रात और शहनाई तथा बंद न करना द्वार के अमर गीतकार।" },
+    { m: 11, d: 9, name: "अल्लामा इक़बाल", era: "1877–1938", note: "तराना-ए-हिंद के रचयिता", line: "सारे जहाँ से अच्छा हिन्दोसिताँ हमारा,\nहम बुलबुलें हैं इसकी यह गुलसिताँ हमारा।" },
+    { m: 11, d: 27, name: "हरिवंशराय बच्चन", era: "1907–2003", note: "हालावाद के प्रवर्तक • मधुशालाकार", line: "असफलता एक चुनौती है, इसे स्वीकार करो,\nक्या कमी रह गई, देखो और सुधार करो।" },
+    { m: 12, d: 9, name: "रघुवीर सहाय", era: "1929–1990", note: "सप्तक कवि एवं पत्रकार", line: "हँसो हँसो जल्दी हँसो — लोकतांत्रिक चेतना के प्रखर कवि।" },
+    { m: 12, d: 17, name: "अब्दुर्रहीम ख़ानख़ाना (रहीम)", era: "1556–1627", note: "भक्तिकाल • नीति-दोहा सम्राट", line: "रहिमन पानी राखिए, बिन पानी सब सून,\nपानी गए न ऊबरै, मोती मानुस चून।" },
+    { m: 12, d: 25, name: "अटल बिहारी वाजपेयी", era: "1924–2018", note: "भारत रत्न • जनप्रिय कवि एवं पूर्व प्रधानमंत्री", line: "हार नहीं मानूँगा, रार नई ठानूँगा,\nकाल के कपाल पर लिखता मिटाता हूँ, गीत नया गाता हूँ।" },
+    { m: 12, d: 25, name: "धर्मवीर भारती", era: "1926–1997", note: "कनुप्रिया, अंधायुग व गुनाहों का देवताकार", line: "ठंडा लोहा और संवेदनशील आधुनिक साहित्य के स्तंभ।" },
+    { m: 12, d: 27, name: "मिर्ज़ा ग़ालिब", era: "1797–1869", note: "उर्दू-फ़ारसी शायरी के महाकवि", line: "हज़ारों ख़्वाहिशें ऐसी कि हर ख़्वाहिश पे दम निकले,\nबहुत निकले मिरे अरमान लेकिन फिर भी कम निकले।" },
+    { m: 2, d: 15, name: "बशीर बद्र", era: "जन्म: 1935", note: "पद्मश्री • आधुनिक ग़ज़ल के स्तंभ", line: "उजाले अपनी यादों के हमारे साथ रहने दो,\nन जाने किस गली में ज़िंदगी की शाम हो जाए।" },
+    { m: 2, d: 18, name: "वसीम बरेलवी", era: "जन्म: 1940", note: "सुप्रसिद्ध उर्दू शायर", line: "उसूलों पे जहाँ आँच आए टकराना ज़रूरी है,\nजो ज़िंदा हों तो फिर ज़िंदा नज़र आना ज़रूरी है।" },
+    { m: 3, d: 4, name: "रामनरेश त्रिपाठी", era: "1889–1962", note: "प्रसिद्ध देशभक्ति व प्रार्थना गीतकार", line: "हे प्रभो आनंददाता ज्ञान हमको दीजिए,\nशीघ्र सारे दुर्गुणों को दूर हमसे कीजिए।" },
+    { m: 5, d: 1, name: "मीर तक़ी मीर", era: "1723–1810", note: "ख़ुदा-ए-सुख़न • मीर बहर के अमर शायर", line: "पत्ता-पत्ता बूटा-बूटा हाल हमारा जाने है,\nजाने न जाने गुल ही न जाने बाग़ तो सारा जाने है।" },
+    { m: 5, d: 4, name: "बालस्वरूप राही", era: "जन्म: 1936", note: "प्रसिद्ध गीतकार एवं हिंदी साहित्यकार", line: "जो नितांत मेरी है पीड़ा, मैं केवल उसका गायक हूँ।" },
+    { m: 5, d: 18, name: "उदय प्रताप सिंह", era: "जन्म: 1932", note: "वरिष्ठ गीतकार एवं शिक्षाविद्", line: "न तेरा है न मेरा है ये हिन्दुस्तान सबका है,\nनहीं समझी गई ये बात तो नुक़सान सबका है।" },
+    { m: 6, d: 5, name: "मीराबाई", era: "भक्तिकाल • कृष्णभक्ति कवयित्री", note: "पायो जी मैंने राम रतन धन पायो", line: "मेरे तो गिरधर गोपाल दूसरो न कोई,\nजाके सिर मोर मुकुट मेरो पति सोई।" },
+    { m: 7, d: 2, name: "चंद्रभूषण त्रिवेदी 'रमई काका'", era: "1915–1982", note: "अवधी हास्य-व्यंग्य सम्राट", line: "अवधी लोकभाषा और सहज ग्रामीण संवेदना के अमर कवि।" },
+    { m: 7, d: 10, name: "श्यामनारायण पाण्डेय", era: "1907–1991", note: "वीर रस महाकवि • हल्दीघाटीकार", line: "रण बीच चौकड़ी भर-भर कर चेतक बन गया निराला था,\nराणा प्रताप के घोड़े से पड़ गया हवा का पाला था।" },
+    { m: 1, d: 1, name: "श्रीकृष्ण 'सरल'", era: "1919–2000", note: "क्रांतिकारी महाकाव्यकार", line: "मैं अमर शहीदों का चारण, उनके गुण गाया करता हूँ।" },
+    { m: 4, d: 10, name: "बिहारीलाल (कवि बिहारी)", era: "रीतिकाल • सतसईकार", note: "गागर में सागर भरने वाले दोहाकार", line: "सतसैया के दोहरे ज्यों नावक के तीर,\nदेखन में छोटे लगैं घाव करैं गंभीर।" },
+    { m: 3, d: 10, name: "रफ़ीक़ शादानी", era: "1934–2010", note: "अवधी व उर्दू हास्य-व्यंग्य शायर", line: "सहज अवधी और पैने सामाजिक व्यंग्य के लोकप्रिय शायर।" },
+    { m: 11, d: 12, name: "प्रमोद तिवारी", era: "1952–2018", note: "सुप्रसिद्ध हिंदी गीतकार व मंच संचालक", line: "मधुर कंठ, गहरी संवेदना और हिंदी गीत परंपरा के अनन्य हस्ताक्षर।" },
+    { m: 8, d: 15, name: "आचार्य ओम नीरव", era: "समकालीन छंदशास्त्र मनीषी", note: "छंद-शिल्प एवं वाचिक मापनी के व्याख्याता", line: "ग़ज़ल हो या भजन कीर्तन, सभी में प्राण भर देता,\nअमर लय ताल से गुंजित, समूची सृष्टि कर देता।" },
+    { m: 10, d: 2, name: "गिरिधर कविराय", era: "रीतिकाल • कुण्डलिया सम्राट", note: "नीति-कुण्डलिया के अमर रचयिता", line: "बिना विचारे जो करै, सो पाछे पछिताय,\nकाम बिगारै आपनो, जग में होत हँसाय।" }
+  ];
+
+  // Expand global SAHITYAKAR_BIRTHDAYS
+  if (Array.isArray(window.SAHITYAKAR_BIRTHDAYS)) {
+    EXPANDED_SAHITYAKARS.forEach(function(item) {
+      if (!window.SAHITYAKAR_BIRTHDAYS.some(function(x) { return x.name === item.name; })) {
+        window.SAHITYAKAR_BIRTHDAYS.push(item);
+      }
+    });
+  }
+
+  state.customSahityakars = safeParseJson(localStorage.getItem(CUSTOM_SAHITYAKAR_LS) || "[]", []);
+  state.customRiddles = safeParseJson(localStorage.getItem(CUSTOM_RIDDLES_LS) || "[]", []);
+
+  // Firestore live sync for unlimited custom Sahityakars & Riddles
+  if (typeof db !== "undefined" && db) {
+    try {
+      db.collection(ROOT_COL).doc("custom_sahityakars").collection("items").onSnapshot(function(snap) {
+        var arr = [];
+        snap.forEach(function(d) { arr.push(Object.assign({ id: d.id }, d.data())); });
+        if (arr.length) {
+          state.customSahityakars = arr;
+          try { localStorage.setItem(CUSTOM_SAHITYAKAR_LS, JSON.stringify(arr)); } catch (e) {}
+          if (typeof renderDailyJayantiCorner === "function") renderDailyJayantiCorner();
+        }
+      });
+      db.collection(ROOT_COL).doc("custom_riddles").collection("items").onSnapshot(function(snap) {
+        var arr = [];
+        snap.forEach(function(d) { arr.push(Object.assign({ id: d.id }, d.data())); });
+        if (arr.length) {
+          state.customRiddles = arr;
+          try { localStorage.setItem(CUSTOM_RIDDLES_LS, JSON.stringify(arr)); } catch (e) {}
+          if (typeof renderDailyRiddle === "function") renderDailyRiddle();
+        }
+      });
+    } catch (e) {}
+  }
+
+  function getAllBrowseableSahityakarsV49() {
+    var now = new Date();
+    var m = now.getMonth() + 1, d = now.getDate();
+    var todayHits = [], others = [], seen = {};
+
+    // 1. Registered poets whose birthday is today
+    (state.poets || []).forEach(function(pt) {
+      if (pt.birth && typeof matchesHindiDate === "function" && matchesHindiDate(pt.birth)) {
+        if (!seen[pt.name]) {
+          seen[pt.name] = true;
+          var isLate = !!(pt.death && pt.death.trim());
+          todayHits.push({
+            name: pt.name,
+            sub: isLate ? ("जन्म-जयंती नमन 🪔 (" + pt.birth + " – " + pt.death + ")") : "काव्य चौपाल परिवार • जन्मदिन की हार्दिक शुभकामनाएँ 🎂",
+            line: pt.quote || (isLate ? "आपकी अमर लेखनी को शत-शत नमन।" : "जन्मदिन के पावन अवसर पर आपकी लेखनी नित्य आलोकित रहे।"),
+            isMember: true,
+            isTributeDeath: isLate,
+            isTodayExact: true
+          });
+        }
+      }
+    });
+
+    // 2. Admin-added custom Sahityakars + Built-in 60+ Sahityakars
+    var combined = (state.customSahityakars || []).concat(EXPANDED_SAHITYAKARS);
+    combined.forEach(function(item) {
+      if (!item || !item.name || seen[item.name]) return;
+      seen[item.name] = true;
+      var isToday = (Number(item.m) === m && Number(item.d) === d);
+      var entry = {
+        name: item.name,
+        sub: (item.note || "साहित्यकार विशेष") + (item.era ? (" • " + item.era) : ""),
+        line: item.line || "हिंदी साहित्य की कालजयी धारा के अमर हस्ताक्षर।",
+        isMember: false,
+        isFeaturedTribute: !isToday,
+        isTodayExact: isToday
+      };
+      if (isToday) todayHits.push(entry);
+      else others.push(entry);
+    });
+
+    // Rotate `others` by today's date so the default featured Sahityakar changes every day!
+    if (others.length > 1) {
+      var shift = (m * 31 + d) % others.length;
+      others = others.slice(shift).concat(others.slice(0, shift));
+    }
+    return todayHits.concat(others);
+  }
+
+  // Override getTodaySahityakarBirthdays so download/share card generator uses the exact browsed Sahityakar!
+  window.getTodaySahityakarBirthdays = getAllBrowseableSahityakarsV49;
+
+  window.stepJayantiCard = function(delta) {
+    var list = getAllBrowseableSahityakarsV49();
+    if (!list.length) return;
+    jayantiIndex = ((jayantiIndex + delta) % list.length + list.length) % list.length;
+    jayantiCardDataUrl = "";
+    renderDailyJayantiCorner();
+  };
+
+  window.renderDailyJayantiCorner = function() {
+    var wrap = document.getElementById("daily-jayanti-wrap");
+    if (!wrap) return;
+    var list = getAllBrowseableSahityakarsV49();
+    if (!list.length) { wrap.innerHTML = ""; return; }
+    var idx = ((jayantiIndex % list.length) + list.length) % list.length;
+    var cur = list[idx] || list[0];
+    var pillText = cur.isTributeDeath
+      ? "🕯️ पुण्यतिथि / श्रद्धांजलि स्मरण"
+      : (cur.isTodayExact ? "🎂 आज का साहित्यकार जन्मदिन" : "🪔 साहित्यकार विशेष (" + (idx + 1) + " / " + list.length + ")");
+    var btnLabel = cur.isTributeDeath ? "🕯️ श्रद्धांजलि चित्र देखें" : "🎨 भाव-चित्र देखें";
+    var isAdm = isAdminV49();
+
+    wrap.innerHTML =
+      "<div class=\"jayanti-card\">" +
+        "<div class=\"jayanti-top\">" +
+          "<span class=\"jayanti-pill\">" + esc(pillText) + "</span>" +
+          "<div style=\"display:flex; gap:6px; align-items:center; flex-wrap:wrap;\">" +
+            "<button type=\"button\" class=\"spot-mini-btn\" onclick=\"stepJayantiCard(-1)\">◀ पिछला</button>" +
+            "<button type=\"button\" class=\"spot-mini-btn\" onclick=\"stepJayantiCard(1)\">अगला ▶</button>" +
+            (isAdm ? "<button type=\"button\" class=\"spot-mini-btn\" style=\"background:rgba(247,220,139,0.28);\" onclick=\"openAddSahityakarModal()\">➕ जोड़ें</button>" : "") +
+          "</div>" +
+        "</div>" +
+        "<h3 class=\"jayanti-name\">" + esc(cur.name) + "</h3>" +
+        "<div class=\"jayanti-sub\">" + esc(cur.sub) + "</div>" +
+        "<blockquote class=\"jayanti-quote\">“" + esc(cur.line) + "”</blockquote>" +
+        (jayantiCardDataUrl ? ("<img class=\"jayanti-preview-img\" src=\"" + jayantiCardDataUrl + "\" alt=\"साहित्यकार भाव-चित्र\" />") : "") +
+        "<div style=\"display:flex; gap:8px; flex-wrap:wrap;\">" +
+          "<button type=\"button\" class=\"action-btn gold\" style=\"padding:8px 13px; font-size:12.5px;\" onclick=\"previewTodayBirthdayCard()\">" + btnLabel + "</button>" +
+          "<button type=\"button\" class=\"action-btn\" style=\"padding:8px 12px; font-size:12.5px; background:rgba(255,255,255,0.12); color:#FFF8EA; border-color:rgba(247,220,139,0.5);\" onclick=\"downloadTodayBirthdayCard()\">⬇️ डाउनलोड</button>" +
+          "<button type=\"button\" class=\"action-btn\" style=\"padding:8px 12px; font-size:12.5px; background:rgba(255,255,255,0.12); color:#FFF8EA; border-color:rgba(247,220,139,0.5);\" onclick=\"shareTodayBirthdayWhatsApp()\">📲 WhatsApp</button>" +
+        "</div>" +
+      "</div>";
+  };
+
+  /* ---------------- 4. 60+ BUILT-IN + UNLIMITED CUSTOM KAVYA PAHELI WITH PREV / NEXT ---------------- */
+  var EXPANDED_RIDDLES = [
+    { q: "“रहिमन पानी राखिए, बिन पानी सब सून। पानी गए न ऊबरै, _____ मानुस चून॥”", opts: ["मोती", "हीरा", "सोना", "काया"], ans: 0, note: "रहीम दास का श्लेष अलंकार से सजा कालजयी दोहा: 'मोती, मानुस, चून'।" },
+    { q: "‘दोहा’ छंद के विषम और सम चरणों में क्रमशः कितनी मात्राएँ होती हैं?", opts: ["11 और 13", "13 और 11", "16 और 12", "14 और 12"], ans: 1, note: "दोहा अर्द्धसम मात्रिक छंद है—विषम चरण में 13 और सम चरण में 11 मात्राएँ होती हैं।" },
+    { q: "“हो गई है पीर पर्वत-सी पिघलनी चाहिए” — यह अमर ग़ज़ल किस कवि की है?", opts: ["गोपाल दास 'नीरज'", "दुष्यंत कुमार", "अदम गोंडवी", "राहत इंदौरी"], ans: 1, note: "हिंदी ग़ज़ल के शिखर पुरुष दुष्यंत कुमार ('साये में धूप') की प्रसिद्ध ग़ज़ल।" },
+    { q: "‘चौपाई’ छंद के प्रत्येक चरण में कितनी मात्राएँ होती हैं?", opts: ["14 मात्राएँ", "15 मात्राएँ", "16 मात्राएँ", "18 मात्राएँ"], ans: 2, note: "चौपाई 16 मात्रा का सम मात्रिक छंद है जिसके अंत में २१ (गाल) वर्जित है।" },
+    { q: "‘सरसी’ और ‘सार’ छंद में क्रमशः कितनी मात्राएँ होती हैं?", opts: ["27 और 28 मात्राएँ", "26 और 27 मात्राएँ", "28 और 30 मात्राएँ", "24 और 26 मात्राएँ"], ans: 0, note: "सरसी में 27 (16+11, अंत २१) और सार छंद में 28 (16+12, अंत २२) मात्राएँ होती हैं।" },
+    { q: "दोहा के विषम और सम चरणों को उलट देने से कौन-सा छंद बनता है?", opts: ["रोला", "बरवै", "सोरठा", "उल्लाला"], ans: 2, note: "सोरठा में 11, 13, 11, 13 मात्राएँ होती हैं और विषम चरणों (1 व 3) में तुक मिलता है।" },
+    { q: "ग़ज़ल के पहले शेर को, जिसके दोनों मिसरे तुकांत होते हैं, क्या कहते हैं?", opts: ["मक़्ता", "मतला", "क़ता", "रदीफ़"], ans: 1, note: "ग़ज़ल का प्रारंभिक दोनों मिसरों में तुकांत शेर ‘मतला’ कहलाता है।" },
+    { q: "“कामायनी” महाकाव्य के रचयिता कौन हैं?", opts: ["सूर्यकांत त्रिपाठी 'निराला'", "सुमित्रानंदन पंत", "जयशंकर प्रसाद", "रामधारी सिंह 'दिनकर'"], ans: 2, note: "छायावाद के प्रवर्तक जयशंकर प्रसाद ने 15 सर्गों का महाकाव्य ‘कामायनी’ रचा।" },
+    { q: "‘विधाता’ छंद (मुफ़ाईलुन × 4) की मापनी और कुल मात्रा कितनी है?", opts: ["१२२२ × 4 (28 मात्रा)", "२१२२ × 4 (28 मात्रा)", "२२१२ × 4 (28 मात्रा)", "१२१२ × 4 (24 मात्रा)"], ans: 0, note: "विधाता छंद 28 मात्रा (14+14 यति) का मापनीयुक्त छंद है—मापनी १२२२×4।" },
+    { q: "“आधुनिक युग की मीरा” किसे कहा जाता है?", opts: ["सुभद्रा कुमारी चौहान", "महादेवी वर्मा", "मीराबाई", "अनामिका"], ans: 1, note: "छायावादी कवयित्री महादेवी वर्मा को उनकी करुण वेदना के कारण ‘आधुनिक मीरा’ कहा जाता है।" },
+    { q: "कुण्डलिया छंद किन दो छंदों के मेल से बनता है?", opts: ["दोहा + चौपाई", "दोहा + रोला", "रोला + उल्लाला", "सोरठा + रोला"], ans: 1, note: "कुण्डलिया = दोहा (2 दल) + रोला (4 चरण) = कुल 6 चरण।" },
+    { q: "आचार्य ओम नीरव द्वारा सृजित 4 चरणों का ‘कुण्डलिनी’ छंद किन छंदों से बनता है?", opts: ["दोहा + अर्धरोला", "दोहा + चौपाई", "सोरठा + दोहा", "रोला + बरवै"], ans: 0, note: "कुण्डलिनी = दोहा + अर्धरोला (कुल 4 चरण), जिसमें दोहे के चौथे चरण की पुनरावृत्ति होती है।" },
+    { q: "मुक्तक के 4 चरणों का मानक तुकांत विधान क्या होता है?", opts: ["AABB", "ABCB", "AABA", "ABAB"], ans: 2, note: "मुक्तक में पहली, दूसरी और चौथी पंक्ति तुकांत तथा तीसरी पंक्ति अतुकांत (AABA) होती है।" },
+    { q: "“बड़ा हुआ तो क्या हुआ, जैसे पेड़ _____” — कबीरदास का दोहा पूरा करें:", opts: ["बबूल", "खजूर", "चंदन", "पीपल"], ans: 1, note: "संत कबीर: 'बड़ा हुआ तो क्या हुआ, जैसे पेड़ खजूर। पंथी को छाया नहीं, फल लागे अति दूर॥'" },
+    { q: "‘गीतिका’ छंद में कुल कितनी मात्राएँ और कहाँ यति होती है?", opts: ["28 मात्रा (16+12)", "26 मात्रा (14+12)", "24 मात्रा (11+13)", "27 मात्रा (14+13)"], ans: 1, note: "गीतिका छंद 26 मात्राओं (14+12 यति, मापनी २१२२×3+२१२) का मापनीयुक्त छंद है।" },
+    { q: "“कनक-कनक ते सौ गुनी, मादकता अधिकाय” — इसमें कौन-सा अलंकार है?", opts: ["अनुप्रास", "यमक", "उपमा", "रूपक"], ans: 1, note: "एक शब्द ‘कनक’ दो भिन्न अर्थों (सोना व धतूरा) में प्रयुक्त होने से यहाँ यमक अलंकार है।" },
+    { q: "“रश्मिरथी” खण्डकाव्य के रचयिता राष्ट्रकवि कौन हैं?", opts: ["मैथिलीशरण गुप्त", "रामधारी सिंह 'दिनकर'", "सोहनलाल द्विवेदी", "माखनलाल चतुर्वेदी"], ans: 1, note: "कर्ण के जीवन पर आधारित कालजयी काव्य ‘रश्मिरथी’ रामधारी सिंह 'दिनकर' की कृति है।" },
+    { q: "ग़ज़ल का वह अंतिम शेर जिसमें शायर अपना तख़ल्लुस (उपनाम) रखता है, क्या कहलाता है?", opts: ["मतला", "मक़्ता", "हुस्न-ए-मतला", "फ़र्द"], ans: 1, note: "तख़ल्लुस युक्त अंतिम शेर ‘मक़्ता’ कहलाता है।" },
+    { q: "‘मनहरण घनाक्षरी’ छंद में प्रति चरण कुल कितने वर्ण होते हैं?", opts: ["30 वर्ण", "31 वर्ण", "32 वर्ण", "33 वर्ण"], ans: 1, note: "मनहरण घनाक्षरी में 31 वर्ण (16+15 यति, अंत गुरु-लघु) होते हैं।" },
+    { q: "“पत्ता-पत्ता बूटा-बूटा हाल हमारा जाने है” — यह प्रसिद्ध शेर किसका है?", opts: ["मिर्ज़ा ग़ालिब", "मीर तक़ी मीर", "ज़ौक़", "मोमिन"], ans: 1, note: "‘ख़ुदा-ए-सुख़न’ मीर तक़ी मीर की विश्वप्रसिद्ध ग़ज़ल (मीर बहर) का मतला।" },
+    { q: "‘हरिगीतिका’ (शुद्ध रूप) की मापनी किस स्वरक की चार आवृत्तियों से बनती है?", opts: ["११२१२ × 4", "१२२२ × 4", "२१२२ × 4", "२११२ × 4"], ans: 0, note: "११२१२×4 से हरिगीतिका, २२१२×4 से श्रीगीतिका और दोनों के मिश्रण से मिश्रितगीतिका बनती है।" },
+    { q: "‘बरवै’ छंद में विषम और सम चरणों की मात्राएँ कितनी होती हैं?", opts: ["13 व 11", "12 व 7", "15 व 13", "16 व 10"], ans: 1, note: "बरवै (12+7 = 19 मात्रा) अवधी का अत्यंत मधुर अर्द्धसम मात्रिक छंद है।" },
+    { q: "“बुंदेले हरबोलों के मुँह हमने सुनी कहानी थी” — किसकी अमर कविता है?", opts: ["महादेवी वर्मा", "सुभद्रा कुमारी चौहान", "मीराबाई", "सुमित्रा कुमारी सिन्हा"], ans: 1, note: "सुभद्रा कुमारी चौहान की प्रसिद्ध वीर-रस कविता ‘झाँसी की रानी’।" },
+    { q: "‘हाइकु’ विधा की तीन पंक्तियों का वर्ण-क्रम क्या होता है?", opts: ["5 + 5 + 7", "5 + 7 + 5", "7 + 5 + 7", "5 + 7 + 7"], ans: 1, note: "हाइकु कुल 17 वर्णों (5 + 7 + 5) की लघु वर्णिक विधा है।" },
+    { q: "“वर दे, वीणावादिनी वर दे” — इस वंदना गीत के रचयिता कौन हैं?", opts: ["सूर्यकांत त्रिपाठी 'निराला'", "जयशंकर प्रसाद", "हरिवंशराय बच्चन", "रामनरेश त्रिपाठी"], ans: 0, note: "महाप्राण सूर्यकांत त्रिपाठी ‘निराला’ की अमर सरस्वती वंदना।" },
+    { q: "‘रोला’ छंद में कुल मात्राएँ और यति व्यवस्था क्या होती है?", opts: ["24 मात्रा (13+11)", "24 मात्रा (11+13)", "26 मात्रा (14+12)", "28 मात्रा (16+12)"], ans: 1, note: "रोला 24 मात्राओं का सम मात्रिक छंद है जिसमें 11 व 13 मात्रा पर यति होती है।" },
+    { q: "‘छप्पय’ छंद किन दो छंदों के संयोग से बनता है?", opts: ["दोहा + रोला", "रोला + उल्लाला", "चौपाई + दोहा", "सोरठा + उल्लाला"], ans: 1, note: "छप्पय = 4 चरण रोला (24 मात्रा) + 2 दल उल्लाला (28 या 26 मात्रा) = 6 चरण।" },
+    { q: "“मधुशाला” किस कालजयी कवि की प्रसिद्ध काव्य कृति है?", opts: ["गोपाल दास 'नीरज'", "हरिवंशराय बच्चन", "भगवतीचरण वर्मा", "रमानाथ अवस्थी"], ans: 1, note: "हालावाद के प्रवर्तक डॉ. हरिवंशराय बच्चन की 1935 में प्रकाशित विश्वप्रसिद्ध कृति।" },
+    { q: "हिंदी छंदशास्त्र में कुल कितने वर्णिक गण होते हैं?", opts: ["6 गण", "7 गण", "8 गण", "10 गण"], ans: 2, note: "‘यमाताराजभानसलगा’ सूत्र से कुल 8 गण (य, म, त, र, ज, भ, न, स) बनते हैं।" },
+    { q: "“पुष्प की अभिलाषा” कविता के रचनाकार कौन हैं?", opts: ["रामधारी सिंह 'दिनकर'", "माखनलाल चतुर्वेदी", "मैथिलीशरण गुप्त", "अटल बिहारी वाजपेयी"], ans: 1, note: "माखनलाल चतुर्वेदी ने जेल प्रवास के दौरान ‘पुष्प की अभिलाषा’ लिखी थी।" },
+    { q: "‘चौपई’ (जयकरी) छंद में कितनी मात्राएँ होती हैं?", opts: ["16 मात्राएँ", "15 मात्राएँ", "14 मात्राएँ", "17 मात्राएँ"], ans: 1, note: "चौपई = चौपाई − 1 = 15 मात्रा प्रति चरण, अंत में २१ अनिवार्य।" },
+    { q: "“निज भाषा उन्नति अहै, सब उन्नति को मूल” — यह दोहा किसका है?", opts: ["भारतेंदु हरिश्चंद्र", "महावीर प्रसाद द्विवेदी", "मैथिलीशरण गुप्त", "रहीम दास"], ans: 0, note: "आधुनिक हिंदी के जनक भारतेंदु हरिश्चंद्र का प्रसिद्ध मातृभाषा-प्रेम दोहा।" },
+    { q: "उच्चारण के आधार पर ‘अनवरत’ शब्द का लघु-गुरु भार क्या होगा?", opts: ["1111", "212", "122", "221"], ans: 1, note: "अनवरत को ‘अन-व-रत’ पढ़ा जाता है, अतः उच्चारण-आधारित भार 212 होगा।" },
+    { q: "उच्चारण के आधार पर ‘पटल’ शब्द का वाचिक भार क्या होगा?", opts: ["111", "12", "21", "22"], ans: 1, note: "पटल को ‘प-टल’ पढ़ा जाता है, अतः वाचिक भार 12 होता है।" },
+    { q: "“सतसैया के दोहरे ज्यों नावक के तीर” — यह उक्ति किस कवि के लिए प्रसिद्ध है?", opts: ["कबीर", "रहीम", "बिहारी", "तुलसीदास"], ans: 2, note: "रीतिकाल के महाकवि बिहारी की ‘बिहारी सतसई’ के दोहों की महिमा में यह पंक्ति कही गई है।" },
+    { q: "‘आल्ह / बीर’ छंद में प्रति चरण कितनी मात्राएँ होती हैं?", opts: ["28 मात्राएँ", "30 मात्राएँ", "31 मात्राएँ", "32 मात्राएँ"], ans: 2, note: "बीर/आल्ह छंद 31 मात्राओं (16+15 यति, अंत २१) का ओजस्वी सम मात्रिक छंद है।" },
+    { q: "“सारे जहाँ से अच्छा हिन्दोसिताँ हमारा” — यह किस बह्र/छंद पर आधारित है?", opts: ["दिगपाल / बह्र-ए-मुज़ारे (२२१ २१२२ × 2)", "विधाता (१२२२ × 4)", "गीतिका (२१२२×3+२१२)", "सारस (२११२ × 4)"], ans: 0, note: "इक़बाल का यह गीत २२१ २१२२ २२१ २१२२ (दिगपाल / मुज़ारे मक्फ़ूफ़) पर सटीक बैठता है।" },
+    { q: "‘त्रिभंगी’ छंद में 32 मात्राओं की यति व्यवस्था क्या होती है?", opts: ["16, 16", "10, 8, 8, 6", "12, 10, 10", "8, 8, 8, 8"], ans: 1, note: "त्रिभंगी छंद में 10, 8, 8, 6 पर यति व चरणांत में गुरु (२) होता है।" },
+    { q: "‘प्रकृति के सुकुमार कवि’ किस साहित्यकार की उपाधि है?", opts: ["जयशंकर प्रसाद", "सुमित्रानंदन पंत", "निराला", "भवानीप्रसाद मिश्र"], ans: 1, note: "सुमित्रानंदन पंत को उनकी कोमल प्रकृति-चित्रण कविता के कारण ‘प्रकृति के सुकुमार कवि’ कहते हैं।" },
+    { q: "‘सारस’ छंद (24 मात्रा • 12+12 यति) की मापनी क्या है?", opts: ["२११२ × 4", "१२१२ × 4", "२१२१ × 4", "२२१२ × 4"], ans: 0, note: "सारस छंद की मापनी २११२ २११२ २११२ २११२ (फ़ाइलतुन × 4) होती है।" },
+    { q: "“हे प्रभो आनंददाता ज्ञान हमको दीजिए” — किस छंद में रचित है?", opts: ["विधाता छंद", "गीतिका छंद", "रोला छंद", "सार छंद"], ans: 1, note: "पं. रामनरेश त्रिपाठी की यह प्रसिद्ध प्रार्थना 26 मात्रा के ‘गीतिका छंद’ (२१२२×3+२१२) में है।" },
+    { q: "‘गोदान’ किस महान हिंदी साहित्यकार का कालजयी उपन्यास है?", opts: ["फणीश्वरनाथ रेणु", "मुंशी प्रेमचंद", "भगवतीचरण वर्मा", "धर्मवीर भारती"], ans: 1, note: "उपन्यास सम्राट मुंशी प्रेमचंद का प्रसिद्ध ग्रामीण जीवन महाकाव्य ‘गोदान’ (1936)।" },
+    { q: "‘शक्ति’ छंद (मापनी-युक्त • 18 मात्रा) की मापनी क्या है?", opts: ["१२२ १२२ १२२ १२", "२१२ २१२ २१२ २१", "१२२२ १२२२ १२", "२२१२ २२१२ १२"], ans: 0, note: "शक्ति छंद 18 मात्रा का मापनीयुक्त छंद है—मापनी १२२ १२२ १२२ १२।" },
+    { q: "ग़ज़ल में क़ाफ़िया के बाद जो शब्द या शब्दांश ज्यों का त्यों दोहराया जाता है, उसे क्या कहते हैं?", opts: ["मतला", "रदीफ़", "तख़ल्लुस", "बहर"], ans: 1, note: "क़ाफ़िया (समांत) के बाद हूबहू दोहराया जाने वाला पदांत ‘रदीफ़’ कहलाता है।" },
+    { q: "“बिनु पग चलै सुनै बिनु काना” — इसमें कौन-सा अलंकार है?", opts: ["विभावना", "अतिशयोक्ति", "श्लेष", "उत्प्रेक्षा"], ans: 0, note: "बिना कारण (पैर/कान) के कार्य होने के वर्णन के कारण यहाँ विभावना अलंकार है।" },
+    { q: "‘बिहारी’ छंद (मापनी-युक्त • 22 मात्रा • 14+8 यति) किस उर्दू बह्र के समतुल्य है?", opts: ["हज़ज अख़रब मक्फ़ूफ़ महज़ूफ़ (२२१ १२२१ १२२१ १२२)", "रमल मुसम्मन महज़ूफ़", "ख़फ़ीफ़ मुसद्दस", "मुजतस मख़बून"], ans: 0, note: "बिहारी छंद और ग़ालिब की प्रसिद्ध बह्र ‘बाज़ीचा-ए-अत्फ़ाल है दुनिया मिरे आगे’ की मापनी समान है।" },
+    { q: "‘वात्सल्य रस’ के सम्राट कौन से भक्त कवि माने जाते हैं?", opts: ["तुलसीदास", "सूरदास", "कबीरदास", "रसखान"], ans: 1, note: "महाकवि सूरदास को बाल-लीला वर्णन के कारण वात्सल्य रस का सम्राट कहा जाता है।" },
+    { q: "‘ताटंक’, ‘कुकुभ’ और ‘लावणी’ छंदों में प्रति चरण कितनी मात्राएँ होती हैं?", opts: ["28 मात्राएँ", "30 मात्राएँ", "31 मात्राएँ", "32 मात्राएँ"], ans: 1, note: "तीनों 30 मात्रा (16+14 यति) के छंद हैं—अंत २२२ = ताटंक, २२ = कुकुभ, मुक्त = लावणी।" },
+    { q: "“हार नहीं मानूँगा, रार नई ठानूँगा” — किस लोकप्रिय कवि की पंक्तियाँ हैं?", opts: ["रामधारी सिंह 'दिनकर'", "अटल बिहारी वाजपेयी", "शिवमंगल सिंह 'सुमन'", "सोहनलाल द्विवेदी"], ans: 1, note: "भारत रत्न अटल बिहारी वाजपेयी की कालजयी प्रेरणा-कविता ‘गीत नया गाता हूँ’।" },
+    { q: "‘क़ता’ (4 मिसरे) का मानक तुकांत क्रम क्या होता है?", opts: ["AABA", "ABCB", "AABB", "AAAA"], ans: 1, note: "क़ता में केवल दूसरे और चौथे मिसरे में तुक मिलता है (ABCB); मुक्तक में AABA होता है।" },
+    { q: "‘विजात’, ‘मनोरम’ और ‘मधुमालती’ छंदों के प्रत्येक चरण में कितनी मात्राएँ होती हैं?", opts: ["12 मात्राएँ", "14 मात्राएँ", "16 मात्राएँ", "18 मात्राएँ"], ans: 1, note: "तीनों 14-मात्रा के मापनीयुक्त छंद हैं—मधुमालती (२२१२×2), विजात (१२२२×2), मनोरम (२१२२×2)।" },
+    { q: "“मैं अकेला ही चला था जानिब-ए-मंज़िल मगर” — किस शायर का शेर है?", opts: ["मजरूह सुल्तानपुरी", "साहिर लुधियानवी", "कैफ़ी आज़मी", "जां निसार अख़्तर"], ans: 0, note: "मजरूह सुल्तानपुरी का अमर शेर—‘लोग साथ आते गए और कारवाँ बनता गया’।" },
+    { q: "‘सिन्धु’ छंद (मापनी-युक्त) में कितनी मात्राएँ होती हैं?", opts: ["19 मात्राएँ", "20 मात्राएँ", "21 मात्राएँ", "22 मात्राएँ"], ans: 2, note: "सिन्धु छंद की मापनी १२२२ × 3 = 21 मात्राएँ (बह्र-ए-हज़ज मुसद्दस सालिम) होती है।" },
+    { q: "“हम पंछी उन्मुक्त गगन के” — इस कविता के रचयिता कौन हैं?", opts: ["शिवमंगल सिंह 'सुमन'", "भवानीप्रसाद मिश्र", "नागार्जुन", "नरेश मेहता"], ans: 0, note: "डॉ. शिवमंगल सिंह ‘सुमन’ की स्वतंत्रता-प्रेम से ओतप्रोत प्रसिद्ध कविता।" },
+    { q: "‘मुक्तामणि’ छंद (25 मात्रा • 13+12 यति) दोहे से कैसे बनता है?", opts: ["दोहे के अंत में 1 लघु जोड़कर", "दोहे के आदि में 1 गुरु जोड़कर", "दोहे में 2 मात्रा घटाकर", "सोरठा के अंत में 1 गुरु जोड़कर"], ans: 0, note: "दोहे के क्रमागत दो चरणों (24 मात्रा) के अंत में 1 लघु जोड़ने से मुक्तामणि (25 मात्रा, अंत २२) बनता है।" },
+    { q: "‘राधिका’ छंद (22 मात्रा) में यति कहाँ होती है?", opts: ["12 व 10 पर", "13 व 9 पर", "14 व 8 पर", "11 व 11 पर"], ans: 1, note: "राधिका में 13 व 9 पर, कुण्डल/उड़ियाना में 12 व 10 पर और बिहारी में 14 व 8 पर यति होती है।" },
+    { q: "“साकेत” महाकाव्य की रचना किसने की?", opts: ["अयोध्यासिंह उपाध्याय 'हरिऔध'", "मैथिलीशरण गुप्त", "जयशंकर प्रसाद", "तुलसीदास"], ans: 1, note: "राष्ट्रकवि मैथिलीशरण गुप्त ने उर्मिला के विरह व त्याग पर आधारित महाकाव्य ‘साकेत’ रचा।" },
+    { q: "‘तांका’ लघु वर्णिक विधा में कुल कितनी पंक्तियाँ और वर्ण होते हैं?", opts: ["3 पंक्तियाँ • 17 वर्ण", "5 पंक्तियाँ • 31 वर्ण (5-7-5-7-7)", "4 पंक्तियाँ • 24 वर्ण", "6 पंक्तियाँ • 36 वर्ण"], ans: 1, note: "तांका 5 पंक्तियों (5 + 7 + 5 + 7 + 7 = 31 वर्ण) की जापानी मूल की हिंदी वर्णिक विधा है।" },
+    { q: "‘विष्णुपद’ (26 मात्रा) और ‘शंकर’ (26 मात्रा) छंद में मुख्य अंतर क्या है?", opts: ["विष्णुपद के अंत में २ (गा) व शंकर के अंत में २१ (गाल)", "दोनों की यति अलग है", "दोनों की मात्राएँ अलग हैं", "कोई अंतर नहीं है"], ans: 0, note: "दोनों 16+10 यति के 26-मात्रा मापनीमुक्त छंद हैं; विष्णुपद का अंत २ (गा) व शंकर का अंत २१ (गाल) होता है।" },
+    { q: "“हल्दीघाटी” वीररस महाकाव्य के रचयिता कौन हैं?", opts: ["भूषण", "श्यामनारायण पाण्डेय", "दिनकर", "सुभद्रा कुमारी चौहान"], ans: 1, note: "महाकवि श्यामनारायण पाण्डेय का महाराणा प्रताप व चेतक की शौर्यगाथा पर आधारित महाकाव्य।" }
+  ];
+
+  function getAllRiddlesV49() {
+    return (state.customRiddles || []).concat(EXPANDED_RIDDLES);
+  }
+
+  // Initialize daily riddle index cleanly
+  if (typeof state.riddleIdx !== "number" || state.riddleIdx < 0) {
+    state.riddleIdx = (new Date().getDate() + new Date().getMonth() * 7) % EXPANDED_RIDDLES.length;
+  }
+
+  window.prevDailyRiddle = function() {
+    var list = getAllRiddlesV49();
+    if (!list.length) return;
+    state.riddleIdx = ((state.riddleIdx - 1) % list.length + list.length) % list.length;
+    state.riddleAnswered = null;
+    renderDailyRiddle();
+  };
+
+  window.nextDailyRiddle = function() {
+    var list = getAllRiddlesV49();
+    if (!list.length) return;
+    state.riddleIdx = (state.riddleIdx + 1) % list.length;
+    state.riddleAnswered = null;
+    renderDailyRiddle();
+  };
+
+  window.renderDailyRiddle = function() {
+    var wrap = document.getElementById("daily-riddle-wrap");
+    if (!wrap) return;
+    var list = getAllRiddlesV49();
+    if (!list.length) return;
+    var idx = ((state.riddleIdx % list.length) + list.length) % list.length;
+    var r = list[idx];
+    var labels = ["क", "ख", "ग", "घ"];
+    var isAdm = isAdminV49();
+
+    wrap.innerHTML =
+      "<div class=\"riddle-card\">" +
+        "<div style=\"display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:8px;\">" +
+          "<span class=\"genre-tag\">🧩 काव्य-पहेली (" + (idx + 1) + " / " + list.length + ")</span>" +
+          "<div style=\"display:flex; gap:5px; align-items:center;\">" +
+            "<button type=\"button\" class=\"sm-btn\" onclick=\"prevDailyRiddle()\">← पिछली</button>" +
+            "<button type=\"button\" class=\"sm-btn\" onclick=\"nextDailyRiddle()\">अगली →</button>" +
+            (isAdm ? "<button type=\"button\" class=\"sm-btn\" style=\"border-color:var(--gold);\" onclick=\"openAddRiddleModal()\">➕ जोड़ें</button>" : "") +
+          "</div>" +
+        "</div>" +
+        "<div class=\"font-literary\" style=\"font-size:14.5px; font-weight:600; line-height:1.65;\">" + esc(r.q) + "</div>" +
+        "<div class=\"riddle-opts\">" +
+          (r.opts || []).map(function(opt, oi) {
+            var cls = state.riddleAnswered !== null ? (oi === r.ans ? "correct" : (oi === state.riddleAnswered ? "wrong" : "")) : "";
+            return "<button type=\"button\" class=\"riddle-opt-btn " + cls + "\" onclick=\"answerDailyRiddle(" + oi + ")\">" + labels[oi] + ". " + esc(opt) + "</button>";
+          }).join("") +
+        "</div>" +
+        (state.riddleAnswered !== null
+          ? ("<div style=\"margin-top:9px; padding:8px 10px; border-radius:10px; background:var(--gold-soft); font-size:12.5px; color:var(--primary); font-weight:600; line-height:1.55;\">💡 " + esc(r.note || "") + "</div>")
+          : "") +
+      "</div>";
+  };
+
+  /* ---------------- 5. ADMIN MODALS TO ADD UNLIMITED SAHITYAKAR & RIDDLES ---------------- */
+  window.openAddSahityakarModal = function() {
+    if (!isAdminV49()) { showToast("केवल एडमिन नई प्रविष्टि जोड़ सकते हैं 👑"); return; }
+    var t = document.getElementById("kc-v49-add-title");
+    var b = document.getElementById("kc-v49-add-body");
+    if (!b) return;
+    if (t) t.textContent = "🪔 नया साहित्यकार विशेष जोड़ें (असीमित)";
+    b.innerHTML =
+      "<form onsubmit=\"event.preventDefault(); saveNewCustomSahityakar();\">" +
+        "<div class=\"field\"><label>साहित्यकार का नाम *</label><input id=\"v49-s-name\" required placeholder=\"जैसे: आचार्य रामचंद्र शुक्ल\" /></div>" +
+        "<div class=\"two-fields\">" +
+          "<div class=\"field\"><label>माह (1 से 12)</label><input id=\"v49-s-m\" type=\"number\" min=\"1\" max=\"12\" value=\"" + (new Date().getMonth() + 1) + "\" /></div>" +
+          "<div class=\"field\"><label>दिनांक (1 से 31)</label><input id=\"v49-s-d\" type=\"number\" min=\"1\" max=\"31\" value=\"" + new Date().getDate() + "\" /></div>" +
+        "</div>" +
+        "<div class=\"two-fields\">" +
+          "<div class=\"field\"><label>कालखंड / वर्ष</label><input id=\"v49-s-era\" placeholder=\"जैसे: 1884–1941\" /></div>" +
+          "<div class=\"field\"><label>उपाधि / परिचय *</label><input id=\"v49-s-note\" required placeholder=\"जैसे: हिंदी साहित्य के शिखर आलोचक\" /></div>" +
+        "</div>" +
+        "<div class=\"field\"><label>प्रसिद्ध पंक्तियाँ / उद्धरण *</label><textarea id=\"v49-s-line\" required placeholder=\"साहित्यकार की प्रसिद्ध काव्य-पंक्तियाँ या कथन...\"></textarea></div>" +
+        "<button type=\"submit\" class=\"action-btn primary\" style=\"width:100%;\">💾 सहेजें व साहित्यकार विशेष में जोड़ें</button>" +
+      "</form>";
+    var m = document.getElementById("kc-v49-add-modal");
+    if (m) m.classList.add("open");
+  };
+
+  window.saveNewCustomSahityakar = function() {
+    if (!isAdminV49()) return;
+    var name = ((document.getElementById("v49-s-name") || { value: "" }).value || "").trim();
+    var note = ((document.getElementById("v49-s-note") || { value: "" }).value || "").trim();
+    var line = ((document.getElementById("v49-s-line") || { value: "" }).value || "").trim();
+    if (!name || !line) { showToast("कृपया नाम और पंक्तियाँ भरें"); return; }
+    var id = "sah_" + Date.now();
+    var rec = {
+      id: id,
+      m: parseInt((document.getElementById("v49-s-m") || { value: "1" }).value, 10) || 1,
+      d: parseInt((document.getElementById("v49-s-d") || { value: "1" }).value, 10) || 1,
+      name: name,
+      era: ((document.getElementById("v49-s-era") || { value: "" }).value || "").trim(),
+      note: note || "साहित्यकार विशेष",
+      line: line,
+      createdAt: Date.now()
+    };
+    state.customSahityakars.unshift(rec);
+    try { localStorage.setItem(CUSTOM_SAHITYAKAR_LS, JSON.stringify(state.customSahityakars)); } catch (e) {}
+    cloudSaveDoc("custom_sahityakars", id, rec);
+    jayantiIndex = 0;
+    jayantiCardDataUrl = "";
+    closeModal("kc-v49-add-modal");
+    renderDailyJayantiCorner();
+    showToast("“" + name + "” साहित्यकार विशेष में जोड़े गए ✓");
+  };
+
+  window.openAddRiddleModal = function() {
+    if (!isAdminV49()) { showToast("केवल एडमिन नई पहेली जोड़ सकते हैं 👑"); return; }
+    var t = document.getElementById("kc-v49-add-title");
+    var b = document.getElementById("kc-v49-add-body");
+    if (!b) return;
+    if (t) t.textContent = "🧩 नई काव्य-पहेली जोड़ें (असीमित)";
+    b.innerHTML =
+      "<form onsubmit=\"event.preventDefault(); saveNewCustomRiddle();\">" +
+        "<div class=\"field\"><label>पहेली / प्रश्न *</label><textarea id=\"v49-r-q\" required style=\"min-height:70px;\" placeholder=\"जैसे: ‘दोहा’ छंद के सम चरण के अंत में कौन-सा वाचिक भार अनिवार्य है?\"></textarea></div>" +
+        "<div class=\"two-fields\">" +
+          "<div class=\"field\"><label>विकल्प क *</label><input id=\"v49-r-o0\" required /></div>" +
+          "<div class=\"field\"><label>विकल्प ख *</label><input id=\"v49-r-o1\" required /></div>" +
+        "</div>" +
+        "<div class=\"two-fields\">" +
+          "<div class=\"field\"><label>विकल्प ग *</label><input id=\"v49-r-o2\" required /></div>" +
+          "<div class=\"field\"><label>विकल्प घ *</label><input id=\"v49-r-o3\" required /></div>" +
+        "</div>" +
+        "<div class=\"field\"><label>सही उत्तर चुनें *</label>" +
+          "<select id=\"v49-r-ans\">" +
+            "<option value=\"0\">क (विकल्प 1)</option>" +
+            "<option value=\"1\">ख (विकल्प 2)</option>" +
+            "<option value=\"2\">ग (विकल्प 3)</option>" +
+            "<option value=\"3\">घ (विकल्प 4)</option>" +
+          "</select>" +
+        "</div>" +
+        "<div class=\"field\"><label>संक्षिप्त व्याख्या (उत्तर चुनने पर दिखेगी)</label><input id=\"v49-r-note\" placeholder=\"उत्तर की संक्षिप्त साहित्यिक व्याख्या...\" /></div>" +
+        "<button type=\"submit\" class=\"action-btn primary\" style=\"width:100%;\">💾 पहेली जोड़ें व लाइव करें</button>" +
+      "</form>";
+    var m = document.getElementById("kc-v49-add-modal");
+    if (m) m.classList.add("open");
+  };
+
+  window.saveNewCustomRiddle = function() {
+    if (!isAdminV49()) return;
+    var q = ((document.getElementById("v49-r-q") || { value: "" }).value || "").trim();
+    var opts = [0,1,2,3].map(function(i) { return ((document.getElementById("v49-r-o" + i) || { value: "" }).value || "").trim(); });
+    if (!q || opts.some(function(x) { return !x; })) { showToast("प्रश्न व चारों विकल्प भरें"); return; }
+    var id = "rid_" + Date.now();
+    var rec = {
+      id: id,
+      q: q,
+      opts: opts,
+      ans: parseInt((document.getElementById("v49-r-ans") || { value: "0" }).value, 10) || 0,
+      note: ((document.getElementById("v49-r-note") || { value: "" }).value || "").trim() || "सटीक साहित्यिक उत्तर!",
+      createdAt: Date.now()
+    };
+    state.customRiddles.unshift(rec);
+    try { localStorage.setItem(CUSTOM_RIDDLES_LS, JSON.stringify(state.customRiddles)); } catch (e) {}
+    cloudSaveDoc("custom_riddles", id, rec);
+    state.riddleIdx = 0;
+    state.riddleAnswered = null;
+    closeModal("kc-v49-add-modal");
+    renderDailyRiddle();
+    showToast("नई काव्य-पहेली जुड़ गई ✓");
+  };
+
+  // Immediate refresh of Home widgets so Prev/Next & Admin buttons appear right away
+  if (typeof renderDailyRiddle === "function") renderDailyRiddle();
+  if (typeof renderDailyJayantiCorner === "function") renderDailyJayantiCorner();
+  if (typeof renderPoemsGrid === "function") renderPoemsGrid();
+  if (typeof renderPoetsDirectory === "function") renderPoetsDirectory();
+  if (typeof renderAdminsDirectory === "function") renderAdminsDirectory();
 })();
 </script>
 
