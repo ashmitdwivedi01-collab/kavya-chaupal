@@ -33236,5 +33236,427 @@ window.addEventListener("beforeunload", function() {
 })();
 </script>
 
+
+<style id="kc-ultra-suite-v17-css">
+/* ================= KC-ULTRA SUITE v17.0 — RECITATION, DIARY, STREAK & STAGE SUITE ================= */
+.kc-ultra-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 13px;
+  margin: 10px 0 12px;
+  border-radius: 15px;
+  background: linear-gradient(135deg, var(--bg-elevated) 0%, var(--gold-soft) 100%);
+  border: 1.5px solid var(--gold);
+  box-shadow: var(--shadow);
+}
+.kc-streak-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #7B1620 0%, #8C4A08 100%);
+  color: #FCE29A;
+  font-size: 11.5px;
+  font-weight: 800;
+  border: 1px solid var(--gold);
+}
+[data-theme="night"] .kc-streak-pill {
+  background: linear-gradient(135deg, #E8C068 0%, #B88424 100%);
+  color: #1A0B05;
+}
+.kc-recitation-box {
+  margin: 12px auto 14px;
+  padding: 11px 13px;
+  border-radius: 15px;
+  background: var(--bg);
+  border: 1.5px solid var(--gold);
+  text-align: left;
+}
+.kc-recitation-box audio {
+  width: 100%;
+  margin-top: 8px;
+  height: 36px;
+}
+.kc-diary-panel {
+  background: var(--bg-elevated);
+  border: 1.5px solid var(--gold);
+  border-radius: 18px;
+  padding: 14px;
+  margin-top: 14px;
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+.kc-collection-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0 10px;
+}
+.kc-stage-timer-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid #FACC15;
+  color: #FEF08A;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+</style>
+
+<script id="kc-ultra-suite-v17-js">
+(function() {
+  "use strict";
+
+  var STREAK_KEY = "kc_kavya_streak_v17";
+  var DIARY_KEY = "kc_kavya_diary_v17";
+  var REC_KEY = "kc_poem_recitations_v17";
+
+  var _stageTimerId = null;
+  var _stageSecLeft = 180;
+  var _mediaRec = null;
+  var _mediaChunks = [];
+  var _recordedBlobUrl = "";
+  var _recordedBase64 = "";
+
+  function loadJson(k, fb) {
+    try { return JSON.parse(localStorage.getItem(k) || "null") || fb; } catch (e) { return fb; }
+  }
+  function saveJson(k, v) {
+    try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {}
+  }
+
+  function todayKey() {
+    var d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+
+  function yesterdayKey() {
+    var d = new Date(Date.now() - 86400000);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+
+  function getStreakData() {
+    return loadJson(STREAK_KEY, { count: 0, lastDate: "", readIds: [] });
+  }
+
+  function touchStreakForPoem(poemId) {
+    var st = getStreakData();
+    var tk = todayKey();
+    var yk = yesterdayKey();
+    if (!Array.isArray(st.readIds)) st.readIds = [];
+    if (poemId && st.readIds.indexOf(poemId) === -1) {
+      st.readIds.push(poemId);
+    }
+    if (st.lastDate !== tk) {
+      if (st.lastDate === yk) st.count = (Number(st.count) || 0) + 1;
+      else st.count = 1;
+      st.lastDate = tk;
+      saveJson(STREAK_KEY, st);
+    } else if (poemId) {
+      saveJson(STREAK_KEY, st);
+    }
+    renderHomeStreakAndDiaryStrip();
+  }
+
+  function getDiaryData() {
+    return loadJson(DIARY_KEY, {
+      activeFolder: "सभी सहेजी रचनाएँ",
+      folders: ["सभी सहेजी रचनाएँ", "प्रेम व श्रृंगार", "प्रेरणा व दर्शन", "छंद व गोष्ठी"],
+      items: {},
+      notes: ""
+    });
+  }
+
+  function savePoemToDiary(poemId, folderName) {
+    if (!poemId) return;
+    var d = getDiaryData();
+    var f = folderName || d.activeFolder || "सभी सहेजी रचनाएँ";
+    if (d.folders.indexOf(f) === -1) d.folders.push(f);
+    d.items[poemId] = f;
+    d.activeFolder = f;
+    saveJson(DIARY_KEY, d);
+    showToast("📔 रचना “" + f + "” डायरी में सहेजी गई ✓");
+    renderHomeStreakAndDiaryStrip();
+  }
+
+  function removePoemFromDiary(poemId) {
+    var d = getDiaryData();
+    if (d.items && d.items[poemId]) {
+      delete d.items[poemId];
+      saveJson(DIARY_KEY, d);
+      showToast("डायरी से हटाया गया");
+      renderHomeStreakAndDiaryStrip();
+    }
+  }
+
+  window.kcSaveDiaryFolder = function(folderName) {
+    var d = getDiaryData();
+    d.activeFolder = folderName || "सभी सहेजी रचनाएँ";
+    saveJson(DIARY_KEY, d);
+    renderHomeStreakAndDiaryStrip();
+  };
+
+  window.kcSaveDiaryNote = function() {
+    var el = document.getElementById("kc-diary-note-input");
+    var d = getDiaryData();
+    d.notes = el ? el.value : "";
+    saveJson(DIARY_KEY, d);
+    showToast("✍️ काव्य-टिप्पणी डायरी में सुरक्षित ✓");
+  };
+
+  window.kcQuickBookmarkPoem = function(poemId, folderName) {
+    savePoemToDiary(poemId, folderName);
+  };
+
+  /* ---------------- 1. POET VOICE RECITATION (स्वर-पाठ रिकॉर्डिंग व प्लेबैक) ---------------- */
+  function getRecitationsMap() {
+    return loadJson(REC_KEY, {});
+  }
+
+  window.kcStartVoiceRecitation = async function(poemId) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast("इस डिवाइस में ऑडियो रिकॉर्डिंग समर्थित नहीं है");
+      return;
+    }
+    try {
+      if (_mediaRec && _mediaRec.state === "recording") {
+        _mediaRec.stop();
+        return;
+      }
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      _mediaChunks = [];
+      var mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
+      _mediaRec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      _mediaRec.ondataavailable = function(ev) {
+        if (ev.data && ev.data.size > 0) _mediaChunks.push(ev.data);
+      };
+      _mediaRec.onstop = function() {
+        stream.getTracks().forEach(function(t) { t.stop(); });
+        var blob = new Blob(_mediaChunks, { type: _mediaRec.mimeType || "audio/webm" });
+        if (_recordedBlobUrl) { try { URL.revokeObjectURL(_recordedBlobUrl); } catch (e) {} }
+        _recordedBlobUrl = URL.createObjectURL(blob);
+        var reader = new FileReader();
+        reader.onload = function() {
+          _recordedBase64 = reader.result || "";
+          var prevAud = document.getElementById("kc-rec-preview-audio");
+          if (prevAud) {
+            prevAud.src = _recordedBlobUrl;
+            prevAud.style.display = "block";
+          }
+          var saveBtn = document.getElementById("kc-rec-save-btn");
+          if (saveBtn) saveBtn.disabled = false;
+          var stBtn = document.getElementById("kc-rec-start-btn");
+          if (stBtn) stBtn.textContent = "🎙️ दोबारा रिकॉर्ड करें";
+          showToast("🎧 स्वर-पाठ तैयार है — सुनें और सहेजें ✓");
+        };
+        reader.readAsDataURL(blob);
+      };
+      _mediaRec.start();
+      var stBtn2 = document.getElementById("kc-rec-start-btn");
+      if (stBtn2) stBtn2.textContent = "⏹️ रिकॉर्डिंग रोकें";
+      showToast("🔴 स्वर-पाठ रिकॉर्डिंग शुरू — स्पष्ट भाव से पाठ करें");
+    } catch (e) {
+      showToast("माइक अनुमति दें ताकि स्वर-पाठ रिकॉर्ड हो सके");
+    }
+  };
+
+  window.kcSaveVoiceRecitation = function(poemId) {
+    if (!poemId || !_recordedBase64) {
+      showToast("पहले स्वर-पाठ रिकॉर्ड करें");
+      return;
+    }
+    var p = (state.poems || []).find(function(x) { return x.id === poemId; });
+    if (p) {
+      p.recitationAudio = _recordedBase64;
+      cloudSaveDoc("poems", p.id, p);
+    }
+    var map = getRecitationsMap();
+    map[poemId] = _recordedBase64;
+    saveJson(REC_KEY, map);
+    showToast("🎵 कवि का स्वर-पाठ रचना के साथ जुड़ गया ✓");
+    if (typeof window.openPoemReader === "function") {
+      window.openPoemReader(poemId);
+    }
+  };
+
+  function getPoemRecitationSrc(poem) {
+    if (!poem) return "";
+    if (poem.recitationAudio) return poem.recitationAudio;
+    var map = getRecitationsMap();
+    return map[poem.id] || "";
+  }
+
+  /* ---------------- 2. HOME STREAK & PERSONAL KAVYA DIARY PANEL ---------------- */
+  function renderHomeStreakAndDiaryStrip() {
+    var homeSec = document.getElementById("tab-poems");
+    if (!homeSec) return;
+    var host = document.getElementById("kc-ultra-home-host");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "kc-ultra-home-host";
+      var anchor = document.getElementById("kc-cine-carousel-wrap");
+      if (anchor && anchor.parentNode) {
+        anchor.parentNode.insertBefore(host, anchor.nextSibling);
+      } else {
+        homeSec.insertBefore(host, homeSec.firstChild);
+      }
+    }
+
+    var st = getStreakData();
+    var d = getDiaryData();
+    var savedIds = Object.keys(d.items || {}).filter(function(pid) {
+      if (!d.activeFolder || d.activeFolder === "सभी सहेजी रचनाएँ") return true;
+      return d.items[pid] === d.activeFolder;
+    });
+    var savedPoems = savedIds.map(function(pid) {
+      return (state.poems || []).find(function(x) { return x.id === pid; });
+    }).filter(Boolean);
+
+    var folderChips = (d.folders || []).map(function(fn) {
+      var act = (d.activeFolder === fn) ? "active" : "";
+      return "<button type="button" class="kc-rs-btn " + act + "" onclick="kcSaveDiaryFolder(dec('" + arg(fn) + "'))">" + esc(fn) + "</button>";
+    }).join("");
+
+    var savedListHtml = savedPoems.length
+      ? savedPoems.slice(0, 6).map(function(pm) {
+          return "<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 9px; border-radius:10px; background:var(--bg); border:1px solid var(--border); margin-bottom:6px;">" +
+            "<div style="min-width:0; cursor:pointer;" onclick="openPoemReader('" + esc(pm.id) + "')">" +
+              "<strong style="font-size:13px; color:var(--primary);">" + esc(pm.title || "रचना") + "</strong>" +
+              "<span style="font-size:11.5px; color:var(--text-muted); margin-left:6px;">• " + esc(pm.poet || "") + "</span>" +
+            "</div>" +
+            "<button type="button" class="sm-btn" onclick="kcRemoveDiaryItem('" + esc(pm.id) + "')">हटाएँ</button>" +
+          "</div>";
+        }).join("")
+      : "<div style="font-size:12px; color:var(--text-muted);">इस संग्रह में अभी कोई रचना नहीं सहेजी गई है — किसी भी रचना को पढ़ते समय ‘डायरी में सहेजें’ दबाएँ।</div>";
+
+    host.innerHTML =
+      "<div class="kc-ultra-strip">" +
+        "<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">" +
+          "<span class="kc-streak-pill">🔥 काव्य-यात्रा: " + (Number(st.count) || 0) + " दिन</span>" +
+          "<span style="font-size:12px; color:var(--text-muted);">पढ़ी गई रचनाएँ: <strong>" + ((st.readIds && st.readIds.length) || 0) + "</strong> • डायरी: <strong>" + Object.keys(d.items || {}).length + "</strong></span>" +
+        "</div>" +
+        "<button type="button" class="kc-rs-btn active" onclick="kcToggleDiaryBox()">📔 मेरी काव्य-डायरी</button>" +
+      "</div>" +
+      "<div id="kc-diary-drawer-box" class="kc-diary-panel" style="display:none;">" +
+        "<div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">" +
+          "<strong class="font-royal" style="font-size:16px; color:var(--primary);">📔 व्यक्तिगत काव्य-डायरी व संग्रह</strong>" +
+          "<button type="button" class="sm-btn" onclick="kcToggleDiaryBox()">✕ बंद करें</button>" +
+        "</div>" +
+        "<div class="kc-collection-chips">" + folderChips + "</div>" +
+        "<div style="margin-bottom:8px;">" + savedListHtml + "</div>" +
+        "<div style="font-size:12px; font-weight:700; color:var(--primary); margin-bottom:4px;">✍️ स्वयं की काव्य-पंक्तियाँ / नोट्स (निजी डायरी)</div>" +
+        "<div style="display:flex; gap:6px;">" +
+          "<input id="kc-diary-note-input" type="text" value="" + esc(d.notes || "") + "" placeholder="कोई दोहा, शेर या विचार यहाँ लिखकर सहेजें..." style="flex:1; padding:8px 10px; border-radius:10px; border:1.5px solid var(--border); background:var(--bg); color:var(--text); font-family:inherit; font-size:12.5px;" />" +
+          "<button type="button" class="kc-rs-btn active" onclick="kcSaveDiaryNote()">सहेजें</button>" +
+        "</div>" +
+      "</div>";
+  }
+
+  window.kcToggleDiaryBox = function() {
+    var b = document.getElementById("kc-diary-drawer-box");
+    if (!b) return;
+    b.style.display = (b.style.display === "none") ? "block" : "none";
+  };
+
+  window.kcRemoveDiaryItem = function(poemId) {
+    removePoemFromDiary(poemId);
+  };
+
+  /* ---------------- 3. ENHANCE POEM READER WITH RECITATION + DIARY SAVE ---------------- */
+  function enhanceReaderModalForPoem(poem) {
+    if (!poem) return;
+    var paper = document.querySelector("#reader-modal .kc-royal-paper") || document.querySelector("#reader-modal .reader-paper");
+    if (!paper || document.getElementById("kc-reader-recitation-wrap")) return;
+
+    var recSrc = getPoemRecitationSrc(poem);
+    var recBox = document.createElement("div");
+    recBox.id = "kc-reader-recitation-wrap";
+    recBox.className = "kc-recitation-box";
+
+    var audioPlayerHtml = recSrc
+      ? "<div style="font-size:12px; font-weight:700; color:var(--primary);">🎧 कवि की स्वर-पाठ प्रस्तुति:</div><audio controls preload="metadata" src="" + esc(recSrc) + ""></audio>"
+      : "<div style="font-size:12px; color:var(--text-muted);">🎧 इस रचना का स्वर-पाठ अभी नहीं जुड़ा है — आप स्वयं स्वर-पाठ रिकॉर्ड करके जोड़ सकते हैं:</div>";
+
+    recBox.innerHTML =
+      audioPlayerHtml +
+      "<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">" +
+        "<button type="button" id="kc-rec-start-btn" class="kc-rs-btn" onclick="kcStartVoiceRecitation('" + esc(poem.id) + "')">🎙️ स्वर-पाठ रिकॉर्ड करें</button>" +
+        "<button type="button" id="kc-rec-save-btn" class="kc-rs-btn active" disabled onclick="kcSaveVoiceRecitation('" + esc(poem.id) + "')">💾 स्वर-पाठ सहेजें</button>" +
+        "<button type="button" class="kc-rs-btn" onclick="kcQuickBookmarkPoem('" + esc(poem.id) + "', 'प्रेम व श्रृंगार')">📔 डायरी में सहेजें</button>" +
+      "</div>" +
+      "<audio id="kc-rec-preview-audio" controls style="display:none;"></audio>";
+
+    paper.appendChild(recBox);
+  }
+
+  /* ---------------- 4. CONFERENCE / GOSHTHI 3-MINUTE STAGE TIMER ---------------- */
+  function ensureStageTimerInCallHeader() {
+    var hdr = document.querySelector("#kc-persistent-call-overlay .kc-call-header");
+    if (!hdr || document.getElementById("kc-goshthi-timer-pill")) return;
+    var pill = document.createElement("span");
+    pill.id = "kc-goshthi-timer-pill";
+    pill.className = "kc-stage-timer-box";
+    pill.title = "गोष्ठी / प्रतियोगिता 3-मिनट पाठ टाइमर";
+    pill.style.cursor = "pointer";
+    pill.textContent = "⏱️ 03:00";
+    pill.onclick = function() {
+      if (_stageTimerId) {
+        clearInterval(_stageTimerId);
+        _stageTimerId = null;
+        showToast("⏸️ गोष्ठी टाइमर रोका गया");
+        return;
+      }
+      if (_stageSecLeft <= 0) _stageSecLeft = 180;
+      showToast("⏱️ 3-मिनट काव्यपाठ टाइमर शुरू");
+      _stageTimerId = setInterval(function() {
+        _stageSecLeft -= 1;
+        if (_stageSecLeft <= 0) {
+          _stageSecLeft = 0;
+          clearInterval(_stageTimerId);
+          _stageTimerId = null;
+          showToast("🔔 3 मिनट समय पूर्ण हुआ!");
+        }
+        var m = String(Math.floor(_stageSecLeft / 60)).padStart(2, "0");
+        var s = String(_stageSecLeft % 60).padStart(2, "0");
+        pill.textContent = "⏱️ " + m + ":" + s;
+      }, 1000);
+    };
+    hdr.insertBefore(pill, hdr.children[1] || null);
+  }
+
+  var origOpenReader = window.openPoemReader;
+  if (typeof origOpenReader === "function") {
+    window.openPoemReader = function(poemId) {
+      touchStreakForPoem(poemId);
+      origOpenReader.apply(this, arguments);
+      setTimeout(function() {
+        var pm = (state.poems || []).find(function(x) { return x.id === poemId; });
+        enhanceReaderModalForPoem(pm);
+      }, 60);
+    };
+  }
+
+  var origSyncStage = window.syncPersistentCallStageDOM;
+  if (typeof origSyncStage === "function") {
+    window.syncPersistentCallStageDOM = function() {
+      origSyncStage.apply(this, arguments);
+      ensureStageTimerInCallHeader();
+    };
+  }
+
+  setTimeout(function() {
+    renderHomeStreakAndDiaryStrip();
+    ensureStageTimerInCallHeader();
+  }, 400);
+})();
+</script>
+
 </body>
 </html>
