@@ -10965,7 +10965,7 @@ function submitPublicPoem() {
       city: "काव्य चौपाल रचनाकार",
       occupation: "कवि",
       mainGenres: genre,
-      photo: (state.currentUser && state.currentUser.photoURL) || "",
+      photo: "",
       bio: ""
     };
     state.poets.unshift(autoPoet);
@@ -11019,7 +11019,7 @@ function submitPublicPoet() {
 
   var existingPub = (userEmail && getPoetByEmail(userEmail)) || state.poets.find(function(x) { return (x.name || "").trim() === name; });
   var id = existingPub ? existingPub.id : ("poet_" + Date.now());
-  var finalPhoto = state.tempPublicPoetPhoto || (existingPub && existingPub.photo) || (state.currentUser && state.currentUser.photoURL) || "";
+  var finalPhoto = state.tempPublicPoetPhoto || (existingPub && existingPub.photo) || "";
   var item = {
     id: id,
     ownerEmail: userEmail || (existingPub && existingPub.ownerEmail) || "",
@@ -24537,7 +24537,7 @@ function renderStudioPane() {
     if (!poetObj) {
       // Auto-create minimal poet profile if missing so publishing never gets blocked
       var autoNm = (state.currentUser && state.currentUser.displayName) || userEmail.split("@")[0];
-      poetObj = { id: "poet_" + Date.now(), ownerEmail: userEmail, name: autoNm, city: "काव्य चौपाल रचनाकार", photo: (state.currentUser && state.currentUser.photoURL) || "", bio: "", views: 0 };
+      poetObj = { id: "poet_" + Date.now(), ownerEmail: userEmail, name: autoNm, city: "काव्य चौपाल रचनाकार", photo: "", bio: "", views: 0 };
       state.poets.push(poetObj);
       cloudSaveDoc("poets", poetObj.id, poetObj);
     }
@@ -29197,33 +29197,214 @@ function renderStudioPane() {
     };
   }
 
+  /* Unified Cover Resolver: ALWAYS shows the v14.00 Cinematic Artwork unless author/admin explicitly uploaded a custom cover! */
+  window.kcResolveActivePoemCover = function(p) {
+    if (!p) return "";
+    if (p.isCustomUploadedCover && p.customCover && !kcIsBrokenExternalImage(p.customCover)) {
+      return p.customCover;
+    }
+    return kcGetOrCreatePoemCover(p);
+  };
+
+  window.kcOpenCoverLightbox = function(poemId) {
+    var p = (state.poems || []).find(function(x) { return x.id === poemId; });
+    if (!p) return;
+    var cov = window.kcResolveActivePoemCover(p);
+    var ov = document.getElementById("kc-cover-lightbox");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "kc-cover-lightbox";
+      ov.style.cssText = "position:fixed; inset:0; z-index:10120; background:rgba(10,4,8,0.92); backdrop-filter:blur(8px); display:flex; align-items:center; justify-content:center; padding:18px;";
+      ov.onclick = function(ev) { if (ev.target === ov) ov.style.display = "none"; };
+      document.body.appendChild(ov);
+    }
+    ov.innerHTML =
+      "<div style=\"width:100%; max-width:420px; text-align:center;\">" +
+        "<img src=\"" + cov + "\" alt=\"" + esc(p.title) + "\" style=\"width:100%; max-height:74vh; object-fit:contain; border-radius:18px; border:2px solid #F7DC8B; box-shadow:0 20px 50px rgba(0,0,0,0.65);\" />" +
+        "<div style=\"display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:12px;\">" +
+          "<a class=\"action-btn gold\" href=\"" + cov + "\" download=\"kavya-chaupal-" + esc(p.id) + ".jpg\">⬇️ HD भाव-चित्र डाउनलोड</a>" +
+          "<button type=\"button\" class=\"action-btn primary\" onclick=\"document.getElementById('kc-cover-lightbox').style.display='none'; openCoverStudioForPoem(dec('" + arg(p.id) + "'))\">🎨 कवर बदलें</button>" +
+          "<button type=\"button\" class=\"action-btn\" onclick=\"document.getElementById('kc-cover-lightbox').style.display='none'\">✕ बंद करें</button>" +
+        "</div>" +
+      "</div>";
+    ov.style.display = "flex";
+  };
+
   var _v136OpenReader = window.openReader;
   if (typeof _v136OpenReader === "function") {
     window.openReader = function(poemId) {
       var p = (state.poems || []).find(function(x) { return x.id === poemId; });
-      if (p && (!p.bhavImage || kcIsBrokenExternalImage(p.bhavImage))) {
-        p.bhavImage = kcGetOrCreatePoemCover(p);
+      var activeCover = p ? window.kcResolveActivePoemCover(p) : "";
+      if (p && activeCover && !p.isCustomUploadedCover) {
+        // Ensure openReader renders the new cinematic cover instead of stale old brown text-only bhavImage!
+        p._legacyBhavImage = p._legacyBhavImage || p.bhavImage || "";
+        p.bhavImage = activeCover;
       }
       _v136OpenReader(poemId);
-      // Upgrade reader image styling + add "🎨 कवर स्टूडियो में बदलें" button cleanly
       try {
         var rb = document.getElementById("reader-body");
-        if (rb && p) {
+        if (rb && p && activeCover) {
           var rImg = rb.querySelector(".reader-bhav-img");
+          if (!rImg) {
+            var textEl = rb.querySelector("#reader-poem-text");
+            if (textEl && textEl.parentNode) {
+              var holder = document.createElement("div");
+              holder.innerHTML = "<img class=\"reader-bhav-img\" src=\"" + activeCover + "\" alt=\"सिनेमाई भाव चित्र\" /><div style=\"margin-bottom:10px;\"><a class=\"sm-btn\" href=\"" + activeCover + "\" download=\"bhav-chitra-" + esc(p.id) + ".jpg\">⬇️ भाव चित्र डाउनलोड करें</a></div>";
+              textEl.parentNode.insertBefore(holder, textEl);
+              rImg = holder.querySelector(".reader-bhav-img");
+            }
+          }
           if (rImg) {
-            if (kcIsBrokenExternalImage(rImg.src)) rImg.src = kcGetOrCreatePoemCover(p);
+            rImg.src = activeCover;
             rImg.style.aspectRatio = "3 / 4";
-            rImg.style.maxWidth = "290px";
+            rImg.style.maxWidth = "270px";
             rImg.style.objectFit = "cover";
-            if (!rb.querySelector(".kc-reader-cover-edit-btn")) {
-              var dlWrap = rImg.nextElementSibling;
-              if (dlWrap) {
+            rImg.style.cursor = "zoom-in";
+            rImg.title = "पूर्ण आकार में देखें";
+            rImg.onclick = function() { window.kcOpenCoverLightbox(p.id); };
+            var dlWrap = rImg.nextElementSibling;
+            if (dlWrap) {
+              var dlLink = dlWrap.querySelector("a");
+              if (dlLink) {
+                dlLink.href = activeCover;
+                dlLink.download = "kavya-chaupal-" + p.id + ".jpg";
+              }
+              if (!dlWrap.querySelector(".kc-reader-cover-edit-btn")) {
                 dlWrap.insertAdjacentHTML("beforeend", " <button type=\"button\" class=\"sm-btn kc-reader-cover-edit-btn\" style=\"border-color:var(--gold);\" onclick=\"openCoverStudioForPoem(dec('" + arg(p.id) + "'))\">🎨 कवर बदलें / HD</button>");
               }
             }
           }
         }
       } catch (e) {}
+    };
+  }
+
+  /* Also make renderSpotlight display the exact same 3:4 cinematic cover cleanly! */
+  var _v14OrigSpotlight = window.renderSpotlight;
+  if (typeof _v14OrigSpotlight === "function") {
+    window.renderSpotlight = function(shouldFlash) {
+      _v14OrigSpotlight(shouldFlash);
+      try {
+        var spImg = document.querySelector("#spotlight-wrap .spotlight-bhav-thumb");
+        if (spImg) {
+          spImg.style.aspectRatio = "3 / 4";
+          spImg.style.objectFit = "cover";
+          spImg.style.maxWidth = "220px";
+        }
+      } catch (e) {}
+    };
+  }
+
+  /* Upgrade Bhav-Card Studio (🎨 भाव-कार्ड) to include Cinematic Art Backdrop Theme by default! */
+  var _v14OrigOpenBhav = window.openBhavStudio;
+  if (typeof _v14OrigOpenBhav === "function") {
+    window.openBhavStudio = function(id) {
+      state.bhavTheme = "cinematic_art";
+      _v14OrigOpenBhav(id);
+    };
+  }
+  var _v14OrigRenderBhav = window.renderBhavStudio;
+  if (typeof _v14OrigRenderBhav === "function") {
+    window.renderBhavStudio = function() {
+      _v14OrigRenderBhav();
+      var row = document.querySelector("#bhav-studio-body .theme-cards-row");
+      if (row && !row.querySelector('[data-cine-btn="1"]')) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.setAttribute("data-cine-btn", "1");
+        btn.className = "theme-opt " + (state.bhavTheme === "cinematic_art" ? "active" : "");
+        btn.textContent = "🎬 सिनेमाई कला";
+        btn.onclick = function() { setBhavTheme("cinematic_art"); };
+        row.insertBefore(btn, row.firstChild);
+        drawBhavCardCanvas(false);
+      }
+    };
+  }
+  var _v14OrigDrawBhav = window.drawBhavCardCanvas;
+  if (typeof _v14OrigDrawBhav === "function") {
+    window.drawBhavCardCanvas = function(triggerDownload) {
+      if (state.bhavTheme !== "cinematic_art") {
+        return _v14OrigDrawBhav(triggerDownload);
+      }
+      var p = (state.poems || []).find(function(x) { return x.id === state.bhavPoemId; });
+      if (!p) return;
+      var canvas = document.getElementById("bhav-canvas");
+      if (!canvas) return;
+      canvas.width = 1080; canvas.height = 1080;
+      var dna = kcExtractPoemVisualDNA(p);
+      // 1. Paint pure cinematic scene as full-bleed background!
+      kcPaintCinematicCover(canvas, {
+        sceneId: dna.scene.id,
+        palette: dna.palette,
+        seed: dna.seed,
+        noText: true
+      });
+      // 2. Overlay translucent royal dark glass veil + crisp Devanagari lines & branding
+      var ctx = canvas.getContext("2d");
+      var W = 1080, H = 1080;
+      var grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, "rgba(12, 4, 8, 0.42)");
+      grad.addColorStop(0.5, "rgba(12, 4, 8, 0.56)");
+      grad.addColorStop(1, "rgba(10, 3, 6, 0.86)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = "#F7DC8B"; ctx.lineWidth = 6; ctx.strokeRect(30, 30, W - 60, H - 60);
+      ctx.strokeStyle = "rgba(247,220,139,0.45)"; ctx.lineWidth = 2; ctx.strokeRect(46, 46, W - 92, H - 92);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#FFE7A3";
+      ctx.font = "700 44px 'Yatra One', serif";
+      ctx.shadowColor = "rgba(0,0,0,0.85)"; ctx.shadowBlur = 14;
+      ctx.fillText((state.settings && state.settings.appName) || "काव्य चौपाल", W / 2, 114);
+      ctx.font = "600 22px 'Noto Sans Devanagari', sans-serif";
+      ctx.fillStyle = "#FEF3C7";
+      ctx.fillText("✦  " + (p.genre || "काव्य") + "  •  " + dna.scene.icon + " " + dna.scene.label + "  ✦", W / 2, 156);
+      if (p.title) {
+        ctx.font = "700 34px 'Yatra One', serif";
+        ctx.fillStyle = "#FDE68A";
+        ctx.fillText("“" + p.title.slice(0, 32) + "”", W / 2, 218);
+      }
+      var lines = String(state.bhavCustomText || p.content || "").split("\n").map(function(l) { return l.trim(); }).filter(Boolean).slice(0, 6);
+      var fs = lines.length <= 2 ? 44 : (lines.length <= 4 ? 38 : 32);
+      var lh = Math.round(fs * 1.65);
+      var wrapped = [];
+      ctx.font = "600 " + fs + "px 'Noto Serif Devanagari', serif";
+      lines.forEach(function(ln) {
+        if (ctx.measureText(ln).width <= W - 190) wrapped.push(ln);
+        else {
+          var ws = ln.split(/\s+/), cur = "";
+          ws.forEach(function(w) {
+            var t = cur ? (cur + " " + w) : w;
+            if (ctx.measureText(t).width <= W - 190) cur = t;
+            else { if (cur) wrapped.push(cur); cur = w; }
+          });
+          if (cur) wrapped.push(cur);
+        }
+      });
+      var blockH = wrapped.length * lh;
+      var startY = Math.round((H - blockH) / 2) + 42;
+      ctx.fillStyle = "rgba(12, 5, 10, 0.42)";
+      ctx.strokeStyle = "rgba(247, 220, 139, 0.48)";
+      ctx.lineWidth = 2;
+      if (ctx.roundRect) {
+        ctx.beginPath(); ctx.roundRect(78, startY - fs - 26, W - 156, blockH + 56, 24); ctx.fill(); ctx.stroke();
+      }
+      ctx.fillStyle = "#FFFDF7";
+      wrapped.forEach(function(ln, idx) {
+        ctx.fillText(ln, W / 2, startY + idx * lh);
+      });
+      ctx.font = "700 40px 'Yatra One', serif";
+      ctx.fillStyle = "#FDE68A";
+      ctx.fillText("✒️  " + (p.poet || "काव्य चौपाल"), W / 2, H - 82);
+      var url = canvas.toDataURL("image/png", 0.94);
+      var img = document.getElementById("bhav-preview-img");
+      if (img && url) img.src = url;
+      if (triggerDownload && url) {
+        var a = document.createElement("a");
+        a.download = "kavya-chaupal-cinematic-" + p.id + ".png";
+        a.href = url;
+        a.click();
+        showToast("सिनेमाई भाव-कार्ड डाउनलोड हुआ 🎨✨");
+      }
     };
   }
 
@@ -29968,6 +30149,399 @@ function renderStudioPane() {
       } catch (e) {}
     }, 180);
   } catch (e) {}
+
+
+  /* ============================================================================
+     PART 3: KC_PROFILE_SYNC_V141 — REAL-TIME TWO-WAY POET / ADMIN / CORNER /
+     SOCIAL PHOTO & PROFILE SYNCHRONIZATION ENGINE
+     Fixes Screenshot 1:
+     - Stops Google Account Logo (googleusercontent.com) or App Logo from
+       hiding the poet's real uploaded portrait photo!
+     - Deduplicates & merges best uploaded photo across state.poets,
+       state.admins, and state.socialUsers automatically!
+     - Fixes syncPoetToLinkedAdmin so uploading/editing a photo ALWAYS
+       overwrites stale admin/social photos and persists to Firestore!
+     - Adds 1-Tap Instant Photo Upload + Cloud Sync button directly inside
+       ‘मेरा निजी साहित्यिक कॉर्नर’!
+     ============================================================================ */
+
+  function kcIsUploadedRealPortrait(photoStr) {
+    var s = String(photoStr || "").trim();
+    if (!s || s.length < 30) return false;
+    var appLogo = String((state.settings && state.settings.logo) || "").trim();
+    if (appLogo && s === appLogo) return false;
+    // Reject Google default account avatar URLs (often a brand/channel logo like Kavya Chaupal logo!)
+    if (/googleusercontent\.com|lh3\.google/i.test(s)) return false;
+    return (s.indexOf("data:image/") === 0 || /^https?:\/\//i.test(s));
+  }
+  window.kcIsUploadedRealPortrait = kcIsUploadedRealPortrait;
+
+  function kcNormKey(str) {
+    if (typeof normalizePersonMatchKey === "function") return normalizePersonMatchKey(str);
+    return String(str || "").replace(/['‘’"]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  }
+
+  function kcResolveBestPersonPhoto(prof, email, name) {
+    var em = String(email || (prof && prof.ownerEmail) || "").toLowerCase().trim();
+    var nmKey = kcNormKey(name || (prof && prof.name) || "");
+
+    // 1. Direct real uploaded portrait on this profile object
+    if (prof && kcIsUploadedRealPortrait(prof.photo)) return prof.photo;
+
+    // 2. Check ALL poet records matching same email or normalized name
+    var allPoets = Array.isArray(state.poets) ? state.poets : [];
+    for (var i = 0; i < allPoets.length; i++) {
+      var pt = allPoets[i];
+      if (!pt || !kcIsUploadedRealPortrait(pt.photo)) continue;
+      var pEm = String(pt.ownerEmail || "").toLowerCase().trim();
+      var pNm = kcNormKey(pt.name);
+      if ((em && pEm === em) || (nmKey && pNm && (pNm === nmKey || pNm.indexOf(nmKey) === 0 || nmKey.indexOf(pNm) === 0))) {
+        return pt.photo;
+      }
+    }
+
+    // 3. Check ALL admin records matching linkedPoetId, email, or normalized name
+    var allAdmins = Array.isArray(state.admins) ? state.admins : [];
+    for (var j = 0; j < allAdmins.length; j++) {
+      var ad = allAdmins[j];
+      if (!ad || !kcIsUploadedRealPortrait(ad.photo)) continue;
+      var aEm = String(ad.ownerEmail || "").toLowerCase().trim();
+      var aNm = kcNormKey(ad.name);
+      if ((prof && prof.id && ad.linkedPoetId === prof.id) || (em && aEm === em) || (nmKey && aNm && (aNm === nmKey || aNm.indexOf(nmKey) === 0 || nmKey.indexOf(aNm) === 0))) {
+        return ad.photo;
+      }
+    }
+
+    // 4. Check socialUsers directory for any saved real uploaded portrait
+    var allSoc = Array.isArray(state.socialUsers) ? state.socialUsers : [];
+    for (var k = 0; k < allSoc.length; k++) {
+      var su = allSoc[k];
+      if (!su || !kcIsUploadedRealPortrait(su.photo)) continue;
+      var sEm = String(su.email || "").toLowerCase().trim();
+      var sNm = kcNormKey(su.name);
+      if ((em && sEm === em) || (nmKey && sNm && sNm === nmKey)) {
+        return su.photo;
+      }
+    }
+
+    // 5. Fallback ONLY if no uploaded portrait exists anywhere (still prefer prof.photo over Google photoURL)
+    if (prof && prof.photo) return prof.photo;
+    return "";
+  }
+  window.kcResolveBestPersonPhoto = kcResolveBestPersonPhoto;
+
+  /* Upgrade getPoetByEmail: if multiple records exist for same email/name, ALWAYS prefer the one with a real uploaded photo & richer bio! */
+  window.getPoetByEmail = function(email, fallbackName) {
+    var em = String(email || "").toLowerCase().trim();
+    if (!em) return null;
+    var poets = Array.isArray(state.poets) ? state.poets : [];
+    var matches = poets.filter(function(pt) {
+      return pt && String(pt.ownerEmail || "").toLowerCase().trim() === em;
+    });
+    if (matches.length > 1) {
+      matches.sort(function(a, b) {
+        var sa = (kcIsUploadedRealPortrait(a.photo) ? 100 : 0) + (a.updatedAt ? 10 : 0) + (a.city ? 5 : 0);
+        var sb = (kcIsUploadedRealPortrait(b.photo) ? 100 : 0) + (b.updatedAt ? 10 : 0) + (b.city ? 5 : 0);
+        return sb - sa;
+      });
+    }
+    if (matches.length) {
+      var chosen = matches[0];
+      var bestPh = kcResolveBestPersonPhoto(chosen, em, chosen.name);
+      if (bestPh && bestPh !== chosen.photo && kcIsUploadedRealPortrait(bestPh)) {
+        chosen.photo = bestPh;
+      }
+      return chosen;
+    }
+    // Check linked admin by email -> find linked poet!
+    var admHit = (state.admins || []).find(function(a) {
+      return a && String(a.ownerEmail || "").toLowerCase().trim() === em;
+    });
+    if (admHit) {
+      var linkedPt = (typeof getLinkedPoetForAdmin === "function") ? getLinkedPoetForAdmin(admHit) : null;
+      if (linkedPt) return linkedPt;
+    }
+    if (fallbackName && fallbackName.trim()) {
+      var fnKey = kcNormKey(fallbackName);
+      var byNm = poets.find(function(pt) {
+        return pt && (!pt.ownerEmail || String(pt.ownerEmail).toLowerCase().trim() === em) && kcNormKey(pt.name) === fnKey;
+      });
+      if (byNm) return byNm;
+    }
+    return null;
+  };
+
+  /* Upgrade two-way authoritative sync: Poet <-> Admin <-> SocialUsers <-> Firestore! */
+  window.syncPoetToLinkedAdmin = function(ptObj) {
+    if (!ptObj) return;
+    var em = String(ptObj.ownerEmail || "").toLowerCase().trim();
+    var nmKey = kcNormKey(ptObj.name);
+    var bestPh = kcResolveBestPersonPhoto(ptObj, em, ptObj.name);
+    if (bestPh && kcIsUploadedRealPortrait(bestPh)) ptObj.photo = bestPh;
+
+    // 1. Sync across any sibling poet record with same email or same normalized name
+    (state.poets || []).forEach(function(other) {
+      if (!other || other.id === ptObj.id) return;
+      var oEm = String(other.ownerEmail || "").toLowerCase().trim();
+      var oNm = kcNormKey(other.name);
+      if ((em && oEm === em) || (nmKey && oNm === nmKey)) {
+        var chg = false;
+        if (kcIsUploadedRealPortrait(ptObj.photo) && other.photo !== ptObj.photo) { other.photo = ptObj.photo; chg = true; }
+        if (em && !other.ownerEmail) { other.ownerEmail = em; chg = true; }
+        if (chg) cloudSaveDoc("poets", other.id, other);
+      }
+    });
+
+    // 2. ALWAYS propagate updated photo/email/city to linked Admin record (overwrite stale photo!)
+    var linkedAdm = (typeof getLinkedAdminForPoet === "function") ? getLinkedAdminForPoet(ptObj) : null;
+    if (linkedAdm) {
+      var changed = false;
+      if (kcIsUploadedRealPortrait(ptObj.photo) && linkedAdm.photo !== ptObj.photo) {
+        linkedAdm.photo = ptObj.photo; changed = true;
+      } else if (ptObj.photo && !linkedAdm.photo) {
+        linkedAdm.photo = ptObj.photo; changed = true;
+      }
+      if (ptObj.city && linkedAdm.city !== ptObj.city) { linkedAdm.city = ptObj.city; changed = true; }
+      if (em && linkedAdm.ownerEmail !== em) { linkedAdm.ownerEmail = em; changed = true; }
+      if (!linkedAdm.linkedPoetId && ptObj.id && ptObj.id.indexOf("auto_") !== 0) {
+        linkedAdm.linkedPoetId = ptObj.id; changed = true;
+      }
+      if (changed) cloudSaveDoc("admins", linkedAdm.id, linkedAdm);
+    }
+
+    // 3. Propagate updated photo & name to social_users live presence directory!
+    if (em) {
+      var su = (state.socialUsers || []).find(function(u) { return String(u.email || "").toLowerCase().trim() === em; });
+      if (su && (su.photo !== ptObj.photo || su.name !== ptObj.name)) {
+        su.photo = ptObj.photo || su.photo;
+        su.name = ptObj.name || su.name;
+        su.city = ptObj.city || su.city;
+        su.poetId = ptObj.id || su.poetId;
+        cloudSaveDoc("social_users", su.id, su);
+      }
+    }
+  };
+
+  window.reconcileAllPoetAdminLinks = function() {
+    var persistedAny = false;
+    (state.admins || []).forEach(function(a) {
+      var pt = (typeof getLinkedPoetForAdmin === "function") ? getLinkedPoetForAdmin(a) : null;
+      if (!pt) return;
+      var ptChanged = false, admChanged = false;
+      if (!a.linkedPoetId && pt.id && pt.id.indexOf("auto_") !== 0) { a.linkedPoetId = pt.id; admChanged = true; }
+      var ptReal = kcIsUploadedRealPortrait(pt.photo);
+      var admReal = kcIsUploadedRealPortrait(a.photo);
+      if (ptReal && !admReal) { a.photo = pt.photo; admChanged = true; }
+      else if (admReal && !ptReal) { pt.photo = a.photo; ptChanged = true; }
+      else if (pt.photo && !a.photo) { a.photo = pt.photo; admChanged = true; }
+      else if (a.photo && !pt.photo) { pt.photo = a.photo; ptChanged = true; }
+      if (pt.ownerEmail && !a.ownerEmail) { a.ownerEmail = pt.ownerEmail; admChanged = true; }
+      if (a.ownerEmail && !pt.ownerEmail) { pt.ownerEmail = a.ownerEmail; ptChanged = true; }
+      if (pt.city && !a.city) { a.city = pt.city; admChanged = true; }
+      if (a.city && !pt.city) { pt.city = a.city; ptChanged = true; }
+      if (ptChanged && !(window._kcReconciledSavedIds && window._kcReconciledSavedIds[pt.id])) {
+        window._kcReconciledSavedIds = window._kcReconciledSavedIds || {};
+        window._kcReconciledSavedIds[pt.id] = true;
+        cloudSaveDoc("poets", pt.id, pt);
+        persistedAny = true;
+      }
+      if (admChanged && !(window._kcReconciledSavedIds && window._kcReconciledSavedIds[a.id])) {
+        window._kcReconciledSavedIds = window._kcReconciledSavedIds || {};
+        window._kcReconciledSavedIds[a.id] = true;
+        cloudSaveDoc("admins", a.id, a);
+        persistedAny = true;
+      }
+    });
+    return persistedAny;
+  };
+
+  /* Instant 1-Tap Poet Portrait Upload directly from My Corner (saves to Poets + Linked Admin + SocialUsers + Firestore immediately!) */
+  window.kcQuickUploadMyPortrait = function(inputEl) {
+    var file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    if (!state.currentUser || !state.currentUser.email) { showToast("कृपया पहले लॉगिन करें"); return; }
+    var em = state.currentUser.email.toLowerCase().trim();
+    var reader = new FileReader();
+    reader.onload = function(ev) {
+      var img = new Image();
+      img.onload = function() {
+        var maxDim = 360;
+        var w = img.width, h = img.height;
+        if (w > h && w > maxDim) { h = Math.round(h * maxDim / w); w = maxDim; }
+        else if (h > maxDim) { w = Math.round(w * maxDim / h); h = maxDim; }
+        var c = document.createElement("canvas"); c.width = w; c.height = h;
+        c.getContext("2d").drawImage(img, 0, 0, w, h);
+        var dataUrl = c.toDataURL("image/jpeg", 0.85);
+        var pt = getPoetByEmail(em, state.currentUser.displayName);
+        if (!pt) {
+          pt = {
+            id: "poet_" + Date.now(),
+            ownerEmail: em,
+            name: state.currentUser.displayName || em.split("@")[0],
+            city: "लखनऊ, उत्तर प्रदेश",
+            occupation: "कवि",
+            photo: dataUrl,
+            bio: "",
+            views: 0,
+            updatedAt: Date.now()
+          };
+          state.poets.unshift(pt);
+        } else {
+          pt.photo = dataUrl;
+          pt.ownerEmail = em;
+          pt.updatedAt = Date.now();
+        }
+        window.syncPoetToLinkedAdmin(pt);
+        cloudSaveDoc("poets", pt.id, pt).then(function() {
+          saveLocalCache();
+          renderAll();
+          if (typeof renderMyCorner === "function") renderMyCorner();
+          showToast("आपका कवि चित्र प्रोफ़ाइल, कॉर्नर व क्लाउड पर सिंक हो गया ✓📷");
+        });
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  window.kcForceProfileSyncNow = function() {
+    if (!state.currentUser || !state.currentUser.email) { showToast("कृपया पहले लॉगिन करें"); return; }
+    var em = state.currentUser.email.toLowerCase().trim();
+    window.reconcileAllPoetAdminLinks();
+    var pt = getPoetByEmail(em, state.currentUser.displayName);
+    if (pt) {
+      var bestPh = kcResolveBestPersonPhoto(pt, em, pt.name);
+      if (kcIsUploadedRealPortrait(bestPh)) pt.photo = bestPh;
+      pt.ownerEmail = em;
+      window.syncPoetToLinkedAdmin(pt);
+      cloudSaveDoc("poets", pt.id, pt).then(function() {
+        saveLocalCache();
+        renderAll();
+        if (typeof renderMyCorner === "function") renderMyCorner();
+        showToast("प्रोफ़ाइल व कवि चित्र क्लाउड से पूर्णतः सिंक हो गए 🔄✓");
+      });
+    } else {
+      renderAll();
+      showToast("प्रोफ़ाइल सिंक की गई ✓");
+    }
+  };
+
+  /* Patch renderTopAccountBar so it NEVER shows Google Logo when a real poet/admin portrait exists! */
+  var _v14OrigTopBar = window.renderTopAccountBar;
+  if (typeof _v14OrigTopBar === "function") {
+    window.renderTopAccountBar = function() {
+      _v14OrigTopBar();
+      try {
+        if (!state.currentUser || !state.currentUser.email) return;
+        var em = state.currentUser.email.toLowerCase().trim();
+        var prof = getPoetByEmail(em, state.currentUser.displayName) || getPendingPoetByEmail(em);
+        var realPh = kcResolveBestPersonPhoto(prof, em, (prof && prof.name) || state.currentUser.displayName);
+        var avEl = document.querySelector("#top-account-bar .top-account-av");
+        if (avEl) {
+          if (kcIsUploadedRealPortrait(realPh)) {
+            avEl.innerHTML = "<img src=\"" + realPh + "\" alt=\"कवि चित्र\" />";
+          } else {
+            // Do NOT show Google brand logo as poet portrait—show clean royal initials until poet uploads their portrait!
+            var nm = (prof && prof.name) || state.currentUser.displayName || em;
+            avEl.innerHTML = esc(initials(nm));
+          }
+        }
+      } catch (e) {}
+    };
+  }
+
+  /* Patch renderMyCorner so avatar ALWAYS displays the real uploaded poet portrait + 1-Tap 📷 Photo Change & 🔄 Sync button! */
+  var _v14OrigMyCorner = window.renderMyCorner;
+  if (typeof _v14OrigMyCorner === "function") {
+    window.renderMyCorner = function() {
+      _v14OrigMyCorner();
+      try {
+        if (!state.currentUser || !state.currentUser.email) return;
+        var em = state.currentUser.email.toLowerCase().trim();
+        var prof = getPoetByEmail(em, state.currentUser.displayName) || getPendingPoetByEmail(em);
+        var nm = (prof && prof.name) || state.currentUser.displayName || em.split("@")[0];
+        var realPh = kcResolveBestPersonPhoto(prof, em, nm);
+        var hero = document.querySelector("#my-corner-body .corner-hero");
+        if (!hero) return;
+        var avBox = hero.querySelector(".avatar-lg");
+        if (avBox) {
+          avBox.style.position = "relative";
+          avBox.style.cursor = "pointer";
+          avBox.title = "अपना कवि चित्र बदलने के लिए टैप करें";
+          var innerMedia = kcIsUploadedRealPortrait(realPh)
+            ? ("<img src=\"" + realPh + "\" alt=\"" + esc(nm) + "\" />")
+            : ("<span>" + esc(initials(nm)) + "</span>");
+          avBox.innerHTML = innerMedia +
+            "<span style=\"position:absolute; bottom:2px; right:2px; width:24px; height:24px; border-radius:50%; background:#5B1118; color:#FFE599; border:1.5px solid #FFE599; display:grid; place-items:center; font-size:12px;\">📷</span>";
+          avBox.onclick = function() {
+            var fi = document.getElementById("kc-corner-quick-photo-input");
+            if (fi) fi.click();
+          };
+        }
+        if (!hero.querySelector("#kc-corner-quick-photo-input")) {
+          var hiddenInput = document.createElement("input");
+          hiddenInput.type = "file";
+          hiddenInput.accept = "image/*";
+          hiddenInput.id = "kc-corner-quick-photo-input";
+          hiddenInput.style.display = "none";
+          hiddenInput.onchange = function() { window.kcQuickUploadMyPortrait(this); };
+          hero.appendChild(hiddenInput);
+        }
+        // Add helpful prompt + quick photo/sync buttons inside corner hero if portrait not yet uploaded or for instant 1-tap refresh
+        if (!hero.querySelector("#kc-corner-photo-sync-strip")) {
+          var strip = document.createElement("div");
+          strip.id = "kc-corner-photo-sync-strip";
+          strip.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:10px; padding:8px 11px; border-radius:12px; background:rgba(255,248,234,0.10); border:1px solid rgba(247,220,139,0.4); font-size:11.5px;";
+          strip.innerHTML =
+            "<span>" + (kcIsUploadedRealPortrait(realPh) ? "✅ आपका कवि चित्र सभी जगह सिंक है" : "📷 अभी आपका कवि चित्र अपलोड नहीं है — नीचे 1 क्लिक में जोड़ें") + "</span>" +
+            "<div style=\"display:flex; gap:6px; flex-wrap:wrap;\">" +
+              "<button type=\"button\" class=\"spot-mini-btn\" onclick=\"var fi=document.getElementById('kc-corner-quick-photo-input'); if(fi) fi.click();\">📷 चित्र बदलें</button>" +
+              "<button type=\"button\" class=\"spot-mini-btn\" onclick=\"kcForceProfileSyncNow()\">🔄 सिंक करें</button>" +
+            "</div>";
+          hero.appendChild(strip);
+        }
+      } catch (e) {}
+    };
+  }
+
+  /* Patch renderPoetsDirectory, renderPoetDetail & renderPoetStrip so real uploaded portraits ALWAYS resolve across linked admin/poet entries! */
+  var _v14OrigPoetsDir = window.renderPoetsDirectory;
+  if (typeof _v14OrigPoetsDir === "function") {
+    window.renderPoetsDirectory = function() {
+      window.reconcileAllPoetAdminLinks();
+      (state.poets || []).forEach(function(pt) {
+        var best = kcResolveBestPersonPhoto(pt, pt.ownerEmail, pt.name);
+        if (kcIsUploadedRealPortrait(best)) pt.photo = best;
+        else if (pt.photo && !kcIsUploadedRealPortrait(pt.photo)) pt.photo = "";
+      });
+      _v14OrigPoetsDir();
+    };
+  }
+
+  var _v14OrigPoetDetail = window.renderPoetDetail;
+  if (typeof _v14OrigPoetDetail === "function") {
+    window.renderPoetDetail = function(poetName) {
+      window.reconcileAllPoetAdminLinks();
+      var pt = (state.poets || []).find(function(x) { return x.name === poetName; });
+      if (pt) {
+        var best = kcResolveBestPersonPhoto(pt, pt.ownerEmail, pt.name);
+        if (kcIsUploadedRealPortrait(best)) pt.photo = best;
+        else if (pt.photo && !kcIsUploadedRealPortrait(pt.photo)) pt.photo = "";
+      }
+      _v14OrigPoetDetail(poetName);
+    };
+  }
+
+  /* Run immediate clean reconciliation on startup & whenever Firestore syncs */
+  setTimeout(function() {
+    try {
+      window.reconcileAllPoetAdminLinks();
+      if (typeof renderTopAccountBar === "function") renderTopAccountBar();
+      if (state.activeTab === "corner" && typeof renderMyCorner === "function") renderMyCorner();
+    } catch (e) {}
+  }, 500);
+
+  window.KC_PROFILE_SYNC_V141 = true;
 
   window.KC_ART_ENGINE_V14 = true;
   window.KC_NEXTGEN_AI_V14 = true;
