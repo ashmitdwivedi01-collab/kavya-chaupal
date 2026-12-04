@@ -33967,7 +33967,12 @@ window.addEventListener("beforeunload", function() {
           "</div>"
         : "");
 
-    bodyEl.appendChild(box);
+    var cmtAnchor = document.getElementById("kc-rich-poem-comments-holder") || bodyEl.querySelector(".comments-section");
+    if (cmtAnchor && cmtAnchor.parentNode) {
+      cmtAnchor.parentNode.insertBefore(box, cmtAnchor);
+    } else {
+      bodyEl.appendChild(box);
+    }
   }
 
   // Render Next-Gen Club Panel (Streak, Stage Roles + 3-Min Timer, Diary Collections, Live Mehfil Poll)
@@ -34035,7 +34040,7 @@ window.addEventListener("beforeunload", function() {
             "</div>" +
             (savedPoems.length
               ? "<div style=\"display:flex; gap:6px; flex-wrap:wrap;\">" + savedPoems.slice(0, 6).map(function(sp) {
-                  return "<button type=\"button\" class=\"sm-btn\" onclick=\"if(typeof openPoemReader==='function')openPoemReader('" + escH(sp.id) + "')\">📜 " + escH(sp.title || "रचना") + "</button>";
+                  return "<button type=\"button\" class=\"sm-btn\" onclick=\"if(typeof openReader==='function')openReader('" + escH(sp.id) + "')\">📜 " + escH(sp.title || "रचना") + "</button>";
                 }).join("") + "</div>"
               : "<div style=\"font-size:12px; color:var(--text-muted);\">किसी भी रचना को खोलकर “+ डायरी में सहेजें” दबाएँ।</div>") +
           "</div>" +
@@ -34056,9 +34061,9 @@ window.addEventListener("beforeunload", function() {
   }
 
   // Wrap openPoemReader & renderAll safely without touching core v15.30 or KC-RTC Nexus functions
-  var origOpenReader = window.openPoemReader;
+  var origOpenReader = window.openReader;
   if (typeof origOpenReader === "function") {
-    window.openPoemReader = function(poemId) {
+    window.openReader = function(poemId) {
       origOpenReader.apply(this, arguments);
       setTimeout(function() { kcRefreshReaderEngagementBox(poemId); }, 40);
     };
@@ -35782,12 +35787,13 @@ window.addEventListener("beforeunload", function() {
   /* =========================================================================
      SAFE WRAPPERS (NO CORE FUNCTIONS BROKEN)
      ========================================================================= */
-  var _origOpenPoemReader = window.openPoemReader;
-  if (typeof _origOpenPoemReader === "function") {
-    window.openPoemReader = function(poemId) {
-      _origOpenPoemReader.apply(this, arguments);
-      setTimeout(function() { kcEnhancePoemCommentsInReader(poemId); }, 60);
+  var _origOpenReader1640 = window.openReader;
+  if (typeof _origOpenReader1640 === "function") {
+    window.openReader = function(poemId) {
+      _origOpenReader1640.apply(this, arguments);
+      setTimeout(function() { kcEnhancePoemCommentsInReader(poemId); }, 70);
     };
+    window.openPoemReader = window.openReader;
   }
 
   var _origOpenVideoPlayer = window.openVideoPlayer;
