@@ -8383,7 +8383,7 @@ function renderFavorites() {
   grid.innerHTML = favPoems.length ? favPoems.map(poemCardHTML).join("") : "<div class=\"empty-box\" style=\"grid-column:1/-1;\">कोई पसंदीदा रचना नहीं है।</div>";
 }
 
-/* ================= कॉलिंग स्टेट एवं वेबआरटीसी वेरिएबल्स (KC-RTC ULTRA ENGINE v15.30) ================= */
+/* ================= कॉलिंग स्टेट एवं वेबआरटीसी वेरिएबल्स (KC-RTC ULTRA ENGINE v16.20) ================= */
 var MASTER_UNRESTRICTED_ADMIN_EMAIL = "rahuldwivedismit@gmail.com";
 var EXEMPT_DIRECT_CALL_EMAIL = "ashmitdwivedi01@gmail.com";
 
@@ -8392,7 +8392,7 @@ function isMasterAdminEmail(em) {
   return e === MASTER_UNRESTRICTED_ADMIN_EMAIL || e === EXEMPT_DIRECT_CALL_EMAIL;
 }
 
-var MY_CALL_SESSION_ID = "v153_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+var MY_CALL_SESSION_ID = "v162_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
 
 var chaupalSocialState = {
   subTab: "call",
@@ -8528,7 +8528,7 @@ function getRtcIceConfig() {
   } catch (e) {}
   return {
     iceServers: servers,
-    iceCandidatePoolSize: 4,
+    iceCandidatePoolSize: 0,
     bundlePolicy: "max-bundle",
     rtcpMuxPolicy: "require",
     iceTransportPolicy: forceRelay ? "relay" : "all"
@@ -9837,23 +9837,35 @@ function setLiveCallNetworkMode(mode) {
   showToast("कॉल क्वालिटी: " + lbl);
 }
 
-/* ---------------- 8. SAFE ADAPTIVE BITRATE CONTROLLER (SMOOTH FOR 3–6+ AUDIO & VIDEO PEERS!) ---------------- */
+/* ---------------- 8. MULTI-PEER HARDWARE ENCODER & AUDIO-PRIORITY CONTROLLER (3–6+ PEERS!) ---------------- */
+function kcRebalanceAllPeerSenders() {
+  try {
+    Object.keys(chaupalSocialState.peerConnections || {}).forEach(function(pe) {
+      tuneRtpSenders(chaupalSocialState.peerConnections[pe], pe);
+    });
+  } catch (e) {}
+}
+
 function tuneRtpSenders(pc, peerEm) {
   try {
-    if (!pc || !pc.getSenders) return;
+    if (!pc || !pc.getSenders || pc.signalingState === "closed") return;
     var peerCount = Object.keys(chaupalSocialState.peerConnections || {}).length + 1;
     var mode = chaupalSocialState.networkMode || "auto";
     var stInfo = peerEm ? chaupalSocialState.peerNetStats[peerEm] : null;
     var isCongested = !!(stInfo && (stInfo.lossPct > 6 || stInfo.rttMs > 280));
 
-    var maxAud = (mode === "low_data" || isCongested) ? 20000 : (mode === "uhd" ? 42000 : 28000);
+    var maxAud = (mode === "low_data" || isCongested) ? 22000 : (mode === "uhd" ? 44000 : 32000);
     var maxVid = 380000;
+    var scaleDown = 1.0;
     if (mode === "uhd" && !isCongested) {
-      maxVid = peerCount >= 4 ? 360000 : 850000;
+      maxVid = peerCount >= 4 ? 320000 : (peerCount === 3 ? 480000 : 850000);
+      scaleDown = peerCount >= 4 ? 1.5 : 1.0;
     } else if (mode === "low_data" || isCongested) {
-      maxVid = peerCount >= 4 ? 95000 : 140000;
+      maxVid = peerCount >= 4 ? 90000 : 130000;
+      scaleDown = peerCount >= 3 ? 2.5 : 1.8;
     } else {
-      maxVid = peerCount >= 5 ? 140000 : (peerCount >= 3 ? 220000 : 420000);
+      maxVid = peerCount >= 5 ? 115000 : (peerCount === 4 ? 150000 : (peerCount === 3 ? 210000 : 420000));
+      scaleDown = peerCount >= 4 ? 2.4 : (peerCount === 3 ? 1.75 : 1.0);
     }
 
     pc.getSenders().forEach(function(sender) {
@@ -9863,9 +9875,14 @@ function tuneRtpSenders(pc, peerEm) {
         if (!params.encodings || !params.encodings.length) params.encodings = [{}];
         if (sender.track.kind === "audio") {
           params.encodings[0].maxBitrate = maxAud;
+          try {
+            params.encodings[0].priority = "high";
+            params.encodings[0].networkPriority = "high";
+          } catch (peErr) {}
         } else if (sender.track.kind === "video") {
-          params.encodings[0].maxBitrate = chaupalSocialState.isScreenSharing ? Math.max(maxVid, 550000) : maxVid;
-          params.encodings[0].maxFramerate = (mode === "low_data" || isCongested) ? 12 : (peerCount >= 4 ? 15 : 22);
+          params.encodings[0].maxBitrate = chaupalSocialState.isScreenSharing ? Math.max(maxVid, 520000) : maxVid;
+          params.encodings[0].maxFramerate = (mode === "low_data" || isCongested) ? 12 : (peerCount >= 4 ? 14 : (peerCount === 3 ? 16 : 22));
+          params.encodings[0].scaleResolutionDownBy = chaupalSocialState.isScreenSharing ? Math.min(scaleDown, 1.25) : scaleDown;
         }
         sender.setParameters(params).catch(function() {});
       } catch (innerE) {}
@@ -9896,6 +9913,7 @@ function closeSinglePeerConnection(peerEm) {
     try { chaupalSocialState.remoteStreams[clean].getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} }); } catch (e) {}
     delete chaupalSocialState.remoteStreams[clean];
   }
+  kcRebalanceAllPeerSenders();
 }
 
 function attachAllLocalTracksToPeer(pc, peerEm) {
@@ -9920,16 +9938,24 @@ function attachAllLocalTracksToPeer(pc, peerEm) {
       } catch (e) {}
     }
   });
+  try {
+    if (pc.getTransceivers) {
+      pc.getTransceivers().forEach(function(tx) {
+        if (tx && tx.direction && tx.direction !== "sendrecv" && tx.direction !== "stopped") {
+          tx.direction = "sendrecv";
+        }
+      });
+    }
+  } catch (txErr) {}
   tuneRtpSenders(pc, peerEm);
 }
 
-/* Flush buffered ICE candidates in one fast Firestore merge write */
+/* Flush first ICE candidate immediately (0ms), batch subsequent ones every 35ms */
 function kcQueueOutgoingIceCandidate(roomId, peerEm, candJson) {
   var m = chaupalSocialState.peerMeta[peerEm];
   if (!m || !candJson) return;
   m.pendingOutCands.push(candJson);
-  if (m.candFlushTimer) return;
-  m.candFlushTimer = setTimeout(function() {
+  var flushNow = function() {
     m.candFlushTimer = null;
     if (!m.pendingOutCands.length) return;
     var batch = m.pendingOutCands.splice(0, m.pendingOutCands.length);
@@ -9946,7 +9972,14 @@ function kcQueueOutgoingIceCandidate(roomId, peerEm, candJson) {
     var docPatch = {};
     docPatch[fieldName] = mapPatch;
     pairRef.set(docPatch, { merge: true }).catch(function() {});
-  }, 80);
+  };
+  if ((m.outCandSeq || 0) === 0) {
+    if (m.candFlushTimer) { clearTimeout(m.candFlushTimer); m.candFlushTimer = null; }
+    flushNow();
+    return;
+  }
+  if (m.candFlushTimer) return;
+  m.candFlushTimer = setTimeout(flushNow, 35);
 }
 
 /* Offerer (strictly myEm > peerEm) publishes clean Offer; clearPairDoc=true wipes stale pair state cleanly! */
@@ -9989,6 +10022,9 @@ async function kcSendPairOffer(roomId, peerEm, iceRestartFlag, clearPairDoc) {
     };
 
     if (clearPairDoc) {
+      m.appliedCandKeys = {};
+      m.queuedInCands = [];
+      m.appliedAnswerForId = "";
       await pairRef.set({
         offer: offerObj,
         answer: null,
@@ -10055,6 +10091,7 @@ function createOrGetPerfectPeer(roomId, peerEmail, peerName, remoteSessionId, fo
     appliedAnswerForId: "",
     lastRenegHandled: Date.now() - 1000,
     lastFullResetHandled: Date.now() - 1000,
+    lastAnswererReadyHandled: 0,
     remoteSessionId: remoteSessionId || "",
     name: peerName || peerEm,
     createdAt: Date.now(),
@@ -10076,10 +10113,15 @@ function createOrGetPerfectPeer(roomId, peerEmail, peerName, remoteSessionId, fo
   rtcPeerConn = pc;
 
   var rStream = new MediaStream();
+  rStream.onaddtrack = function() {
+    attachMediaStreamsToStage();
+    syncPersistentCallStageDOM();
+  };
   chaupalSocialState.remoteStreams[peerEm] = rStream;
   remoteMediaStream = rStream;
 
   attachAllLocalTracksToPeer(pc, peerEm);
+  kcRebalanceAllPeerSenders();
 
   pc.ontrack = function(event) {
     var streamToUse = (event.streams && event.streams[0]) || null;
@@ -10107,7 +10149,9 @@ function createOrGetPerfectPeer(roomId, peerEmail, peerName, remoteSessionId, fo
     chaupalSocialState.peerStatuses[peerEm] = "connected";
     if (chaupalSocialState.activeCallSession) chaupalSocialState.activeCallSession.status = "connected";
     stopOutgoingRingbackSynth();
+    kcRebalanceAllPeerSenders();
     syncPersistentCallStageDOM();
+    attachMediaStreamsToStage();
   };
 
   pc.onicecandidate = function(event) {
@@ -10178,7 +10222,16 @@ function createOrGetPerfectPeer(roomId, peerEmail, peerName, remoteSessionId, fo
                 syncPersistentCallStageDOM();
               }
             }
-            // 2. If Answerer requested full reset or ICE restart, immediately honor it cleanly!
+            // 2. If Answerer just joined/ready or requested full reset / ICE restart, immediately send clean Offer!
+            if (pd.answererReadyAt && Number(pd.answererReadyAt) > Number(mObj.lastAnswererReadyHandled || 0)) {
+              mObj.lastAnswererReadyHandled = Number(pd.answererReadyAt);
+              if (pd.answererSessionId) mObj.remoteSessionId = pd.answererSessionId;
+              var alreadyLive = (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed");
+              if (!alreadyLive) {
+                await kcSendPairOffer(roomId, peerEm, false, true);
+                return;
+              }
+            }
             if (pd.fullResetReqAt && Number(pd.fullResetReqAt) > Number(mObj.lastFullResetHandled || 0)) {
               mObj.lastFullResetHandled = Number(pd.fullResetReqAt);
               mObj.lastRenegHandled = Math.max(Number(mObj.lastRenegHandled || 0), Number(pd.renegReqAt || 0));
@@ -10265,20 +10318,30 @@ function createOrGetPerfectPeer(roomId, peerEmail, peerName, remoteSessionId, fo
 
   if (isOfferer) {
     kcSendPairOffer(roomId, peerEm, false, !!clearPairOnOffer);
+  } else if (roomRef) {
+    roomRef.collection("pairs").doc(pairId).set({
+      answererReadyAt: Date.now(),
+      answererSessionId: MY_CALL_SESSION_ID
+    }, { merge: true }).catch(function() {});
   }
   return pc;
 }
 
-/* Smart Non-Destructive Stall Recovery (keeps iceTransportPolicy="all", NEVER locks onto broken relay!) */
+/* Smart Fast Stall Recovery (4.5s initial check -> ICE restart -> clean rebuild) */
 function kcRecoverPeerConnection(roomId, peerEm) {
   var mObj = chaupalSocialState.peerMeta[peerEm];
   var pc = chaupalSocialState.peerConnections[peerEm];
   if (!mObj || !pc || !chaupalSocialState.activeCallSession) return;
-  if (mObj.iceRetryCount >= 8) return;
+  if (mObj.iceRetryCount >= 10) return;
   mObj.iceRetryCount += 1;
   mObj.lastAttemptAt = Date.now();
 
-  if (mObj.iceRetryCount === 3 || mObj.iceRetryCount === 6) {
+  if (mObj.iceRetryCount === 1 && !pc.remoteDescription) {
+    kcRequestOrSendPairOffer(roomId, peerEm, false, true);
+    return;
+  }
+
+  if (mObj.iceRetryCount === 3 || mObj.iceRetryCount === 6 || mObj.iceRetryCount === 9) {
     var savedName = mObj.name;
     var savedSid = mObj.remoteSessionId;
     var wasOfferer = mObj.isOfferer;
@@ -10421,7 +10484,7 @@ function startCallHealthWatchdog() {
       if (!pc || !meta) return;
 
       var isLive = (pc.connectionState === "connected" || pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed");
-      var waitThreshold = meta.iceRetryCount >= 3 ? 12000 : 8000;
+      var waitThreshold = meta.iceRetryCount === 0 ? 4500 : (meta.iceRetryCount >= 3 ? 10000 : 6500);
       if (!isLive && (now - Number(meta.lastAttemptAt || meta.createdAt || 0) >= waitThreshold)) {
         kcRecoverPeerConnection(cs.roomId, peerEm);
       }
@@ -10757,7 +10820,7 @@ async function rejoinActiveRoomSession(callDoc, audioOnlyAnswer) {
     var pe = normConfEmail(pt.email);
     if (pe && pe !== me && (pt.status === "connected" || pt.status === "accepted")) {
       chaupalSocialState.peerStatuses[pe] = "connected";
-      createOrGetPerfectPeer(callDoc.id, pe, pt.name || pe, pt.sessionId || "", false, false);
+      createOrGetPerfectPeer(callDoc.id, pe, pt.name || pe, pt.sessionId || "", false, true);
     }
   });
   syncPersistentCallStageDOM();
@@ -10983,14 +11046,14 @@ function stopChaupalCallSession(fromRemote) {
 function renderActiveCallStageHTML(cs) {
   if (!cs) {
     return "<div style=\"margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;\">" +
-      "<span style=\"font-size:11.5px; color:var(--text-muted); font-weight:700;\">⚡ KC-RTC Ultra v15.30 • परफेक्ट मल्टी-ऑडियो व वीडियो कॉन्फ्रेंस तैयार</span>" +
+      "<span style=\"font-size:11.5px; color:var(--text-muted); font-weight:700;\">⚡ KC-RTC Ultra v16.20 • इंस्टेंट 3–6+ मल्टी-ऑडियो व वीडियो कॉन्फ्रेंस तैयार</span>" +
       "<button type=\"button\" class=\"sm-btn\" onclick=\"rejoinLastCallRoom()\">🔄 पिछली सक्रिय कॉल में जुड़ें</button>" +
     "</div>";
   }
   return (
     "<div class=\"call-stage-card\" style=\"display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;\">" +
       "<div>" +
-        "<span class=\"live-pill-badge\"><span class=\"live-dot-anim\"></span> लाइव कॉन्फ्रेंस सक्रिय (v15.30)</span>" +
+        "<span class=\"live-pill-badge\"><span class=\"live-dot-anim\"></span> लाइव कॉन्फ्रेंस सक्रिय (v16.20)</span>" +
         "<div class=\"font-royal\" style=\"font-size:19px; color:#F7DC8B; margin-top:4px;\">" + esc(cs.target || "काव्य चौपाल कॉल") + "</div>" +
       "</div>" +
       "<div style=\"display:flex; gap:8px; flex-wrap:wrap;\">" +
@@ -11003,6 +11066,7 @@ function renderActiveCallStageHTML(cs) {
 
 window.KC_RTC_ULTRA_ENGINE_V15 = true;
 window.KC_RTC_ULTRA_ENGINE_V153 = true;
+window.KC_RTC_ULTRA_ENGINE_V162 = true;
 
 function toggleSocialLiveBroadcast() {
   if (!chaupalSocialState.activeCallSession) {
