@@ -23819,17 +23819,80 @@ function renderStudioPane() {
     return gr;
   }
 
+  /* ---- Hindi/ASCII Universal Prosody Normalizers (१/२, ल/गा, ।/S, ०-९) ---- */
+  function kcToAsciiDigits(str) {
+    var dMap = { "०": "0", "१": "1", "२": "2", "३": "3", "४": "4", "५": "5", "६": "6", "७": "7", "८": "8", "९": "9" };
+    return String(str || "").replace(/[०-९]/g, function(ch) { return dMap[ch] || ch; });
+  }
+  function kcNormalizePattern12(raw) {
+    var s = kcToAsciiDigits(raw || "").trim();
+    if (!s) return "";
+    // Convert Hindi/Sanskrit prosody symbols (गा/गु/ग/S/ऽ -> 2, ल/।/|/I -> 1)
+    s = s.replace(/गा|गु/g, "2").replace(/ग|S|ऽ/g, "2").replace(/ल|।|\||I/g, "1");
+    return s.replace(/[^12]/g, "");
+  }
+  function kcParseYatiList(raw) {
+    var s = kcToAsciiDigits(raw || "").trim();
+    if (!s) return [];
+    return s.split(/[,+\-\/\s]+/).map(function(x) { return parseInt(x, 10); }).filter(function(n) { return !isNaN(n) && n > 0; });
+  }
+  function kcNormalizeEndRule(raw) {
+    var s = kcToAsciiDigits(raw || "").trim();
+    if (!s) return "";
+    // Normalize common Gana names if typed
+    s = s.replace(/जगण/g, "121").replace(/तगण/g, "221").replace(/मगण/g, "222").replace(/नगण/g, "111")
+         .replace(/रगण/g, "212").replace(/सगण/g, "112").replace(/भगण/g, "211").replace(/यगण/g, "122");
+    var parts = s.split(/(?:,|\/|\s+या\s+|\s+अथवा\s+|\s+व\s+|\bor\b)/i).map(function(p) {
+      var t = p.trim();
+      if (!t) return "";
+      var neg = (t.charAt(0) === "!" || /वर्जित|निषिद्ध|नहीं/.test(t));
+      var noBang = t.replace(/!/g, "");
+      // If explicit digits 1/2 exist inside e.g. "गाल (21)", prefer the explicit 1/2 sequence to avoid doubling!
+      var explicitDigits = noBang.replace(/[^12]/g, "");
+      var core = explicitDigits ? explicitDigits : kcNormalizePattern12(noBang);
+      if (!core) return "";
+      return (neg ? "!" : "") + core;
+    }).filter(Boolean);
+    return parts.join(",");
+  }
+  window.kcToAsciiDigits = kcToAsciiDigits;
+  window.kcNormalizePattern12 = kcNormalizePattern12;
+  window.kcParseYatiList = kcParseYatiList;
+  window.kcNormalizeEndRule = kcNormalizeEndRule;
+
+  window.KC_CUSTOM_VARNIK_MUKT_RULES = [];
+
   window.syncCustomChhandsIntoEngine = function() {
     var list = Array.isArray(state.customChhands) ? state.customChhands : [];
     window.KC_CUSTOM_MUKT_RULES = [];
+    window.KC_CUSTOM_VARNIK_MUKT_RULES = [];
 
     list.forEach(function(ch) {
       if (!ch || !ch.id || ch.deleted) return;
       var cat = ch.category || "maapni_mukt";
-      var cleanPat = String(ch.pattern || "").replace(/[^12]/g, "");
-      var calcM = ch.matra ? parseInt(ch.matra, 10) : (cleanPat ? calcPatternMatra(cleanPat) : 0);
+      var subType = String(ch.subType || "").trim();
+      var cleanPat = kcNormalizePattern12(ch.pattern || "");
+      var yatiList = kcParseYatiList(ch.yati || "");
+      var yatiSum = yatiList.reduce(function(a, b) { return a + b; }, 0);
+      var yatiFirst = yatiList.length ? yatiList[0] : 0;
+      var normEnd = kcNormalizeEndRule(ch.endRule || "");
+
+      // Auto-derive pattern from verified example first line if pattern was left empty for Maapni-Yukt / Urdu Bahar / Varnavritta!
+      if (!cleanPat && ch.example && (cat === "maapni_yukt" || cat === "urdu_bahar" || (cat === "varnik" && subType !== "मुक्त वर्णिक" && !yatiList.length && !ch.varnaCount))) {
+        var firstExLine = String(ch.example || "").split("\n").map(function(l) { return l.trim(); }).filter(Boolean)[0] || "";
+        if (firstExLine && typeof window.analyzeHindiLineOrthographic === "function") {
+          var exAn = (cat === "urdu_bahar" && typeof window.analyzeHindiLinePronunciation === "function")
+            ? window.analyzeHindiLinePronunciation(firstExLine)
+            : window.analyzeHindiLineOrthographic(firstExLine);
+          if (exAn && exAn.tokens && exAn.tokens.length >= 4) {
+            cleanPat = exAn.tokens.map(function(t) { return t.weight; }).join("");
+          }
+        }
+      }
+
+      var rawNum = parseInt(kcToAsciiDigits(cat === "varnik" ? (ch.varnaCount || ch.matra || "") : (ch.matra || "")), 10) || 0;
+      var calcM = rawNum || (cleanPat ? calcPatternMatra(cleanPat) : 0) || yatiSum;
       var dispPat = ch.display || (cleanPat ? formatPatternDisplayHindi(cleanPat) : "");
-      var yatiFirst = parseInt(String(ch.yati || "").split(/[,+\s]+/)[0], 10) || 0;
       var extrasArr = String(ch.extraExample || "").trim()
         ? [{ text: ch.extraExample.trim(), poet: ch.extraPoet || "अतिरिक्त मानक उदाहरण" }]
         : [];
@@ -23844,6 +23907,9 @@ function renderStudioPane() {
           display: dispPat,
           groups: calcGroupsFromPattern(cleanPat, ch.yati),
           matra: calcM,
+          yati: ch.yati || "",
+          yatiList: yatiList,
+          endRule: normEnd,
           rule: ch.def || ch.rule || "",
           primaryEx: ch.example ? { text: ch.example, poet: ch.poet || "मानक उदाहरण" } : null,
           extraEx: extrasArr,
@@ -23868,8 +23934,8 @@ function renderStudioPane() {
         }
       } else if (cat === "maapni_mukt") {
         var mkObj = {
-          id: ch.id, name: ch.name, sub: (ch.subType || "सम मात्रिक") + (calcM ? (" • " + calcM + " मात्रा") : "") + (ch.yati ? (" • " + ch.yati + " यति") : ""),
-          maapniType: "maapni_mukt", muktMatra: calcM, muktYati: yatiFirst, muktEnd: ch.endRule || "",
+          id: ch.id, name: ch.name, sub: (subType || "सम मात्रिक") + (calcM ? (" • " + calcM + " मात्रा") : "") + (ch.yati ? (" • " + ch.yati + " यति") : ""),
+          maapniType: "maapni_mukt", muktMatra: calcM, muktYati: yatiFirst, muktEnd: normEnd,
           def: ch.def || "", rule: ch.rule || "", workText: ch.example || "", poet: ch.poet || "",
           moreEx: ch.extraExample ? [ch.extraExample] : [], isAdminCustom: true
         };
@@ -23878,20 +23944,26 @@ function renderStudioPane() {
           if (ki >= 0) window.MATRIK_CHHAND_DATA[ki] = Object.assign({}, window.MATRIK_CHHAND_DATA[ki], mkObj);
           else window.MATRIK_CHHAND_DATA.unshift(mkObj);
         }
-        if (calcM > 0) {
+        if (calcM > 0 || yatiList.length >= 2) {
           window.KC_CUSTOM_MUKT_RULES.push({
-            id: ch.id, name: ch.name, matra: calcM, yatiFirst: yatiFirst, endSeq: ch.endRule || "",
-            formula: calcM + " मात्रा" + (ch.yati ? (" (" + ch.yati + " यति)") : "") + (ch.endRule ? (" • अंत " + ch.endRule) : ""),
-            def: ch.def || ""
+            id: ch.id, name: ch.name, subType: subType || "सम मात्रिक",
+            matra: calcM || yatiSum, yati: ch.yati || "", yatiList: yatiList, yatiFirst: yatiFirst,
+            endSeq: normEnd, endRule: normEnd,
+            formula: (calcM || yatiSum) + " मात्रा" + (ch.yati ? (" (" + ch.yati + " यति)") : "") + (normEnd ? (" • अंत " + normEnd) : ""),
+            def: ch.def || "", rule: ch.rule || ch.def || "", isAdminCustom: true
           });
         }
       } else if (cat === "varnik") {
-        var vcCount = parseInt(ch.varnaCount || ch.matra || (cleanPat ? cleanPat.length : 0), 10) || 0;
+        var vcCount = rawNum || (cleanPat ? cleanPat.length : 0) || yatiSum;
+        var isMuktV = (subType === "मुक्त वर्णिक" || !cleanPat);
         var vObj = {
           id: ch.id, name: ch.name, varnaCount: vcCount,
-          ganaFormula: ch.arkan || (vcCount + " वर्ण"),
+          subType: subType || (isMuktV ? "मुक्त वर्णिक" : "वर्णवृत्त"),
+          isMuktVarnik: isMuktV,
+          yati: ch.yati || "", yatiList: yatiList, endRule: normEnd,
+          ganaFormula: ch.arkan || (vcCount + " वर्ण" + (ch.yati ? (" • " + ch.yati + " यति") : "")),
           laghuGuruStr: ch.display || (cleanPat ? cleanPat.replace(/1/g, "ल ").replace(/2/g, "गा ").trim() : (vcCount + " वर्ण • मुक्त वर्णिक")),
-          pattern12: cleanPat,
+          pattern12: isMuktV ? "" : cleanPat,
           def: ch.def || "", distinction: ch.rule || "",
           example: ch.example || "", poet: ch.poet || "",
           extraExamples: extrasArr, isAdminCustom: true
@@ -23901,8 +23973,16 @@ function renderStudioPane() {
           if (vi >= 0) window.VARNIK_CHHAND_CATALOG[vi] = Object.assign({}, window.VARNIK_CHHAND_CATALOG[vi], vObj);
           else window.VARNIK_CHHAND_CATALOG.unshift(vObj);
         }
+        if (isMuktV && vcCount > 0) {
+          window.KC_CUSTOM_VARNIK_MUKT_RULES.push({
+            id: ch.id, name: ch.name, varnaCount: vcCount,
+            yati: ch.yati || "", yatiList: yatiList, endRule: normEnd,
+            def: ch.def || "", rule: ch.rule || ch.def || "", isAdminCustom: true
+          });
+        }
       }
     });
+    window._kcCustomSyncStamp = Date.now() + "_" + list.length;
   };
 
   // Sync Firestore custom_chhands collection live!
@@ -24023,8 +24103,8 @@ function renderStudioPane() {
           "<div class=\"field\"><label>यति व्यवस्था (अल्पविराम से)</label><input id=\"ce-yati\" value=\"" + esc(data.yati) + "\" placeholder=\"जैसे: 16,12 या 13,11\" /></div>" +
         "</div>" +
         "<div class=\"two-fields\">" +
-          "<div class=\"field\"><label>मापनी / गण पैटर्न (केवल 1 और 2 में)</label><input id=\"ce-pattern\" value=\"" + esc(data.pattern) + "\" placeholder=\"मापनी-युक्त/बह्र/वर्णवृत्त हेतु, जैसे: 1222122212221222\" /></div>" +
-          "<div class=\"field\"><label>चरणांत नियम (मापनी-मुक्त हेतु)</label><input id=\"ce-end\" value=\"" + esc(data.endRule) + "\" placeholder=\"जैसे: 21 या 22 या !21 (वर्जित)\" /></div>" +
+          "<div class=\"field\"><label>मापनी / गण पैटर्न (केवल 1 और 2 में)</label><input id=\"ce-pattern\" value=\"" + esc(data.pattern) + "\" placeholder=\"1/2 या १/२ या ल/गा में, जैसे: १२२२ १२२२ या 12221222\" /></div>" +
+          "<div class=\"field\"><label>चरणांत नियम (मापनी-मुक्त हेतु)</label><input id=\"ce-end\" value=\"" + esc(data.endRule) + "\" placeholder=\"जैसे: 21 या २१ या २२/११ या !121,!221 (वर्जित)\" /></div>" +
         "</div>" +
         "<div class=\"field\"><label>अरकान / गण-सूत्र / समतुल्य नाम</label><input id=\"ce-arkan\" value=\"" + esc(data.arkan) + "\" placeholder=\"जैसे: लगागागा × 4 • मुफ़ाईलुन × 4\" /></div>" +
         "<div class=\"field\"><label>परिभाषा एवं विधान *</label><textarea id=\"ce-def\" required placeholder=\"छंद की संपूर्ण परिभाषा, यति, कल-विधान व विशेषताएँ लिखें...\">" + esc(data.def) + "</textarea></div>" +
@@ -24063,19 +24143,24 @@ function renderStudioPane() {
 
     var prefix = (cat === "varnik") ? "v_custom_" : (cat === "urdu_bahar" ? "ub_custom_" : "m_custom_");
     var id = existingId || (prefix + Date.now());
-    var numVal = parseInt(((document.getElementById("ce-matra") || { value: "" }).value || ""), 10) || 0;
-    var patVal = ((document.getElementById("ce-pattern") || { value: "" }).value || "").replace(/[^12]/g, "");
+    var rawYati = ((document.getElementById("ce-yati") || { value: "" }).value || "").trim();
+    var yatiNums = kcParseYatiList(rawYati);
+    var yatiTotal = yatiNums.reduce(function(a, b) { return a + b; }, 0);
+    var numVal = parseInt(kcToAsciiDigits(((document.getElementById("ce-matra") || { value: "" }).value || "")), 10) || 0;
+    var patVal = kcNormalizePattern12(((document.getElementById("ce-pattern") || { value: "" }).value || ""));
+    var endVal = kcNormalizeEndRule(((document.getElementById("ce-end") || { value: "" }).value || ""));
+    var subVal = (document.getElementById("ce-subtype") || { value: "" }).value;
 
     var rec = {
       id: id,
       category: cat,
-      subType: (document.getElementById("ce-subtype") || { value: "" }).value,
+      subType: subVal,
       name: name,
-      matra: cat === "varnik" ? 0 : (numVal || calcPatternMatra(patVal)),
-      varnaCount: cat === "varnik" ? (numVal || patVal.length) : 0,
-      yati: ((document.getElementById("ce-yati") || { value: "" }).value || "").trim(),
+      matra: cat === "varnik" ? 0 : (numVal || calcPatternMatra(patVal) || yatiTotal),
+      varnaCount: cat === "varnik" ? (numVal || patVal.length || yatiTotal) : 0,
+      yati: kcToAsciiDigits(rawYati),
       pattern: patVal,
-      endRule: ((document.getElementById("ce-end") || { value: "" }).value || "").trim(),
+      endRule: endVal,
       arkan: ((document.getElementById("ce-arkan") || { value: "" }).value || "").trim(),
       def: def,
       rule: ((document.getElementById("ce-rule") || { value: "" }).value || "").trim(),
@@ -24186,13 +24271,18 @@ function renderStudioPane() {
             return "<option value=\"" + it[0] + "\" " + (tgt === it[0] ? "selected" : "") + ">" + it[1] + "</option>";
           }).join("");
         }
-        // Add Admin Custom Chhands optgroup if any newly added custom chhands exist
-        var customNew = (state.customChhands || []).filter(function(c) { return c && c.id && c.id.indexOf("_custom_") !== -1; });
+      }
+      if (sel) {
+        var tgt2 = state.matraTargetChhand || "auto";
+        var oldCg = sel.querySelector('optgroup[data-kc-custom-grp="1"]');
+        if (oldCg) oldCg.remove();
+        var customNew = (state.customChhands || []).filter(function(c) { return c && c.id && !c.deleted && c.id.indexOf("_custom_") !== -1; });
         if (customNew.length) {
           var cg = document.createElement("optgroup");
-          cg.label = "👑 एडमिन द्वारा जोड़े गए नए छंद / बह्र";
+          cg.setAttribute("data-kc-custom-grp", "1");
+          cg.label = "👑 एडमिन द्वारा जोड़े गए नए छंद / बह्र (" + customNew.length + ")";
           cg.innerHTML = customNew.map(function(c) {
-            return "<option value=\"" + esc(c.id) + "\" " + (tgt === c.id ? "selected" : "") + ">" + esc(c.name) + "</option>";
+            return "<option value=\"" + esc(c.id) + "\" " + (tgt2 === c.id ? "selected" : "") + ">" + esc(c.name) + "</option>";
           }).join("");
           sel.appendChild(cg);
         }
@@ -25276,10 +25366,10 @@ function renderStudioPane() {
 
 
 
-<!-- ================= KAVYA CHAUPAL v13.50 SCIENTIFIC PROSODY & CHHAND ENGINE ================= -->
+<!-- ================= KAVYA CHAUPAL v13.60 SCIENTIFIC PROSODY & CHHAND ENGINE ================= -->
 <script>
 /* ============================================================================
-   KAVYA CHAUPAL v13.50 — वैज्ञानिक, बहु-विन्यास (Layout-Agnostic) एवं सूक्ष्म-विभेदक
+   KAVYA CHAUPAL v13.60 — वैज्ञानिक, बहु-विन्यास (Layout-Agnostic) एवं सूक्ष्म-विभेदक
    संपूर्ण छंद एवं विधा विश्लेषक इंजन
    1. यति (,) के साथ या बिना यति, पूर्ण चरण (4 पंक्ति) या विभाजित चरण (8/16 पंक्ति)
       या एक ही पंक्ति में '।' द्वारा पृथक — हर विन्यास में सटीक पहचान!
@@ -25703,7 +25793,15 @@ function renderStudioPane() {
     var allV = Array.isArray(window.VARNIK_CHHAND_CATALOG) ? window.VARNIK_CHHAND_CATALOG : [];
     var allM = Array.isArray(window.KC_UNIVERSAL_MAAPNI_METERS) ? window.KC_UNIVERSAL_MAAPNI_METERS : [];
 
+    var customList = (typeof state !== "undefined" && Array.isArray(state.customChhands))
+      ? state.customChhands.filter(function(c) { return c && c.id && !c.deleted; })
+      : [];
+
     if (tgt && tgt !== "auto") {
+      var custById = customList.find(function(c) { return c.id === tgt; });
+      if (custById && custById.id.indexOf("_custom_") !== -1) {
+        return { family: "custom_chhand", targetId: custById.id, vidhaHint: "छंदबद्ध पद्य (" + (custById.name || "").split(" (")[0] + ")", forced: true };
+      }
       if (tgt === "v_haiku" || tgt === "v_tanka") return { family: "varnik_laghu", targetId: tgt, vidhaHint: tgt === "v_haiku" ? "हाइकु" : "तांका", forced: true };
       if (tgt === "v_geet") return { family: "vidha_geet", targetId: "v_geet", vidhaHint: "गीत", forced: true };
       if (tgt === "v_ghazal") return { family: "urdu_bahar", targetId: "v_ghazal", vidhaHint: "ग़ज़ल", forced: true };
@@ -25756,8 +25854,403 @@ function renderStudioPane() {
       if (/मुक्तक/.test(g)) return { family: "vidha_muktak", targetId: "v_muktak", vidhaHint: "मुक्तक", forced: true };
       if (/नवगीत/.test(g)) return { family: "vidha_geet", targetId: "v_geet", vidhaHint: "नवगीत", forced: true };
       if (g === "गीत") return { family: "vidha_geet", targetId: "v_geet", vidhaHint: "गीत", forced: true };
+      // Dynamic lookup by name across Admin Custom Chhands & all catalogs!
+      var gBase = g.split(" (")[0].trim();
+      var custByName = customList.find(function(c) {
+        var cBase = String(c.name || "").split(" (")[0].trim();
+        return cBase && (cBase === gBase || cBase === g || gBase.indexOf(cBase) !== -1 || cBase.indexOf(gBase) !== -1);
+      });
+      if (custByName && custByName.id.indexOf("_custom_") !== -1) {
+        return { family: "custom_chhand", targetId: custByName.id, vidhaHint: "छंदबद्ध पद्य (" + g + ")", forced: true };
+      }
+      var vByName = allV.find(function(v) {
+        var vBase = String(v.name || "").split(" (")[0].trim();
+        return vBase && (vBase === gBase || vBase === g);
+      });
+      if (vByName) {
+        return { family: vByName.isMuktVarnik ? "varnik_mukt" : "varnik_vritt", targetId: vByName.id, vidhaHint: "छंदबद्ध पद्य (" + g + ")", forced: true };
+      }
+      var mByName = allM.find(function(m) {
+        var hBase = String(m.hindiName || "").split(" (")[0].trim();
+        var uBase = String(m.urduName || "").split(" (")[0].trim();
+        return (hBase && hBase === gBase) || (uBase && uBase === gBase);
+      });
+      if (mByName) {
+        return { family: (mByName.id.indexOf("ub_") === 0 ? "urdu_bahar" : "matrik_maapni"), targetId: mByName.id, vidhaHint: "छंदबद्ध पद्य (" + g + ")", forced: true };
+      }
     }
     return { family: "auto", targetId: "", vidhaHint: g || "", forced: false };
+  }
+
+
+  /* ---------------- 5B. UNIVERSAL END-RULE CHECKER & CUSTOM CHHAND EVALUATOR (v13.60) ---------------- */
+  function checkEndRule135(rawSeq, endRuleStr) {
+    var norm = (typeof window.kcNormalizeEndRule === "function") ? window.kcNormalizeEndRule(endRuleStr || "") : String(endRuleStr || "").trim();
+    if (!norm) return { checked: false, ok: true, desc: "" };
+    var parts = norm.split(",").map(function(x) { return x.trim(); }).filter(Boolean);
+    if (!parts.length) return { checked: false, ok: true, desc: "" };
+    var req = [], forb = [];
+    parts.forEach(function(p) {
+      if (p.charAt(0) === "!") forb.push(p.slice(1));
+      else req.push(p);
+    });
+    var ok = true, failReason = "";
+    for (var fi = 0; fi < forb.length; fi++) {
+      var f = forb[fi];
+      if (f && rawSeq.slice(-f.length) === f) {
+        ok = false;
+        failReason = "चरणांत में ‘" + f + "’ वर्जित है";
+        break;
+      }
+    }
+    if (ok && req.length) {
+      var anyMatch = req.some(function(r) { return r && rawSeq.slice(-r.length) === r; });
+      if (!anyMatch) {
+        ok = false;
+        failReason = "चरणांत ‘" + req.join("’ या ‘") + "’ होना चाहिए (वर्तमान अंत: ‘" + rawSeq.slice(-Math.max(2, req[0].length)) + "’)";
+      }
+    }
+    return { checked: true, ok: ok, failReason: failReason, req: req, forb: forb };
+  }
+
+  function evalCustomChhands135(la, intent) {
+    var list = (typeof state !== "undefined" && Array.isArray(state.customChhands))
+      ? state.customChhands.filter(function(c) { return c && c.id && !c.deleted && c.id.indexOf("_custom_") !== -1; })
+      : [];
+    if (!list.length || !la.length) return null;
+
+    var onlyId = (intent.forced && intent.targetId && intent.targetId.indexOf("_custom_") !== -1) ? intent.targetId : "";
+    var candsToCheck = onlyId ? list.filter(function(c) { return c.id === onlyId; }) : list;
+    if (!candsToCheck.length) return null;
+
+    var n = la.length;
+    var lines = la.map(function(x) { return x.line; });
+    var ms = la.map(function(x) { return x.orthoMatra; });
+    var vcs = la.map(function(x) { return x.varnaCount; });
+    var bestOut = null;
+
+    candsToCheck.forEach(function(ch) {
+      var isForcedThis = (onlyId === ch.id);
+      var cat = ch.category || "maapni_mukt";
+      var subType = String(ch.subType || "").trim();
+      var cleanPat = (typeof window.kcNormalizePattern12 === "function") ? window.kcNormalizePattern12(ch.pattern || "") : String(ch.pattern || "").replace(/[^12]/g, "");
+      var yatiList = (typeof window.kcParseYatiList === "function") ? window.kcParseYatiList(ch.yati || "") : [];
+      var yatiSum = yatiList.reduce(function(a, b) { return a + b; }, 0);
+      var normEnd = (typeof window.kcNormalizeEndRule === "function") ? window.kcNormalizeEndRule(ch.endRule || "") : String(ch.endRule || "");
+      var rawNum = parseInt((typeof window.kcToAsciiDigits === "function") ? window.kcToAsciiDigits(cat === "varnik" ? (ch.varnaCount || ch.matra || "") : (ch.matra || "")) : (ch.matra || ch.varnaCount || ""), 10) || 0;
+      var targetMatra = rawNum || (cleanPat ? cleanPat.split("").reduce(function(s, c) { return s + parseInt(c, 10); }, 0) : 0) || yatiSum;
+      var targetVarna = rawNum || cleanPat.length || yatiSum;
+
+      var cand = null;
+
+      /* ---- A. CUSTOM MAAPNI-YUKT OR URDU BAHAR ---- */
+      if ((cat === "maapni_yukt" || cat === "urdu_bahar") && cleanPat.length >= 4) {
+        var isUrdu = (cat === "urdu_bahar");
+        var evalItems = la, isSplit = false;
+        var okCnt = 0, totalCost = 0, totalDrops = 0, paths = [];
+        for (var k = 0; k < la.length; k++) {
+          var toks = isUrdu ? la[k].pronTokens : la[k].orthoTokens;
+          var r = matchMaapniDP135(toks, cleanPat, true, isUrdu ? 3 : 1, isUrdu);
+          if (!r && isUrdu) r = matchMaapniDP135(la[k].orthoTokens, cleanPat, true, 3, true);
+          if (r) { okCnt++; totalCost += r.cost; totalDrops += r.sp; paths.push(r.path); }
+          else paths.push(null);
+        }
+        // Try split-2 half-lines if full lines didn't match!
+        if (okCnt < la.length && la.length >= 4 && la.length % 2 === 0 && !isUrdu) {
+          var merged = [], mOk = 0, mCost = 0, mDrops = 0, mPaths = [];
+          for (var sp = 0; sp < la.length; sp += 2) {
+            var mi = measureLineV135(la[sp].line + ", " + la[sp + 1].line);
+            merged.push(mi);
+            var mr = matchMaapniDP135(mi.orthoTokens, cleanPat, true, 1, false);
+            if (mr) { mOk++; mCost += mr.cost; mDrops += mr.sp; mPaths.push(mr.path); }
+            else mPaths.push(null);
+          }
+          if (mOk / merged.length > okCnt / la.length) {
+            evalItems = merged; okCnt = mOk; totalCost = mCost; totalDrops = mDrops; paths = mPaths; isSplit = true;
+          }
+        }
+        var ratio = okCnt / evalItems.length;
+        if (isForcedThis || ratio >= 0.70) {
+          var maapniIssues = [];
+          var y1 = yatiList.length >= 2 ? yatiList[0] : 0;
+          evalItems.forEach(function(item, idx) {
+            if (!paths[idx]) {
+              var actM = isUrdu ? item.pronMatra : item.orthoMatra;
+              var df = actM - targetMatra;
+              maapniIssues.push((isSplit ? ("चरण " + (idx + 1)) : ("पंक्ति " + (idx + 1))) + " (‘" + actM + " मात्रा’) कस्टम मापनी ‘" + cleanPat + "’ (" + targetMatra + " मात्रा) पर नहीं बैठी — " + (df > 0 ? (df + " मात्रा अधिक") : (df < 0 ? (Math.abs(df) + " मात्रा कम") : "लघु-गुरु क्रम बदला है")) + "।");
+            } else if (y1 > 0 && !isSplit && !item.hasYatiAtMatra(y1)) {
+              maapniIssues.push("पंक्ति " + (idx + 1) + " में " + y1 + " मात्रा पर यति भंग हो रही है।");
+            }
+          });
+          var tuk = checkVidhaRhyme135(isSplit ? evalItems.map(function(x) { return x.line; }) : lines, intent.vidhaHint || "");
+          var yMatchBonus = (y1 > 0 && !isSplit && evalItems.filter(function(it) { return it.hasYatiAtMatra(y1); }).length >= Math.ceil(evalItems.length * 0.7)) ? 18 : 0;
+          var dispH = cleanPat.replace(/1/g, "१").replace(/2/g, "२");
+          cand = {
+            evidenceScore: Math.round(930 + ratio * 70 - totalDrops * 10 + yMatchBonus),
+            evidenceNote: "एडमिन-प्रदत्त कस्टम " + (isUrdu ? "उर्दू बह्र" : "मापनी-युक्त छंद") + " (‘" + ch.name + "’): " + okCnt + "/" + evalItems.length + " " + (isSplit ? "चरण" : "पंक्तियाँ") + " सटीक।",
+            prosodySystem: isUrdu ? "urdu_bahar" : "matrik_maapni",
+            prosodySystemBadge: isUrdu ? "🕌 प्रणाली 4: उर्दू काव्यशास्त्र (कस्टम बह्र सत्यापित)" : "🎯 प्रणाली 3: मापनी-युक्त मात्रिक व्यवस्था (कस्टम छंद सत्यापित)",
+            isVarnikPure: false, isExactVerified: (maapniIssues.length === 0 && tuk.issues.length === 0), isDominantMatch: ratio >= 0.6,
+            detectedChhand: ch.name + (isSplit ? " — विभाजित अर्धाली रूप" : ""), detectedUrduBahar: ch.arkan || "",
+            chhandModeLabel: isUrdu ? "कस्टम उर्दू बह्र (एडमिन संवर्धित)" : "कस्टम मापनी-युक्त छंद (एडमिन संवर्धित)",
+            maapniFormula: dispH + (ch.arkan ? ("  •  " + ch.arkan) : "") + (ch.yati ? ("  •  यति: " + ch.yati) : ""),
+            chhandNote: ch.def || ch.rule || "एडमिन द्वारा जोड़ा गया कस्टम मापनी-युक्त छंद।",
+            detectedVidha: intent.vidhaHint || ("छंदबद्ध पद्य (" + ch.name.split(" (")[0] + ")"),
+            tukant: tuk, varnikIssues: [], matrikIssues: [], maapniIssues: maapniIssues, vidhaIssues: []
+          };
+        }
+      }
+
+      /* ---- B. CUSTOM MAAPNI-MUKT (सम, अर्द्धसम, विषम मात्रिक) ---- */
+      else if (cat === "maapni_mukt" && (targetMatra > 0 || yatiList.length >= 2)) {
+        var isArddh = /अर्द्धसम/.test(subType) && yatiList.length >= 2;
+        var isVisham = /विषम/.test(subType) && yatiList.length >= 3;
+
+        if (isVisham) {
+          var vOk = 0, mIssV = [];
+          la.forEach(function(it, i) {
+            var exp = yatiList[i % yatiList.length];
+            if (it.orthoMatra === exp) vOk++;
+            else mIssV.push("पंक्ति " + (i + 1) + " में " + it.orthoMatra + " मात्राएँ हैं जबकि " + exp + " अपेक्षित हैं।");
+          });
+          if (n !== yatiList.length && n % yatiList.length !== 0) {
+            mIssV.push(ch.name + " में " + yatiList.length + " पंक्तियों का चक्र अपेक्षित है (अभी " + n + " हैं)।");
+          }
+          if (isForcedThis || (n % yatiList.length === 0 && vOk / n >= 0.75)) {
+            var tukV = checkVidhaRhyme135(lines, intent.vidhaHint || "");
+            cand = {
+              evidenceScore: Math.round(920 + (vOk / n) * 75 - mIssV.length * 18),
+              evidenceNote: "एडमिन कस्टम विषम मात्रिक छंद (‘" + ch.name + "’): मात्रा-क्रम [" + yatiList.join(",") + "] पर " + vOk + "/" + n + " पंक्तियाँ सटीक।",
+              prosodySystem: "matrik_mukt", prosodySystemBadge: "📐 प्रणाली 2: मापनी-मुक्त विषम मात्रिक व्यवस्था (कस्टम छंद)",
+              isVarnikPure: false, isExactVerified: (mIssV.length === 0 && tukV.issues.length === 0), isDominantMatch: true,
+              detectedChhand: ch.name, detectedUrduBahar: "", chhandModeLabel: "कस्टम विषम मात्रिक छंद",
+              maapniFormula: "मात्रा-क्रम: " + yatiList.join(" + ") + (normEnd ? ("  •  अंत: " + normEnd) : ""),
+              chhandNote: ch.def || ch.rule || "एडमिन द्वारा जोड़ा गया कस्टम विषम मात्रिक छंद।",
+              detectedVidha: intent.vidhaHint || ("छंदबद्ध पद्य (" + ch.name.split(" (")[0] + ")"),
+              tukant: tukV, varnikIssues: [], matrikIssues: mIssV, maapniIssues: [], vidhaIssues: []
+            };
+          }
+        } else if (isArddh) {
+          var oM = yatiList[0], eM = yatiList[1], dalSum = oM + eM;
+          var sOk = 0, fOk = 0, fYati = 0, endOk = 0, endTotal = 0;
+          if (n >= 4 && n % 4 === 0) {
+            la.forEach(function(it, k) { if (it.orthoMatra === (k % 2 === 0 ? oM : eM)) sOk++; });
+          }
+          if (n >= 2 && n % 2 === 0) {
+            la.forEach(function(it) {
+              if (it.orthoMatra === dalSum) fOk++;
+              if (it.hasYatiAtMatra(oM)) fYati++;
+            });
+          }
+          var useSplit = (n >= 4 && n % 4 === 0 && sOk / n >= 0.75);
+          var useFull = (!useSplit && n >= 2 && n % 2 === 0 && fOk / n >= 0.75 && (fYati / n >= 0.50 || isForcedThis));
+          if (useSplit || useFull || isForcedThis) {
+            var isFullD = useFull || (isForcedThis && !useSplit && modalVal135(ms) >= dalSum - 3);
+            var mIssA = [];
+            la.forEach(function(it, k) {
+              var exp = isFullD ? dalSum : (k % 2 === 0 ? oM : eM);
+              var df = it.orthoMatra - exp;
+              if (df !== 0) mIssA.push("पंक्ति " + (k + 1) + " में " + it.orthoMatra + " मात्राएँ हैं जबकि " + exp + " अपेक्षित हैं (" + (df > 0 ? (df + " घटाएँ") : (Math.abs(df) + " बढ़ाएँ")) + ")।");
+              if (isFullD && df === 0 && !it.hasYatiAtMatra(oM)) mIssA.push("पंक्ति " + (k + 1) + " में " + oM + " मात्रा पर यति भंग हो रही है।");
+              if (normEnd && (isFullD || k % 2 === 1)) {
+                endTotal++;
+                var er = checkEndRule135(it.rawSeq, normEnd);
+                if (er.ok) endOk++; else mIssA.push("पंक्ति " + (k + 1) + ": " + er.failReason + "।");
+              }
+            });
+            var endBonusA = (endTotal > 0 && endOk === endTotal) ? 25 : (endTotal > 0 && endOk < endTotal ? -30 : 0);
+            var tukA = checkVidhaRhyme135(lines, intent.vidhaHint || "");
+            cand = {
+              evidenceScore: Math.round(915 + (isFullD ? (fOk / n) * 55 + (fYati / n) * 25 : (sOk / n) * 80) + endBonusA),
+              evidenceNote: "एडमिन कस्टम अर्द्धसम मात्रिक छंद (‘" + ch.name + "’): " + oM + "+" + eM + " मात्रा" + (normEnd ? (" व अंत नियम (" + normEnd + ")") : "") + " सत्यापित।",
+              prosodySystem: "matrik_mukt", prosodySystemBadge: "📐 प्रणाली 2: मापनी-मुक्त अर्द्धसम मात्रिक व्यवस्था (कस्टम छंद)",
+              isVarnikPure: false, isExactVerified: (mIssA.length === 0 && tukA.issues.length === 0), isDominantMatch: true,
+              detectedChhand: ch.name + (isFullD ? " — पूर्ण दल रूप" : " — चरण रूप"), detectedUrduBahar: "",
+              chhandModeLabel: "कस्टम अर्द्धसम मात्रिक छंद",
+              maapniFormula: "विषम: " + oM + " मात्रा • सम: " + eM + " मात्रा (कुल " + dalSum + ")" + (normEnd ? (" • अंत: " + normEnd) : ""),
+              chhandNote: ch.def || ch.rule || "एडमिन द्वारा जोड़ा गया कस्टम अर्द्धसम मात्रिक छंद।",
+              detectedVidha: intent.vidhaHint || ("छंदबद्ध पद्य (" + ch.name.split(" (")[0] + ")"),
+              tukant: tukA, varnikIssues: [], matrikIssues: mIssA, maapniIssues: [], vidhaIssues: []
+            };
+          }
+        } else {
+          // सम मात्रिक (full-line OR split-2 yati halves!)
+          var fullEx = ms.filter(function(m) { return m === targetMatra; }).length / n;
+          var fullNr = ms.filter(function(m) { return Math.abs(m - targetMatra) <= 1; }).length / n;
+          var isSp2 = false, spItems = la, roleMapM = {};
+          if (fullEx < 0.70 && yatiList.length === 2 && n >= 4 && n % 2 === 0) {
+            var y1m = yatiList[0], y2m = yatiList[1];
+            var spOk = 0;
+            for (var p = 0; p < n; p += 2) {
+              if (la[p].orthoMatra === y1m && la[p + 1].orthoMatra === y2m) spOk++;
+            }
+            if (spOk / (n / 2) >= 0.75) {
+              isSp2 = true;
+              spItems = [];
+              for (var p2 = 0; p2 < n; p2 += 2) {
+                spItems.push(measureLineV135(la[p2].line + ", " + la[p2 + 1].line));
+                roleMapM[p2] = "🔹 चरण " + ((p2 / 2) + 1) + " • प्रथम अर्धाली (" + y1m + " मा.)";
+                roleMapM[p2 + 1] = "🔹 चरण " + ((p2 / 2) + 1) + " • द्वितीय अर्धाली (" + y2m + " मा.)";
+              }
+            }
+          }
+          if (isForcedThis || isSp2 || fullEx >= 0.70 || (fullEx >= 0.50 && fullNr >= 0.85)) {
+            var mIssS = [], yOkCnt = 0, eOkCnt = 0;
+            var yChk = (!isSp2 && yatiList.length >= 2) ? yatiList[0] : 0;
+            if (isSp2) {
+              la.forEach(function(it, i) {
+                var expH = (i % 2 === 0 ? yatiList[0] : yatiList[1]);
+                var df = it.orthoMatra - expH;
+                if (df !== 0) mIssS.push("पंक्ति " + (i + 1) + " में " + it.orthoMatra + " मात्राएँ हैं जबकि " + expH + " अपेक्षित हैं।");
+              });
+            } else {
+              la.forEach(function(it, i) {
+                var df = it.orthoMatra - targetMatra;
+                if (df !== 0) mIssS.push("पंक्ति " + (i + 1) + " में " + it.orthoMatra + " मात्राएँ हैं जबकि " + targetMatra + " मात्राएँ अपेक्षित हैं (" + (df > 0 ? (df + " घटाएँ") : (Math.abs(df) + " बढ़ाएँ")) + ")।");
+                if (yChk > 0) {
+                  if (it.hasYatiAtMatra(yChk)) yOkCnt++;
+                  else if (df === 0) mIssS.push("पंक्ति " + (i + 1) + " में " + yChk + " मात्रा पर शब्द-समाप्ति (यति) भंग हो रही है।");
+                }
+              });
+            }
+            if (normEnd) {
+              spItems.forEach(function(it, i) {
+                var er = checkEndRule135(it.rawSeq, normEnd);
+                if (er.ok) eOkCnt++;
+                else mIssS.push((isSp2 ? ("चरण " + (i + 1)) : ("पंक्ति " + (i + 1))) + ": " + er.failReason + "।");
+              });
+            }
+            // Only win in auto mode if yati & endRule (when specified) actually match >= 60%!
+            var yPass = (!yChk || yOkCnt / n >= 0.60);
+            var ePass = (!normEnd || eOkCnt / spItems.length >= 0.60);
+            if (isForcedThis || (yPass && ePass)) {
+              var tukS = checkVidhaRhyme135(isSp2 ? spItems.map(function(x) { return x.line; }) : lines, intent.vidhaHint || "");
+              var specificityBonus = (yChk && yOkCnt / n >= 0.75 ? 25 : 0) + (normEnd && eOkCnt === spItems.length ? 30 : 0) + 15;
+              cand = {
+                evidenceScore: Math.round(875 + (isSp2 ? 75 : fullEx * 70) + specificityBonus - mIssS.length * 14),
+                evidenceNote: "एडमिन कस्टम सम मात्रिक छंद (‘" + ch.name + "’): " + targetMatra + " मात्रा" + (ch.yati ? (" • यति " + ch.yati) : "") + (normEnd ? (" • अंत " + normEnd) : "") + " सत्यापित।",
+                prosodySystem: "matrik_mukt", prosodySystemBadge: "📐 प्रणाली 2: मापनी-मुक्त सम मात्रिक व्यवस्था (कस्टम छंद)",
+                isVarnikPure: false, isExactVerified: (mIssS.length === 0 && tukS.issues.length === 0), isDominantMatch: true,
+                detectedChhand: ch.name + (isSp2 ? " — विभाजित अर्धाली रूप" : ""), detectedUrduBahar: "",
+                chhandModeLabel: "कस्टम मापनी-मुक्त सम मात्रिक छंद",
+                maapniFormula: targetMatra + " मात्रा प्रति चरण" + (ch.yati ? ("  •  यति: " + ch.yati) : "") + (normEnd ? ("  •  अंत: " + normEnd) : ""),
+                chhandNote: ch.def || ch.rule || "एडमिन द्वारा जोड़ा गया कस्टम सम मात्रिक छंद।",
+                detectedVidha: intent.vidhaHint || ("छंदबद्ध पद्य (" + ch.name.split(" (")[0] + ")"),
+                tukant: tukS, roleMap: roleMapM, varnikIssues: [], matrikIssues: mIssS, maapniIssues: [], vidhaIssues: []
+              };
+            }
+          }
+        }
+      }
+
+      /* ---- C. CUSTOM VARNIK (वर्णवृत्त व मुक्त वर्णिक) ---- */
+      else if (cat === "varnik" && targetVarna > 0) {
+        var isMuktV = (subType === "मुक्त वर्णिक" || !cleanPat);
+        if (!isMuktV && cleanPat.length >= 4) {
+          var okV = 0, slotSum = 0, vIss = [];
+          la.forEach(function(it, idx) {
+            var mr = matchVarnavrittaLine135(it, cleanPat);
+            if (mr.ok) okV++;
+            slotSum += mr.slotAcc;
+            if (it.varnaCount !== cleanPat.length) {
+              vIss.push("पंक्ति " + (idx + 1) + " में " + it.varnaCount + " वर्ण हैं जबकि " + cleanPat.length + " वर्ण अपेक्षित हैं।");
+            } else if (!mr.ok) {
+              vIss.push("पंक्ति " + (idx + 1) + " में गण-क्रम भटकाव: " + mr.diffs.slice(0, 3).map(function(d) { return "वर्ण " + d.pos + " (‘" + d.text + "’: " + d.act + "→" + d.exp + ")"; }).join(", ") + "।");
+            }
+          });
+          var avgA = slotSum / n;
+          if (isForcedThis || okV === n || (okV / n >= 0.50 && avgA >= 0.88)) {
+            var tukVr = checkVidhaRhyme135(lines, intent.vidhaHint || "");
+            cand = {
+              evidenceScore: Math.round(940 + (okV / n) * 65 + avgA * 15),
+              evidenceNote: "एडमिन कस्टम शुद्ध वर्णवृत्त (‘" + ch.name + "’): " + okV + "/" + n + " पंक्तियाँ गण-क्रम (" + cleanPat.length + " वर्ण) पर सटीक।",
+              prosodySystem: "varnik_vritt", prosodySystemBadge: "🔤 प्रणाली 1: शुद्ध वर्णवृत्त व्यवस्था (कस्टम छंद सत्यापित)",
+              isVarnikPure: true, isExactVerified: (vIss.length === 0), isDominantMatch: okV >= Math.ceil(n * 0.5),
+              detectedChhand: ch.name, detectedUrduBahar: "", chhandModeLabel: "कस्टम शुद्ध वर्णवृत्त (वर्ण + गण अनुशासन)",
+              maapniFormula: (ch.arkan || (cleanPat.length + " वर्ण")) + "  •  " + cleanPat.replace(/1/g, "१").replace(/2/g, "२"),
+              chhandNote: ch.def || ch.rule || "एडमिन द्वारा जोड़ा गया कस्टम शुद्ध वर्णवृत्त छंद।",
+              detectedVidha: intent.vidhaHint || ("छंदबद्ध पद्य (" + ch.name.split(" (")[0] + ")"),
+              tukant: tukVr, varnikIssues: vIss, matrikIssues: [], maapniIssues: [], vidhaIssues: []
+            };
+          }
+        } else {
+          // Custom मुक्त वर्णिक (ANY varnaCount: full-line OR split-2 yati OR split-4!)
+          var cLayout = null, cCharans = [], cRole = {}, cVMad = 99, cMMad = 0, cExact = 0;
+          var fExV = vcs.filter(function(v) { return v === targetVarna; }).length / n;
+          var fNrV = vcs.filter(function(v) { return Math.abs(v - targetVarna) <= 1; }).length / n;
+          var vMF = madAround135(vcs, targetVarna), mMF = madAround135(ms, modalVal135(ms));
+          if (fExV >= 0.70 || (fExV >= 0.50 && fNrV >= 0.75 && vMF + 0.15 < mMF) || (isForcedThis && modalVal135(vcs) >= targetVarna - 4)) {
+            cLayout = "full"; cVMad = vMF; cMMad = mMF; cExact = fExV;
+            la.forEach(function(it, idx) {
+              cCharans.push({ charanNo: idx + 1, lineIdxs: [idx], tokens: it.tokens, lineText: it.line, closingLineIdx: idx, totalV: it.varnaCount });
+              cRole[idx] = "📜 चरण " + (idx + 1) + " (" + it.varnaCount + " वर्ण)";
+            });
+          } else if (n >= 2 && n % 2 === 0 && (yatiList.length === 2 || isForcedThis)) {
+            var y1v = yatiList.length === 2 ? yatiList[0] : Math.ceil(targetVarna / 2);
+            var y2v = yatiList.length === 2 ? yatiList[1] : (targetVarna - y1v);
+            var pVs = [], pMs = [];
+            for (var vp = 0; vp < n; vp += 2) { pVs.push(vcs[vp] + vcs[vp + 1]); pMs.push(ms[vp] + ms[vp + 1]); }
+            var spExV = pVs.filter(function(s) { return s === targetVarna; }).length / pVs.length;
+            var spNrV = pVs.filter(function(s) { return Math.abs(s - targetVarna) <= 1; }).length / pVs.length;
+            var vMS = madAround135(pVs, targetVarna), mMS = madAround135(pMs, modalVal135(pMs));
+            if (isForcedThis || (spExV >= 0.50 && spNrV >= 0.75 && (vMS + 0.15 < mMS || spExV === 1))) {
+              cLayout = "split2"; cVMad = vMS; cMMad = mMS; cExact = spExV;
+              for (var vp2 = 0; vp2 < n; vp2 += 2) {
+                var tc = la[vp2].tokens.concat(la[vp2 + 1].tokens);
+                cCharans.push({ charanNo: (vp2 / 2) + 1, lineIdxs: [vp2, vp2 + 1], tokens: tc, lineText: la[vp2].line + ", " + la[vp2 + 1].line, closingLineIdx: vp2 + 1, v1: vcs[vp2], v2: vcs[vp2 + 1], totalV: tc.length, expY1: y1v, expY2: y2v });
+                cRole[vp2] = "📜 चरण " + ((vp2 / 2) + 1) + " • प्रथम अर्धाली (" + vcs[vp2] + " वर्ण)";
+                cRole[vp2 + 1] = "📜 चरण " + ((vp2 / 2) + 1) + " • द्वितीय अर्धाली (" + vcs[vp2 + 1] + " वर्ण)";
+              }
+            }
+          }
+          if (cLayout && cCharans.length) {
+            var vIssM = [], eOkV = 0;
+            cCharans.forEach(function(cc) {
+              if (cLayout === "split2") {
+                if (cc.v1 !== cc.expY1) vIssM.push("चरण " + cc.charanNo + " • प्रथम अर्धाली (पंक्ति " + (cc.lineIdxs[0] + 1) + ") में " + cc.v1 + " वर्ण हैं जबकि " + cc.expY1 + " अपेक्षित हैं।");
+                if (cc.v2 !== cc.expY2) vIssM.push("चरण " + cc.charanNo + " • द्वितीय अर्धाली (पंक्ति " + (cc.lineIdxs[1] + 1) + ") में " + cc.v2 + " वर्ण हैं जबकि " + cc.expY2 + " अपेक्षित हैं।");
+              } else {
+                if (cc.totalV !== targetVarna) vIssM.push("चरण " + cc.charanNo + " (पंक्ति " + (cc.lineIdxs[0] + 1) + ") में " + cc.totalV + " वर्ण हैं जबकि " + targetVarna + " अपेक्षित हैं।");
+                if (yatiList.length >= 2 && cc.totalV === targetVarna && !la[cc.lineIdxs[0]].hasYatiAtVarna(yatiList[0])) {
+                  vIssM.push("चरण " + cc.charanNo + " में " + yatiList[0] + "वें वर्ण पर यति भंग हो रही है।");
+                }
+              }
+              if (normEnd) {
+                var cSeq = cc.tokens.map(function(t) { return t.weight; }).join("");
+                var erV = checkEndRule135(cSeq, normEnd);
+                if (erV.ok) eOkV++; else vIssM.push("चरण " + cc.charanNo + ": " + erV.failReason + "।");
+              }
+            });
+            var ePassV = (!normEnd || eOkV / cCharans.length >= 0.60);
+            if (isForcedThis || (ePassV && (cVMad <= cMMad || cExact === 1))) {
+              var clIdxs = cCharans.map(function(cc) { return cc.closingLineIdx; });
+              var tGV = analyzeRhymeGroup135(lines, clIdxs, ch.name);
+              var bonusE = (normEnd && eOkV === cCharans.length) ? 28 : 0;
+              cand = {
+                evidenceScore: Math.round(905 + cExact * 85 - cVMad * 28 + bonusE + (tGV.issues.length === 0 ? 15 : 0)),
+                evidenceNote: "एडमिन कस्टम मुक्त वर्णिक छंद (‘" + ch.name + "’): " + targetVarna + " वर्ण (विचलन " + cVMad.toFixed(2) + " बनाम मात्रा " + cMMad.toFixed(2) + ")" + (normEnd ? (" व अंत नियम " + normEnd) : "") + "।",
+                prosodySystem: "varnik_mukt", prosodySystemBadge: "🔤 प्रणाली 1: मुक्त वर्णिक व्यवस्था (कस्टम छंद सत्यापित)",
+                isVarnikPure: true, isExactVerified: (vIssM.length === 0 && tGV.issues.length === 0), isDominantMatch: true,
+                detectedChhand: ch.name + (cLayout === "split2" ? " — विभाजित अर्धाली रूप" : ""), detectedUrduBahar: "",
+                chhandModeLabel: "कस्टम मुक्त वर्णिक छंद (केवल वर्ण-संख्या व चरणांत)",
+                maapniFormula: targetVarna + " वर्ण प्रति चरण" + (ch.yati ? ("  •  यति: " + ch.yati) : "") + (normEnd ? ("  •  अंत: " + normEnd) : ""),
+                chhandNote: ch.def || ch.rule || "एडमिन द्वारा जोड़ा गया कस्टम मुक्त वर्णिक छंद।",
+                detectedVidha: intent.vidhaHint || ("छंदबद्ध पद्य (" + ch.name.split(" (")[0] + ")"),
+                tukant: { scheme: ch.name + " समतुकांत", radeef: tGV.radeef ? ("‘" + tGV.radeef + "’") : "स्वतंत्र समतुकांत", qafiyas: tGV.qafiyas, issues: tGV.issues, isChecked: true, isOptional: false },
+                ghanakshariStructure: { layout: cLayout, charans: cCharans, expectedV: targetVarna, meta: { yati: ch.yati || (targetVarna + " वर्ण") } },
+                roleMap: cRole, varnikIssues: vIssM, matrikIssues: [], maapniIssues: [], vidhaIssues: []
+              };
+            }
+          }
+        }
+      }
+
+      if (cand && (!bestOut || cand.evidenceScore > bestOut.evidenceScore)) {
+        bestOut = cand;
+      }
+    });
+
+    return bestOut;
   }
 
   /* ---------------- 6. CANDIDATE 1A: LAGHU VARNIK (HAIKU / TANKA) ---------------- */
@@ -26160,7 +26653,7 @@ function renderStudioPane() {
       if (!m || !m.pattern) continue;
       if (o.onlyId && m.id !== o.onlyId) continue;
       var isAllG = !!m.urduOnlyAllGuru || /^2+$/.test(m.pattern);
-      if (isAllG && !o.allowAllGuru) continue;
+      if (isAllG && !o.allowAllGuru && !m.isAdminCustom && o.onlyId !== m.id) continue;
       var usePron = (o.preferPron || m.id.indexOf("ub_") === 0);
       var okCnt = 0, totalCost = isAllG ? 200 : 0, totalDrops = 0, paths = [];
       for (var k = 0; k < lineItems.length; k++) {
@@ -26172,7 +26665,7 @@ function renderStudioPane() {
       }
       var ratio = okCnt / lineItems.length;
       if (ratio >= (o.minRatio || 1.0)) {
-        var tieB = (!o.isUrdu && m.isCore17) ? -3 : 0;
+        var tieB = m.isAdminCustom ? -12 : ((!o.isUrdu && m.isCore17) ? -3 : 0);
         var sk = okCnt * 10000 - (totalCost + tieB);
         if (!best || sk > best.scoreKey) best = { meter: m, okCnt: okCnt, ratio: ratio, totalCost: totalCost, totalDrops: totalDrops, paths: paths, scoreKey: sk };
       }
@@ -26780,7 +27273,7 @@ function renderStudioPane() {
         mergedItems.push(measureLineV135(la[p].line + ", " + la[p + 1].line));
       }
       var sHit = findBestMaapni135(mergedItems, { onlyId: onlyId, allowSoft: true, maxSoft: 1, allowAllGuru: false, isUrdu: false, minRatio: 1.0 });
-      if (sHit && sHit.meter.isCore17) {
+      if (sHit && (sHit.meter.isCore17 || sHit.meter.isAdminCustom)) {
         hit = sHit;
         evalTargetItems = mergedItems;
         isSplitView = true;
@@ -27042,6 +27535,13 @@ function renderStudioPane() {
 
   /* ---------------- 15. MASTER SCIENTIFIC ORCHESTRATOR (COMPETITIVE EVIDENCE SCORING!) ---------------- */
   window.analyzeFullPoemOrText = function(rawText, explicitGenre, explicitTarget, metaHints) {
+    if (typeof window.syncCustomChhandsIntoEngine === "function" && typeof state !== "undefined" && Array.isArray(state.customChhands)) {
+      var curLen = state.customChhands.length;
+      if (window._kcLastSyncedLen !== curLen) {
+        window.syncCustomChhandsIntoEngine();
+        window._kcLastSyncedLen = curLen;
+      }
+    }
     var pre = preprocessV135(rawText, metaHints);
     var lines = pre.lines;
     var la = lines.map(measureLineV135);
@@ -27065,7 +27565,8 @@ function renderStudioPane() {
 
     // ROUTE A: EXPLICIT AUTHOR GENRE OR GANAKA DROPDOWN TARGET
     if (intent.forced) {
-      if (intent.family === "varnik_laghu") out = evalLaghuVarnik135(la, intent);
+      if (intent.family === "custom_chhand") out = evalCustomChhands135(la, intent);
+      else if (intent.family === "varnik_laghu") out = evalLaghuVarnik135(la, intent);
       else if (intent.family === "varnik_mukt") out = evalGhanakshari135(la, intent);
       else if (intent.family === "varnik_vritt") out = evalVarnavritta135(la, intent);
       else if (intent.family === "vidha_geet") {
@@ -27092,6 +27593,7 @@ function renderStudioPane() {
     // ROUTE B: SCIENTIFIC MULTI-CANDIDATE EVIDENCE COMPETITION (NO BLIND GUESSING!)
     if (!out) {
       var candidates = [
+        evalCustomChhands135(la, intent),
         evalLaghuVarnik135(la, intent),
         evalGhanakshari135(la, intent),
         evalVarnavritta135(la, intent),
@@ -27349,7 +27851,7 @@ function renderStudioPane() {
     "</div>";
   };
 
-  window.KC_UNIFIED_ENGINE_V135 = true;
+  window.KC_UNIFIED_ENGINE_V136 = true;
 })();
 </script>
 
